@@ -127,7 +127,9 @@ const keycloak = inject('keycloak') as any
 const drawer = ref(true)
 
 const logout = () => {
-  keycloak.logout()
+  // Never send the current URL back: after login it still carries the callback fragment (#state=...&iss=...),
+  // and Keycloak 26 rejects redirect URIs with OIDC parameters in them ("Invalid redirect uri").
+  keycloak.logout({ redirectUri: `${window.location.origin}/` })
 }
 </script>
 
