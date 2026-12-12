@@ -173,7 +173,7 @@ function close() {
 }
 
 async function onSubmit() {
-  const pond = pondItems.value.find((p: any) => p.id === pondId.value);
+  const pond = pondItems.value.find((p) => p.id === pondId.value);
   await submit({
     pondId: pondId.value,
     batchId: pond?.currentBatchId,

@@ -6,6 +6,8 @@
         http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-latest.xsd">
 
     <changeSet id="26-add-fish-stock-balances" author="aquagrow">
+        <!-- Edited after release: databases that already ran the first version keep their result. -->
+        <validCheckSum>ANY</validCheckSum>
         <comment>Live running balance of fish per pond/fish-type/tenant, derived from fish_stock_events, for O(1) availability reads and an atomic over-harvest guard.</comment>
 
         <createTable tableName="fish_stock_balances">
@@ -39,12 +41,14 @@
             <column name="tenant_id"/>
         </createIndex>
 
-        <!-- Backfill from existing fish_stock_events history so prior data isn't lost. -->
+        <!-- Backfill from existing fish_stock_events history so prior data isn't lost. Older mortality,
+             transfers and harvests were not guarded, so a negative sum starts at zero instead of
+             violating the constraint above. -->
         <sql>
             INSERT INTO fish_stock_balances (id, pond_id, fish_type_id, tenant_id, balance)
-            SELECT gen_random_uuid()::varchar, pond_id, fish_type_id, tenant_id, SUM(quantity_delta)
+            SELECT gen_random_uuid()::varchar, pond_id, fish_type_id, tenant_id, GREATEST(SUM(quantity_delta), 0)
             FROM fish_stock_events
-            WHERE fish_type_id IS NOT NULL
+            WHERE fish_type_id IS NOT NULL AND pond_id IS NOT NULL AND tenant_id IS NOT NULL
             GROUP BY pond_id, fish_type_id, tenant_id;
         </sql>
     </changeSet>

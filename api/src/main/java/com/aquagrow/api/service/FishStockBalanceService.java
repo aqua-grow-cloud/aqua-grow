@@ -1,6 +1,7 @@
 package com.aquagrow.api.service;
 
 import com.aquagrow.api.dto.AvailableFishStock;
+import com.aquagrow.api.exception.BusinessException;
 import com.aquagrow.api.model.FishStockBalance;
 import com.aquagrow.api.model.FishType;
 import com.aquagrow.api.repository.FishStockBalanceRepository;
@@ -41,6 +42,16 @@ public class FishStockBalanceService {
 
         int updated = fishStockBalanceRepository.incrementBalance(tenantId, pondId, fishTypeId, delta);
         if (updated == 0) {
+            // Also covers an existing row that is too low: a negative delta never creates or overdraws one.
+            if (delta < 0) {
+                int available = fishStockBalanceRepository
+                        .findByTenantIdAndPondIdAndFishTypeId(tenantId, pondId, fishTypeId)
+                        .map(FishStockBalance::getBalance)
+                        .orElse(0);
+                throw new BusinessException(String.format(
+                        "Requested count (%d) exceeds available stock (%d) for this fish type in this pond.",
+                        -delta, available));
+            }
             FishStockBalance balance = FishStockBalance.builder()
                     .tenantId(tenantId)
                     .pondId(pondId)
