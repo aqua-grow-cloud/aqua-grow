@@ -23,6 +23,15 @@ import static org.springframework.http.HttpMethod.OPTIONS;
 @Slf4j
 public class SecurityConfig {
 
+    /**
+     * Paths excluded from a request whose only recognized business role
+     * is {@code harvester} (ADR-001, FRS-007). A user who also holds any
+     * other role is unaffected — see {@link #notHarvesterOnly()}.
+     */
+    private static final String[] HARVESTER_RESTRICTED_PATHS = {
+            "/api/feed-stock/**", "/api/employees/**", "/api/salary-payments/**", "/api/suppliers/**"
+    };
+
     @Value("${cors.allowed-origins}")
     private String allowedOrigins;
 
@@ -36,6 +45,7 @@ public class SecurityConfig {
                         .requestMatchers("/actuator/**").permitAll()
                         .requestMatchers("/v3/api-docs/**", "/swagger-ui/**", "/swagger-ui.html").permitAll()
                         .requestMatchers("/api/admin/**").hasRole("Admin")
+                        .requestMatchers(HARVESTER_RESTRICTED_PATHS).access(notHarvesterOnly())
                         .anyRequest().authenticated())
                 .oauth2ResourceServer(
                         oauth2 -> oauth2.jwt(jwt -> jwt.jwtAuthenticationConverter(jwtAuthenticationConverter())));
@@ -84,6 +94,32 @@ public class SecurityConfig {
             return authorities;
         });
         return converter;
+    }
+
+    /**
+     * Denies a request whose recognized business roles (the {@code ROLE_}-
+     * prefixed authorities; non-role scopes are ignored) are exactly
+     * {@code {ROLE_harvester}} and nothing else — a dedicated harvester-only
+     * account. A user who holds {@code harvester} alongside any other
+     * recognized role is unaffected and keeps normal access (ADR-001
+     * option B, FRS-007).
+     */
+    @Bean
+    public org.springframework.security.authorization.AuthorizationManager<org.springframework.security.web.access.intercept.RequestAuthorizationContext> notHarvesterOnly() {
+        return (authentication, context) -> {
+            org.springframework.security.core.Authentication auth = authentication.get();
+            if (auth == null || !auth.isAuthenticated()) {
+                return new org.springframework.security.authorization.AuthorizationDecision(false);
+            }
+
+            java.util.Set<String> roles = auth.getAuthorities().stream()
+                    .map(org.springframework.security.core.GrantedAuthority::getAuthority)
+                    .filter(a -> a.startsWith("ROLE_"))
+                    .collect(java.util.stream.Collectors.toSet());
+
+            boolean harvesterOnly = roles.equals(java.util.Set.of("ROLE_harvester"));
+            return new org.springframework.security.authorization.AuthorizationDecision(!harvesterOnly);
+        };
     }
 
     @Bean

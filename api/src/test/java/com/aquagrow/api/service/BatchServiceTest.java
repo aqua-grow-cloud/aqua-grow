@@ -45,6 +45,9 @@ class BatchServiceTest {
     @Mock
     private FishTypeRepository fishTypeRepository;
 
+    @Mock
+    private FishStockBalanceService fishStockBalanceService;
+
     @InjectMocks
     private BatchService batchService;
 
@@ -146,6 +149,65 @@ class BatchServiceTest {
         assertThat(capturedEvent.getType()).isEqualTo(FishStockEventType.SEED);
         assertThat(capturedEvent.getQuantityDelta()).isEqualTo(1000);
         assertThat(capturedEvent.getTenantId()).isEqualTo(TEST_TENANT_ID);
+    }
+
+    @Test
+    @DisplayName("createBatch - should adjust fish stock balance for seeded fish")
+    void createBatch_shouldAdjustFishStockBalanceForSeeding() {
+        // Given
+        FishSeed seed = FishSeed.builder()
+                .id("seed-1")
+                .pondId(TEST_POND_ID)
+                .fishTypeId(TEST_FISH_TYPE_ID)
+                .quantity(1000)
+                .sizeGrams(10.0)
+                .date(LocalDate.now())
+                .build();
+
+        Batch batch = Batch.builder()
+                .name("Test Batch")
+                .fishSeeds(new ArrayList<>(List.of(seed)))
+                .build();
+
+        Batch savedBatch = Batch.builder()
+                .id(TEST_BATCH_ID)
+                .name("Test Batch")
+                .tenantId(TEST_TENANT_ID)
+                .fishSeeds(new ArrayList<>(List.of(seed)))
+                .build();
+
+        when(batchRepository.save(any(Batch.class))).thenReturn(savedBatch);
+
+        // When
+        batchService.createBatch(batch);
+
+        // Then
+        verify(fishStockBalanceService).adjustBalance(TEST_TENANT_ID, TEST_POND_ID, TEST_FISH_TYPE_ID, 1000);
+    }
+
+    @Test
+    @DisplayName("logMortality - should adjust fish stock balance down by the mortality quantity")
+    void logMortality_shouldAdjustFishStockBalanceDown() {
+        // Given
+        FishSeed seed = FishSeed.builder()
+                .id("seed-1")
+                .pondId(TEST_POND_ID)
+                .fishTypeId(TEST_FISH_TYPE_ID)
+                .sizeGrams(12.0)
+                .build();
+
+        Batch batch = Batch.builder()
+                .id(TEST_BATCH_ID)
+                .fishSeeds(new ArrayList<>(List.of(seed)))
+                .build();
+
+        when(batchRepository.findById(TEST_BATCH_ID)).thenReturn(Optional.of(batch));
+
+        // When
+        batchService.logMortality(TEST_BATCH_ID, "seed-1", 25, LocalDate.now(), "disease");
+
+        // Then
+        verify(fishStockBalanceService).adjustBalance(any(), eq(TEST_POND_ID), eq(TEST_FISH_TYPE_ID), eq(-25));
     }
 
     @Test
@@ -428,6 +490,8 @@ class BatchServiceTest {
         assertThat(seed.getPondId()).isEqualTo("pond-B");
         assertThat(seed.getQuantity()).isEqualTo(1000); // Full quantity moved
         verify(fishStockEventRepository, times(2)).save(any(FishStockEvent.class)); // OUT + IN events
+        verify(fishStockBalanceService).adjustBalance(any(), eq("pond-A"), eq(TEST_FISH_TYPE_ID), eq(-1000));
+        verify(fishStockBalanceService).adjustBalance(any(), eq("pond-B"), eq(TEST_FISH_TYPE_ID), eq(1000));
     }
 
     @Test
