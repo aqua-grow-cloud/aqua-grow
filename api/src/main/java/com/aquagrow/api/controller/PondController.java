@@ -1,6 +1,9 @@
 package com.aquagrow.api.controller;
 
+import com.aquagrow.api.dto.AvailableFishStock;
 import com.aquagrow.api.model.Pond;
+import com.aquagrow.api.security.TenantContext;
+import com.aquagrow.api.service.FishStockBalanceService;
 import com.aquagrow.api.service.PondService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -21,6 +24,7 @@ import java.util.List;
 public class PondController {
 
     private final PondService pondService;
+    private final FishStockBalanceService fishStockBalanceService;
 
     @GetMapping
     public List<Pond> getAllPonds() {
@@ -96,5 +100,10 @@ public class PondController {
     @GetMapping("/utilization")
     public Double getPondUtilization() {
         return pondService.calculatePondUtilization();
+    }
+
+    @GetMapping("/{id}/available-fish-stock")
+    public List<AvailableFishStock> getAvailableFishStock(@PathVariable String id) {
+        return fishStockBalanceService.getAvailableStock(TenantContext.getTenantId(), id);
     }
 }

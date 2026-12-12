@@ -39,6 +39,7 @@ public class BatchService {
     private final PondRepository pondRepository;
     private final FishStockEventRepository fishStockEventRepository;
     private final FishTypeRepository fishTypeRepository;
+    private final FishStockBalanceService fishStockBalanceService;
 
     /**
      * Get all batches with optional filtering by name, pond, or fish type.
@@ -245,6 +246,7 @@ public class BatchService {
                             .build();
 
                     fishStockEventRepository.save(event);
+                    fishStockBalanceService.adjustBalance(tenantId, seed.getPondId(), seed.getFishTypeId(), -quantity);
                     log.info("Logged mortality of {} fish for seed {} in batch {}", quantity, seedId, batchId);
                     return batch;
                 });
@@ -408,6 +410,9 @@ public class BatchService {
                 .build();
 
         fishStockEventRepository.save(event);
+        if (quantityDelta != null) {
+            fishStockBalanceService.adjustBalance(tenantId, seed.getPondId(), seed.getFishTypeId(), quantityDelta);
+        }
         log.debug("Created stock event: {} for batch: {}", type, batchId);
     }
 
@@ -425,6 +430,7 @@ public class BatchService {
                 .referenceId(seed.getId())
                 .tenantId(tenantId)
                 .build());
+        fishStockBalanceService.adjustBalance(tenantId, sourcePondId, seed.getFishTypeId(), -quantity);
 
         // Transfer into target pond
         fishStockEventRepository.save(FishStockEvent.builder()
@@ -438,6 +444,7 @@ public class BatchService {
                 .referenceId(seed.getId())
                 .tenantId(tenantId)
                 .build());
+        fishStockBalanceService.adjustBalance(tenantId, targetPondId, seed.getFishTypeId(), quantity);
 
         log.debug("Created transfer events: {} -> {}", sourcePondId, targetPondId);
     }
