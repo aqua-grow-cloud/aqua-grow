@@ -6,6 +6,8 @@
         http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-latest.xsd">
 
     <changeSet id="26-add-fish-stock-balances" author="aquagrow">
+        <!-- Edited after release: databases that already ran the first version keep their result. -->
+        <validCheckSum>ANY</validCheckSum>
         <comment>Live running balance of fish per pond/fish-type/tenant, derived from fish_stock_events, for O(1) availability reads and an atomic over-harvest guard.</comment>
 
         <createTable tableName="fish_stock_balances">
