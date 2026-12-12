@@ -57,11 +57,11 @@ const stubs = {
             '<option v-for="it in items" :key="itemKey(it)" :value="itemKey(it)">{{ itemLabel(it) }}</option></select>',
         props: ['modelValue', 'items', 'itemTitle', 'itemValue', 'label'],
         methods: {
-            itemKey(this: { itemValue: string }, it: any): string {
-                return typeof it === 'object' ? it[this.itemValue] : it;
+            itemKey(this: { itemValue: string }, it: string | Record<string, string>): string {
+                return typeof it === 'object' ? (it[this.itemValue] ?? '') : it;
             },
-            itemLabel(this: { itemTitle: string }, it: any): string {
-                return typeof it === 'object' ? it[this.itemTitle] : it;
+            itemLabel(this: { itemTitle: string }, it: string | Record<string, string>): string {
+                return typeof it === 'object' ? (it[this.itemTitle] ?? '') : it;
             },
         },
     },

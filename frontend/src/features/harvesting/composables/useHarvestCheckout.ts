@@ -1,7 +1,7 @@
 import { computed, type MaybeRef, unref } from 'vue';
 import { useQueryClient } from '@tanstack/vue-query';
 import { fishStockService } from '../api/fishStockService';
-import { harvestLogService } from '../api/harvestLogService';
+import { harvestLogService, type HarvestLog } from '../api/harvestLogService';
 import { useApiAction } from '@/composables/useApiAction';
 
 export interface HarvestPreviewInput {
@@ -67,8 +67,8 @@ export function useHarvestCheckout(pondId: MaybeRef<string | undefined>) {
     const recordHarvestMutation = harvestLogService.useRecord();
 
     const { execute: submit, isLoading: isSubmitting, error } = useApiAction(
-        async (payload: Record<string, unknown>) => {
-            const result = await recordHarvestMutation.mutateAsync({ data: payload } as any);
+        async (payload: HarvestLog) => {
+            const result = await recordHarvestMutation.mutateAsync({ data: payload });
             queryClient.invalidateQueries({ queryKey: ['api', 'harvest-logs'] });
             queryClient.invalidateQueries({ queryKey: ['api', 'batches'] });
             queryClient.invalidateQueries({ queryKey: ['api', 'ponds'] });

@@ -71,20 +71,7 @@ public class HarvestService {
         // Atomic over-harvest guard (FRS-005, NFR-004, ADR-002): reject before
         // anything is created if the requested count exceeds the live balance.
         if (harvestLog.getCount() != null && harvestLog.getCount() > 0) {
-            int updated = fishStockBalanceRepository.deductBalance(
-                    tenantId, harvestLog.getPondId(), harvestLog.getFishTypeId(), harvestLog.getCount());
-            if (updated == 0) {
-                int available = fishStockBalanceRepository
-                        .findByTenantIdAndPondIdAndFishTypeId(tenantId, harvestLog.getPondId(), harvestLog.getFishTypeId())
-                        .map(FishStockBalance::getBalance)
-                        .orElse(0);
-                log.info("Harvest rejected (over-harvest) by {} (tenant: {}): pond={}, fishType={}, requested={}, available={}",
-                        actingUser(), tenantId, harvestLog.getPondId(), harvestLog.getFishTypeId(),
-                        harvestLog.getCount(), available);
-                throw new BusinessException(String.format(
-                        "Requested count (%d) exceeds available stock (%d) for this fish type in this pond.",
-                        harvestLog.getCount(), available));
-            }
+            deductStock(tenantId, harvestLog.getPondId(), harvestLog.getFishTypeId(), harvestLog.getCount());
         }
 
         harvestLog.setTenantId(tenantId);
@@ -156,8 +143,20 @@ public class HarvestService {
         // Re-validate and recalculate financials
         validateAndRecalculateHarvest(updated);
 
+        // Move the live balance by the change in count, under the same over-harvest guard as create.
+        // Read the old count before save: merging overwrites the managed entity.
+        int oldCount = existing.getCount() != null ? existing.getCount() : 0;
+        int newCount = updated.getCount() != null ? updated.getCount() : 0;
+        if (newCount > oldCount) {
+            deductStock(tenantId, updated.getPondId(), updated.getFishTypeId(), newCount - oldCount);
+        } else if (newCount < oldCount) {
+            fishStockBalanceService.adjustBalance(tenantId, updated.getPondId(), updated.getFishTypeId(), oldCount - newCount);
+        }
+
         HarvestLog saved = harvestLogRepository.save(updated);
         log.info("Updated harvest log: {} for tenant: {} (by {})", id, tenantId, actingUser());
+
+        syncHarvestStockEvent(saved);
 
         if (!wasFinal && willBeFinal && saved.getBatchId() != null) {
             handleFinalHarvest(saved, tenantId);
@@ -282,6 +281,11 @@ public class HarvestService {
             cultivationType = CultivationType.OTHER; // Default to OTHER if not set
         }
 
+        // A negative count would add fish back to stock.
+        if (harvestLog.getCount() != null && harvestLog.getCount() < 0) {
+            throw new BusinessException("Fish count cannot be negative");
+        }
+
         Double biomass = harvestLog.getBiomassWeight();
         Double basicRate = harvestLog.getBasicRate();
         Double avgWeightGrams = harvestLog.getAvgWeightGrams();
@@ -291,6 +295,12 @@ public class HarvestService {
         }
         if (basicRate == null || basicRate <= 0) {
             throw new BusinessException("Basic rate must be greater than 0");
+        }
+        // The average weight drives the rate, so derive it here rather than trusting the client to send it.
+        Integer count = harvestLog.getCount();
+        if (count != null && count > 0) {
+            avgWeightGrams = biomass * 1000 / count;
+            harvestLog.setAvgWeightGrams(avgWeightGrams);
         }
         if (avgWeightGrams == null) {
             avgWeightGrams = 0.0;
@@ -348,6 +358,42 @@ public class HarvestService {
 
         log.info("Harvest validated for {} - Type: {}, Biomass: {}kg, Discount: {}%, FinalRate: ₹{}, Revenue: ₹{}", 
             fishType.getName(), cultivationType, biomass, discountPercentage * 100, finalRate, revenue);
+    }
+
+    /** Atomically takes fish out of the live balance, rejecting a request larger than what is left. */
+    private void deductStock(String tenantId, String pondId, String fishTypeId, int count) {
+        if (fishStockBalanceRepository.deductBalance(tenantId, pondId, fishTypeId, count) > 0) {
+            return;
+        }
+        int available = fishStockBalanceRepository
+                .findByTenantIdAndPondIdAndFishTypeId(tenantId, pondId, fishTypeId)
+                .map(FishStockBalance::getBalance)
+                .orElse(0);
+        log.info("Harvest rejected (over-harvest) by {} (tenant: {}): pond={}, fishType={}, requested={}, available={}",
+                actingUser(), tenantId, pondId, fishTypeId, count, available);
+        throw new BusinessException(String.format(
+                "Requested count (%d) exceeds available stock (%d) for this fish type in this pond.",
+                count, available));
+    }
+
+    /** Keeps the ledger event of an edited harvest in step with the log. */
+    private void syncHarvestStockEvent(HarvestLog harvestLog) {
+        boolean hasFish = harvestLog.getCount() != null && harvestLog.getCount() > 0;
+        fishStockEventRepository.findByTypeAndReferenceId(FishStockEventType.HARVEST, harvestLog.getId())
+                .ifPresentOrElse(event -> {
+                    if (hasFish) {
+                        event.setQuantityDelta(-harvestLog.getCount());
+                        event.setDate(harvestLog.getDate());
+                        event.setAvgWeightGram(harvestLog.getAvgWeightGrams());
+                        fishStockEventRepository.save(event);
+                    } else {
+                        fishStockEventRepository.delete(event);
+                    }
+                }, () -> {
+                    if (hasFish) {
+                        createHarvestStockEvent(harvestLog);
+                    }
+                });
     }
 
     private void createHarvestStockEvent(HarvestLog harvestLog) {
