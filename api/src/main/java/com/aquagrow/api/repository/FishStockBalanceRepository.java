@@ -24,7 +24,7 @@ public interface FishStockBalanceRepository extends JpaRepository<FishStockBalan
      * was insufficient (or the row doesn't exist) — mirrors
      * {@code FeedStockRepository.deductStock}.
      */
-    @Modifying(clearAutomatically = true)
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
     @Transactional
     @Query("UPDATE FishStockBalance b SET b.balance = b.balance - :amount " +
            "WHERE b.tenantId = :tenantId AND b.pondId = :pondId AND b.fishTypeId = :fishTypeId " +
@@ -37,14 +37,15 @@ public interface FishStockBalanceRepository extends JpaRepository<FishStockBalan
     );
 
     /**
-     * Atomically adds a signed delta to an existing balance row.
-     * Returns the number of rows updated: 0 means no row exists yet for
-     * this pond/fish-type/tenant (caller should create one).
+     * Atomically adds a signed delta to an existing balance row, never taking it below zero.
+     * Returns the number of rows updated: 0 means either no row exists yet for this
+     * pond/fish-type/tenant, or a negative delta is larger than the balance.
      */
-    @Modifying(clearAutomatically = true)
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
     @Transactional
     @Query("UPDATE FishStockBalance b SET b.balance = b.balance + :delta " +
-           "WHERE b.tenantId = :tenantId AND b.pondId = :pondId AND b.fishTypeId = :fishTypeId")
+           "WHERE b.tenantId = :tenantId AND b.pondId = :pondId AND b.fishTypeId = :fishTypeId " +
+           "AND b.balance + :delta >= 0")
     int incrementBalance(
             @Param("tenantId") String tenantId,
             @Param("pondId") String pondId,

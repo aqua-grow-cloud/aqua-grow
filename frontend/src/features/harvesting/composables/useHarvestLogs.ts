@@ -1,4 +1,4 @@
-import { harvestLogService, type GetAllHarvestLogsParams } from '../api/harvestLogService';
+import { harvestLogService, type GetAllHarvestLogsParams, type HarvestLog } from '../api/harvestLogService';
 import { useQueryClient } from '@tanstack/vue-query';
 import { useApiAction } from '@/composables/useApiAction';
 import type { MaybeRef } from 'vue';
@@ -23,8 +23,8 @@ export function useHarvestLogs(params?: MaybeRef<GetAllHarvestLogsParams>) {
     }
 
     // Actions
-    async function recordHarvest(payload: any) {
-        await recordHarvestMutation.mutateAsync({ data: payload } as any);
+    async function recordHarvest(payload: HarvestLog) {
+        await recordHarvestMutation.mutateAsync({ data: payload });
         invalidateHarvestQueries();
     }
 
@@ -35,7 +35,7 @@ export function useHarvestLogs(params?: MaybeRef<GetAllHarvestLogsParams>) {
         execute: updateHarvestLog,
         isLoading: isUpdating,
     } = useApiAction(
-        async (id: string, payload: any) => {
+        async (id: string, payload: HarvestLog) => {
             const result = await harvestLogService.update(id, payload);
             invalidateHarvestQueries();
             return result;
