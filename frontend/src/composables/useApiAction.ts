@@ -2,7 +2,7 @@ import {ref, type Ref} from 'vue';
 import {useAquaStore} from '../stores/useAquaStore';
 import type {AxiosError} from 'axios';
 
-interface ErrorResponse {
+export interface ErrorResponse {
     message: string;
     type: 'VALIDATION_ERROR' | 'BUSINESS_ERROR' | 'SYSTEM_ERROR';
     fieldErrors?: Record<string, string>;

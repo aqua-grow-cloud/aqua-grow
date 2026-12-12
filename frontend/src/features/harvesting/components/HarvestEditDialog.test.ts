@@ -106,7 +106,7 @@ describe('HarvestEditDialog', () => {
 
         // Uncheck "Final harvest for this batch" (first checkbox) — now un-finalizing
         const checkboxes = wrapper.findAll('input[type="checkbox"]');
-        await checkboxes[0].setValue(false);
+        await checkboxes[0]!.setValue(false);
 
         const saveButton = () => wrapper.find('[data-testid="save-harvest-edit"]');
         expect(saveButton().attributes('disabled')).toBeDefined();

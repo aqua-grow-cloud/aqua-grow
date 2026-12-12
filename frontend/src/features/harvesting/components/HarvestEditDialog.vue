@@ -114,6 +114,7 @@ const isUnfinalizing = computed(() => originallyFinal.value && !isFinal.value);
 const canSave = computed(() => !isUnfinalizing.value || confirmUnfinalize.value);
 
 async function onSave() {
+  if (!props.log.id) return;
   await updateHarvestLog(props.log.id, {
     pondId: props.log.pondId,
     fishTypeId: props.log.fishTypeId,

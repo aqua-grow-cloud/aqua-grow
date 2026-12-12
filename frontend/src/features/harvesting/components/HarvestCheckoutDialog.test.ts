@@ -57,11 +57,11 @@ const stubs = {
             '<option v-for="it in items" :key="itemKey(it)" :value="itemKey(it)">{{ itemLabel(it) }}</option></select>',
         props: ['modelValue', 'items', 'itemTitle', 'itemValue', 'label'],
         methods: {
-            itemKey(it: any) {
-                return typeof it === 'object' ? it[this.itemValue as string] : it;
+            itemKey(this: { itemValue: string }, it: any): string {
+                return typeof it === 'object' ? it[this.itemValue] : it;
             },
-            itemLabel(it: any) {
-                return typeof it === 'object' ? it[this.itemTitle as string] : it;
+            itemLabel(this: { itemTitle: string }, it: any): string {
+                return typeof it === 'object' ? it[this.itemTitle] : it;
             },
         },
     },
@@ -98,24 +98,24 @@ describe('HarvestCheckoutDialog', () => {
 
         // Step 2: pick the fish type, enter a count above the available 50
         const selects = wrapper.findAll('select');
-        await selects[selects.length - 1].setValue('type-1');
+        await selects[selects.length - 1]!.setValue('type-1');
         const inputs = wrapper.findAll('input');
-        await inputs[0].setValue(999); // count
+        await inputs[0]!.setValue(999); // count
 
         expect(wrapper.find('[data-testid="over-stock-alert"]').exists()).toBe(true);
         const nextButtons = wrapper.findAll('button').filter((b) => b.text() === 'Next');
-        expect(nextButtons[nextButtons.length - 1].attributes('disabled')).toBeDefined();
+        expect(nextButtons[nextButtons.length - 1]!.attributes('disabled')).toBeDefined();
     });
 
     it('requires the second confirmation checkbox before submitting a final harvest', async () => {
         const wrapper = await mountOpenAtFishTypeStep();
 
         const selects = wrapper.findAll('select');
-        await selects[selects.length - 1].setValue('type-1');
+        await selects[selects.length - 1]!.setValue('type-1');
         const inputs = wrapper.findAll('input');
-        await inputs[0].setValue(10); // count
-        await inputs[1].setValue(5); // biomassWeight
-        await inputs[2].setValue(100); // basicRate
+        await inputs[0]!.setValue(10); // count
+        await inputs[1]!.setValue(5); // biomassWeight
+        await inputs[2]!.setValue(100); // basicRate
 
         await wrapper.findAll('button').find((b) => b.text() === 'Next')!.trigger('click'); // -> step 3
 
@@ -123,7 +123,7 @@ describe('HarvestCheckoutDialog', () => {
         expect(submitButton().attributes('disabled')).toBeUndefined(); // not final yet, allowed
 
         const checkboxes = wrapper.findAll('input[type="checkbox"]');
-        await checkboxes[0].setValue(true); // "mark as final harvest"
+        await checkboxes[0]!.setValue(true); // "mark as final harvest"
         expect(submitButton().attributes('disabled')).toBeDefined(); // now blocked pending second confirmation
 
         const confirmCheckbox = wrapper.find('[data-testid="confirm-final-checkbox"]');
