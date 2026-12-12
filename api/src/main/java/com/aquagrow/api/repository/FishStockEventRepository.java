@@ -12,4 +12,7 @@ public interface FishStockEventRepository extends JpaRepository<FishStockEvent, 
     List<FishStockEvent> findByPondId(String pondId);
 
     boolean existsByTypeAndReferenceId(com.aquagrow.api.model.FishStockEventType type, String referenceId);
+
+    java.util.Optional<FishStockEvent> findByTypeAndReferenceId(
+            com.aquagrow.api.model.FishStockEventType type, String referenceId);
 }

@@ -1,5 +1,6 @@
 import { harvestLogService, type GetAllHarvestLogsParams } from '../api/harvestLogService';
 import { useQueryClient } from '@tanstack/vue-query';
+import { useApiAction } from '@/composables/useApiAction';
 import type { MaybeRef } from 'vue';
 
 /**
@@ -15,13 +16,44 @@ export function useHarvestLogs(params?: MaybeRef<GetAllHarvestLogsParams>) {
     // Mutations
     const recordHarvestMutation = harvestLogService.useRecord();
 
-    // Actions
-    async function recordHarvest(payload: any) {
-        await recordHarvestMutation.mutateAsync({ data: payload } as any);
+    function invalidateHarvestQueries() {
         queryClient.invalidateQueries({ queryKey: ['api', 'harvest-logs'] });
         queryClient.invalidateQueries({ queryKey: ['api', 'batches'] });
         queryClient.invalidateQueries({ queryKey: ['api', 'ponds'] });
     }
+
+    // Actions
+    async function recordHarvest(payload: any) {
+        await recordHarvestMutation.mutateAsync({ data: payload } as any);
+        invalidateHarvestQueries();
+    }
+
+    // Edit/delete (STORY-009): business errors (over-stock, immutable-field
+    // change, state-conflict block) are surfaced via useApiAction's existing
+    // notification handling — no bespoke error UI needed here.
+    const {
+        execute: updateHarvestLog,
+        isLoading: isUpdating,
+    } = useApiAction(
+        async (id: string, payload: any) => {
+            const result = await harvestLogService.update(id, payload);
+            invalidateHarvestQueries();
+            return result;
+        },
+        { successMessage: 'Harvest log updated' }
+    );
+
+    const {
+        execute: deleteHarvestLog,
+        isLoading: isDeleting,
+    } = useApiAction(
+        async (id: string) => {
+            const result = await harvestLogService.delete(id);
+            invalidateHarvestQueries();
+            return result;
+        },
+        { successMessage: 'Harvest log deleted' }
+    );
 
     return {
         // Data
@@ -35,5 +67,9 @@ export function useHarvestLogs(params?: MaybeRef<GetAllHarvestLogsParams>) {
         refetch,
         recordHarvest,
         isRecording: recordHarvestMutation.isPending,
+        updateHarvestLog,
+        isUpdating,
+        deleteHarvestLog,
+        isDeleting,
     };
 }

@@ -3,6 +3,16 @@
     <PageHeader title="Harvest & Output Tracking">
       <template #actions>
         <v-btn
+          v-if="store.isOperator"
+          prepend-icon="mdi-cart-check"
+          color="success"
+          :to="undefined"
+          class="text-capitalize mr-2"
+          @click="checkoutOpen = true"
+        >
+          Harvest Checkout
+        </v-btn>
+        <v-btn
           prepend-icon="mdi-calculator"
           color="primary"
           variant="outlined"
@@ -13,6 +23,8 @@
         </v-btn>
       </template>
     </PageHeader>
+
+    <HarvestCheckoutDialog v-model:open="checkoutOpen" />
 
     <v-row>
       <!-- Harvest Entry Form -->
@@ -248,6 +260,7 @@
                 <th class="text-caption font-weight-bold">Net Amount</th>
                 <th class="text-caption font-weight-bold">Rate</th>
                 <th class="text-caption font-weight-bold">Avg. Wt. (KG)</th>
+                <th class="text-caption font-weight-bold">Actions</th>
               </tr>
             </thead>
             <tbody>
@@ -264,6 +277,10 @@
                 <td class="text-success font-weight-bold text-no-wrap">₹{{ (log.revenue || 0).toLocaleString('en-IN', {maximumFractionDigits: 0}) }}</td>
                 <td class="text-caption">{{ (log.finalRate || 0).toFixed(2) }}</td>
                 <td class="text-caption">{{ ((log.avgWeightGrams || 0)/1000).toFixed(3) }}</td>
+                <td v-if="store.isOperator || store.isManager" class="text-no-wrap">
+                  <v-btn icon="mdi-pencil" size="x-small" variant="text" :data-testid="`edit-${log.id}`" @click="openEdit(log)" />
+                  <v-btn icon="mdi-delete" size="x-small" variant="text" color="error" :data-testid="`delete-${log.id}`" @click="confirmDelete(log)" />
+                </td>
               </tr>
             </tbody>
           </v-table>
@@ -273,6 +290,14 @@
         </v-card>
       </v-col>
     </v-row>
+
+    <HarvestEditDialog
+      v-if="editingLog"
+      v-model:open="editDialogOpen"
+      :log="editingLog"
+      :pond-name="getPondName(editingLog.pondId)"
+      :fish-type-name="getFishTypeName(editingLog.fishTypeId)"
+    />
   </v-container>
 </template>
 
@@ -281,6 +306,8 @@ import {computed, ref, watch} from 'vue';
 import {useAquaStore} from '@/stores/useAquaStore.ts';
 import {useRouter} from 'vue-router';
 import PageHeader from '../../components/PageHeader.vue';
+import HarvestCheckoutDialog from './components/HarvestCheckoutDialog.vue';
+import HarvestEditDialog from './components/HarvestEditDialog.vue';
 import {useBatches} from '../batches/composables/useBatches';
 import {useHarvestLogs} from './composables/useHarvestLogs';
 import {usePonds} from '../ponds/composables/usePonds';
@@ -290,6 +317,23 @@ import type {Batch, HarvestLog} from '@/api/generated/model';
 const store = useAquaStore();
 const router = useRouter();
 
+const checkoutOpen = ref(false);
+const editDialogOpen = ref(false);
+const editingLog = ref<HarvestLog | null>(null);
+
+function openEdit(log: HarvestLog) {
+  editingLog.value = log;
+  editDialogOpen.value = true;
+}
+
+function confirmDelete(log: HarvestLog) {
+  if (!log.id) return;
+  if (confirm('Are you sure you want to delete this harvest log? This cannot be undone.')) {
+    deleteHarvestLog(log.id);
+  }
+}
+
+
 // State
 const isFinal = ref(false);
 const batchFilter = ref<string | null>(null);
@@ -298,7 +342,7 @@ const pondFilter = ref<string | null>(null);
 
 // Use composables
 const { batches, getBatchById } = useBatches();
-const { harvestLogs, recordHarvest } = useHarvestLogs(computed(() => ({
+const { harvestLogs, recordHarvest, deleteHarvestLog } = useHarvestLogs(computed(() => ({
     batchId: batchFilter.value || undefined,
     fishTypeId: fishTypeIdFilter.value || undefined,
     pondId: pondFilter.value || undefined

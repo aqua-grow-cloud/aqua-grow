@@ -22,6 +22,7 @@ import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.Mockito.*;
 
 /**
@@ -46,6 +47,12 @@ class HarvestServiceTest {
 
     @Mock
     private FishTypeRepository fishTypeRepository;
+
+    @Mock
+    private FishStockBalanceRepository fishStockBalanceRepository;
+
+    @Mock
+    private FishStockBalanceService fishStockBalanceService;
 
     @InjectMocks
     private HarvestService harvestService;
@@ -74,6 +81,10 @@ class HarvestServiceTest {
     @BeforeEach
     void setUp() {
         TenantContext.setTenantId(TEST_TENANT_ID);
+        // Default: plenty of stock available, so existing tests that aren't
+        // about the over-harvest guard don't need to know about it.
+        lenient().when(fishStockBalanceRepository.deductBalance(any(), any(), any(), anyInt()))
+                .thenReturn(1);
     }
 
     @AfterEach
@@ -254,6 +265,39 @@ class HarvestServiceTest {
         harvestService.recordHarvest(log);
 
         // Then
+        verify(fishStockEventRepository, never()).save(any());
+    }
+
+    @Test
+    @DisplayName("recordHarvest - should reject over-harvest and create nothing")
+    void recordHarvest_shouldRejectOverHarvest() {
+        // Given
+        HarvestLog log = HarvestLog.builder()
+                .batchId(TEST_BATCH_ID)
+                .pondId(TEST_POND_ID)
+                .fishTypeId(TEST_FISH_TYPE_ID)
+                .count(500)
+                .avgWeightGrams(250.0)
+                .biomassWeight(TEST_BIOMASS)
+                .basicRate(TEST_BASIC_RATE)
+                .date(LocalDate.now())
+                .build();
+
+        stubShrimpFishType();
+        when(fishStockBalanceRepository.deductBalance(TEST_TENANT_ID, TEST_POND_ID, TEST_FISH_TYPE_ID, 500))
+                .thenReturn(0);
+        FishStockBalance currentBalance = FishStockBalance.builder()
+                .tenantId(TEST_TENANT_ID).pondId(TEST_POND_ID).fishTypeId(TEST_FISH_TYPE_ID).balance(120)
+                .build();
+        when(fishStockBalanceRepository.findByTenantIdAndPondIdAndFishTypeId(TEST_TENANT_ID, TEST_POND_ID, TEST_FISH_TYPE_ID))
+                .thenReturn(Optional.of(currentBalance));
+
+        // When / Then
+        assertThatThrownBy(() -> harvestService.recordHarvest(log))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("Requested count (500) exceeds available stock (120)");
+
+        verify(harvestLogRepository, never()).save(any());
         verify(fishStockEventRepository, never()).save(any());
     }
 
@@ -543,5 +587,284 @@ class HarvestServiceTest {
         assertThat(pondA.getCurrentBatchId()).isNull();
         assertThat(pondB.getCurrentBatchId()).isNull();
         verify(pondRepository, times(2)).save(any(Pond.class));
+    }
+
+    // ========== UPDATE HARVEST LOG TESTS (STORY-005) ==========
+
+    @Test
+    @DisplayName("updateHarvestLog - should recalculate and save when nothing identity-related changes")
+    void updateHarvestLog_shouldRecalculateAndSave() {
+        // Given
+        HarvestLog existing = HarvestLog.builder()
+                .id("harvest-1")
+                .tenantId(TEST_TENANT_ID)
+                .pondId(TEST_POND_ID)
+                .fishTypeId(TEST_FISH_TYPE_ID)
+                .batchId(TEST_BATCH_ID)
+                .count(100)
+                .isFinal(false)
+                .build();
+
+        HarvestLog updated = HarvestLog.builder()
+                .pondId(TEST_POND_ID)
+                .fishTypeId(TEST_FISH_TYPE_ID)
+                .batchId(TEST_BATCH_ID)
+                .count(120)
+                .avgWeightGrams(250.0)
+                .biomassWeight(TEST_BIOMASS)
+                .basicRate(TEST_BASIC_RATE)
+                .isFinal(false)
+                .build();
+
+        when(harvestLogRepository.findById("harvest-1")).thenReturn(Optional.of(existing));
+        stubShrimpFishType();
+        when(harvestLogRepository.save(any(HarvestLog.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        // When
+        HarvestLog result = harvestService.updateHarvestLog("harvest-1", updated);
+
+        // Then
+        assertThat(result.getCount()).isEqualTo(120);
+        assertThat(result.getPondId()).isEqualTo(TEST_POND_ID);
+        assertThat(result.getFishTypeId()).isEqualTo(TEST_FISH_TYPE_ID);
+    }
+
+    @Test
+    @DisplayName("updateHarvestLog - should reject access for a different tenant's harvest log")
+    void updateHarvestLog_shouldRejectCrossTenantAccess() {
+        // Given
+        HarvestLog existing = HarvestLog.builder()
+                .id("harvest-1").tenantId("other-tenant").pondId(TEST_POND_ID).fishTypeId(TEST_FISH_TYPE_ID)
+                .build();
+        HarvestLog updated = HarvestLog.builder().count(100).build();
+
+        when(harvestLogRepository.findById("harvest-1")).thenReturn(Optional.of(existing));
+
+        // When / Then
+        assertThatThrownBy(() -> harvestService.updateHarvestLog("harvest-1", updated))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("Access denied");
+
+        verify(harvestLogRepository, never()).save(any());
+    }
+
+    @Test
+    @DisplayName("updateHarvestLog - should reject changing the pond")
+    void updateHarvestLog_shouldRejectPondChange() {
+        // Given
+        HarvestLog existing = HarvestLog.builder()
+                .id("harvest-1").tenantId(TEST_TENANT_ID).pondId(TEST_POND_ID).fishTypeId(TEST_FISH_TYPE_ID)
+                .build();
+        HarvestLog updated = HarvestLog.builder().pondId("some-other-pond").build();
+
+        when(harvestLogRepository.findById("harvest-1")).thenReturn(Optional.of(existing));
+
+        // When / Then
+        assertThatThrownBy(() -> harvestService.updateHarvestLog("harvest-1", updated))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("Pond and fish type cannot be changed");
+
+        verify(harvestLogRepository, never()).save(any());
+    }
+
+    @Test
+    @DisplayName("updateHarvestLog - should reject changing the fish type")
+    void updateHarvestLog_shouldRejectFishTypeChange() {
+        // Given
+        HarvestLog existing = HarvestLog.builder()
+                .id("harvest-1").tenantId(TEST_TENANT_ID).pondId(TEST_POND_ID).fishTypeId(TEST_FISH_TYPE_ID)
+                .build();
+        HarvestLog updated = HarvestLog.builder().fishTypeId("some-other-type").build();
+
+        when(harvestLogRepository.findById("harvest-1")).thenReturn(Optional.of(existing));
+
+        // When / Then
+        assertThatThrownBy(() -> harvestService.updateHarvestLog("harvest-1", updated))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("Pond and fish type cannot be changed");
+
+        verify(harvestLogRepository, never()).save(any());
+    }
+
+    @Test
+    @DisplayName("updateHarvestLog - isFinal false to true should run final harvest closure")
+    void updateHarvestLog_falseToTrue_runsClosure() {
+        // Given
+        FishSeed seed = FishSeed.builder().id("seed-1").fishTypeId(TEST_FISH_TYPE_ID).pondId(TEST_POND_ID)
+                .status("Active").build();
+        Batch batch = Batch.builder().id(TEST_BATCH_ID).fishSeeds(new ArrayList<>(List.of(seed))).build();
+        Pond pond = Pond.builder().id(TEST_POND_ID).currentBatchId(TEST_BATCH_ID).build();
+
+        HarvestLog existing = HarvestLog.builder()
+                .id("harvest-1").tenantId(TEST_TENANT_ID).pondId(TEST_POND_ID).fishTypeId(TEST_FISH_TYPE_ID)
+                .batchId(TEST_BATCH_ID).isFinal(false).build();
+        HarvestLog updated = HarvestLog.builder()
+                .pondId(TEST_POND_ID).fishTypeId(TEST_FISH_TYPE_ID).batchId(TEST_BATCH_ID)
+                .biomassWeight(TEST_BIOMASS).basicRate(TEST_BASIC_RATE).isFinal(true).build();
+
+        when(harvestLogRepository.findById("harvest-1")).thenReturn(Optional.of(existing));
+        stubShrimpFishType();
+        when(harvestLogRepository.save(any(HarvestLog.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(batchRepository.findById(TEST_BATCH_ID)).thenReturn(Optional.of(batch));
+        when(pondRepository.findById(TEST_POND_ID)).thenReturn(Optional.of(pond));
+
+        // When
+        harvestService.updateHarvestLog("harvest-1", updated);
+
+        // Then
+        assertThat(seed.getStatus()).isEqualTo("Harvested");
+        assertThat(pond.getCurrentBatchId()).isNull(); // no other active seeds remain
+    }
+
+    @Test
+    @DisplayName("updateHarvestLog - isFinal true to false should reverse closure when pond unchanged")
+    void updateHarvestLog_trueToFalse_reversesWhenConsistent() {
+        // Given
+        FishSeed seed = FishSeed.builder().id("seed-1").fishTypeId(TEST_FISH_TYPE_ID).pondId(TEST_POND_ID)
+                .status("Harvested").build();
+        Batch batch = Batch.builder().id(TEST_BATCH_ID).fishSeeds(new ArrayList<>(List.of(seed))).build();
+        Pond pond = Pond.builder().id(TEST_POND_ID).currentBatchId(null).build(); // cleared by the original closure
+
+        HarvestLog existing = HarvestLog.builder()
+                .id("harvest-1").tenantId(TEST_TENANT_ID).pondId(TEST_POND_ID).fishTypeId(TEST_FISH_TYPE_ID)
+                .batchId(TEST_BATCH_ID).isFinal(true).build();
+        HarvestLog updated = HarvestLog.builder()
+                .pondId(TEST_POND_ID).fishTypeId(TEST_FISH_TYPE_ID).batchId(TEST_BATCH_ID)
+                .biomassWeight(TEST_BIOMASS).basicRate(TEST_BASIC_RATE).isFinal(false).build();
+
+        when(harvestLogRepository.findById("harvest-1")).thenReturn(Optional.of(existing));
+        stubShrimpFishType();
+        when(harvestLogRepository.save(any(HarvestLog.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(batchRepository.findById(TEST_BATCH_ID)).thenReturn(Optional.of(batch));
+        when(pondRepository.findById(TEST_POND_ID)).thenReturn(Optional.of(pond));
+
+        // When
+        harvestService.updateHarvestLog("harvest-1", updated);
+
+        // Then
+        assertThat(seed.getStatus()).isEqualTo("Active");
+        assertThat(pond.getCurrentBatchId()).isEqualTo(TEST_BATCH_ID);
+    }
+
+    @Test
+    @DisplayName("updateHarvestLog - isFinal true to false should be blocked when pond reassigned, nothing changed")
+    void updateHarvestLog_trueToFalse_blockedWhenPondReassigned() {
+        // Given
+        Pond pond = Pond.builder().id(TEST_POND_ID).currentBatchId("some-other-batch").build();
+
+        HarvestLog existing = HarvestLog.builder()
+                .id("harvest-1").tenantId(TEST_TENANT_ID).pondId(TEST_POND_ID).fishTypeId(TEST_FISH_TYPE_ID)
+                .batchId(TEST_BATCH_ID).isFinal(true).build();
+        HarvestLog updated = HarvestLog.builder()
+                .pondId(TEST_POND_ID).fishTypeId(TEST_FISH_TYPE_ID).batchId(TEST_BATCH_ID)
+                .biomassWeight(TEST_BIOMASS).basicRate(TEST_BASIC_RATE).isFinal(false).build();
+
+        when(harvestLogRepository.findById("harvest-1")).thenReturn(Optional.of(existing));
+        when(pondRepository.findById(TEST_POND_ID)).thenReturn(Optional.of(pond));
+
+        // When / Then
+        assertThatThrownBy(() -> harvestService.updateHarvestLog("harvest-1", updated))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("pond has been reassigned to a different batch");
+
+        verify(harvestLogRepository, never()).save(any());
+        verify(batchRepository, never()).findById(any());
+        verify(pondRepository, never()).save(any());
+    }
+
+    // ========== DELETE HARVEST LOG TESTS (STORY-006) ==========
+
+    @Test
+    @DisplayName("deleteHarvestLog - should reject access for a different tenant's harvest log")
+    void deleteHarvestLog_shouldRejectCrossTenantAccess() {
+        // Given
+        HarvestLog existing = HarvestLog.builder()
+                .id("harvest-1").tenantId("other-tenant").build();
+
+        when(harvestLogRepository.findById("harvest-1")).thenReturn(Optional.of(existing));
+
+        // When / Then
+        assertThatThrownBy(() -> harvestService.deleteHarvestLog("harvest-1"))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("Access denied");
+
+        verify(harvestLogRepository, never()).deleteById(any());
+    }
+
+    @Test
+    @DisplayName("deleteHarvestLog - should delete log, matching stock event, and restore balance for a non-final harvest")
+    void deleteHarvestLog_nonFinal_deletesAndRestoresBalance() {
+        // Given
+        HarvestLog existing = HarvestLog.builder()
+                .id("harvest-1").tenantId(TEST_TENANT_ID).pondId(TEST_POND_ID).fishTypeId(TEST_FISH_TYPE_ID)
+                .batchId(TEST_BATCH_ID).count(150).isFinal(false).build();
+        FishStockEvent event = FishStockEvent.builder().id("event-1").type(FishStockEventType.HARVEST)
+                .referenceId("harvest-1").build();
+
+        when(harvestLogRepository.findById("harvest-1")).thenReturn(Optional.of(existing));
+        when(fishStockEventRepository.findByTypeAndReferenceId(FishStockEventType.HARVEST, "harvest-1"))
+                .thenReturn(Optional.of(event));
+
+        // When
+        harvestService.deleteHarvestLog("harvest-1");
+
+        // Then
+        verify(harvestLogRepository).deleteById("harvest-1");
+        verify(fishStockEventRepository).delete(event);
+        verify(fishStockBalanceService).adjustBalance(TEST_TENANT_ID, TEST_POND_ID, TEST_FISH_TYPE_ID, 150);
+        verify(batchRepository, never()).findById(any()); // not final, no closure to reverse
+    }
+
+    @Test
+    @DisplayName("deleteHarvestLog - should reverse closure when final and pond unchanged")
+    void deleteHarvestLog_final_reversesWhenConsistent() {
+        // Given
+        FishSeed seed = FishSeed.builder().id("seed-1").fishTypeId(TEST_FISH_TYPE_ID).pondId(TEST_POND_ID)
+                .status("Harvested").build();
+        Batch batch = Batch.builder().id(TEST_BATCH_ID).fishSeeds(new ArrayList<>(List.of(seed))).build();
+        Pond pond = Pond.builder().id(TEST_POND_ID).currentBatchId(null).build();
+
+        HarvestLog existing = HarvestLog.builder()
+                .id("harvest-1").tenantId(TEST_TENANT_ID).pondId(TEST_POND_ID).fishTypeId(TEST_FISH_TYPE_ID)
+                .batchId(TEST_BATCH_ID).count(100).isFinal(true).build();
+
+        when(harvestLogRepository.findById("harvest-1")).thenReturn(Optional.of(existing));
+        when(fishStockEventRepository.findByTypeAndReferenceId(FishStockEventType.HARVEST, "harvest-1"))
+                .thenReturn(Optional.empty());
+        when(pondRepository.findById(TEST_POND_ID)).thenReturn(Optional.of(pond));
+        when(batchRepository.findById(TEST_BATCH_ID)).thenReturn(Optional.of(batch));
+
+        // When
+        harvestService.deleteHarvestLog("harvest-1");
+
+        // Then
+        verify(harvestLogRepository).deleteById("harvest-1");
+        assertThat(seed.getStatus()).isEqualTo("Active");
+        assertThat(pond.getCurrentBatchId()).isEqualTo(TEST_BATCH_ID);
+    }
+
+    @Test
+    @DisplayName("deleteHarvestLog - should be blocked when pond reassigned, nothing deleted")
+    void deleteHarvestLog_final_blockedWhenPondReassigned() {
+        // Given
+        Pond pond = Pond.builder().id(TEST_POND_ID).currentBatchId("some-other-batch").build();
+
+        HarvestLog existing = HarvestLog.builder()
+                .id("harvest-1").tenantId(TEST_TENANT_ID).pondId(TEST_POND_ID).fishTypeId(TEST_FISH_TYPE_ID)
+                .batchId(TEST_BATCH_ID).count(100).isFinal(true).build();
+
+        when(harvestLogRepository.findById("harvest-1")).thenReturn(Optional.of(existing));
+        when(pondRepository.findById(TEST_POND_ID)).thenReturn(Optional.of(pond));
+
+        // When / Then
+        assertThatThrownBy(() -> harvestService.deleteHarvestLog("harvest-1"))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("pond has been reassigned to a different batch");
+
+        verify(harvestLogRepository, never()).deleteById(any());
+        verify(fishStockEventRepository, never()).delete(any(FishStockEvent.class));
+        verify(fishStockBalanceService, never()).adjustBalance(any(), any(), any(), anyInt());
+        verify(batchRepository, never()).findById(any());
+        verify(pondRepository, never()).save(any());
     }
 }

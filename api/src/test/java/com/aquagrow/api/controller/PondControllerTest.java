@@ -44,6 +44,9 @@ class PondControllerTest {
     @MockitoBean
     private PondService pondService;
 
+    @MockitoBean
+    private com.aquagrow.api.service.FishStockBalanceService fishStockBalanceService;
+
     private static final String POND_ID = "pond-1";
 
     @Test
@@ -310,6 +313,27 @@ class PondControllerTest {
         // When & Then
         mockMvc.perform(get("/api/ponds"))
                 .andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    @WithMockUser
+    @DisplayName("GET /api/ponds/{id}/available-fish-stock - Should return available stock per fish type")
+    void getAvailableFishStock_shouldReturnAvailableStock() throws Exception {
+        // Given
+        com.aquagrow.api.dto.AvailableFishStock stock = new com.aquagrow.api.dto.AvailableFishStock(
+                "type-1", "Rohu", 120);
+        when(fishStockBalanceService.getAvailableStock(any(), eq(POND_ID)))
+                .thenReturn(List.of(stock));
+
+        // When & Then
+        mockMvc.perform(get("/api/ponds/{id}/available-fish-stock", POND_ID))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$", hasSize(1)))
+                .andExpect(jsonPath("$[0].fishTypeId", is("type-1")))
+                .andExpect(jsonPath("$[0].fishTypeName", is("Rohu")))
+                .andExpect(jsonPath("$[0].availableCount", is(120)));
+
+        verify(fishStockBalanceService).getAvailableStock(any(), eq(POND_ID));
     }
 
     private Pond createTestPond(String id, String name, Double area) {

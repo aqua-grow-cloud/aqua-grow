@@ -7,6 +7,8 @@ import com.aquagrow.api.security.TenantContext;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.Example;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -28,6 +30,8 @@ public class HarvestService {
     private final PondRepository pondRepository;
     private final FishStockEventRepository fishStockEventRepository;
     private final FishTypeRepository fishTypeRepository;
+    private final FishStockBalanceRepository fishStockBalanceRepository;
+    private final FishStockBalanceService fishStockBalanceService;
 
     /**
      * Get all harvest logs with optional filtering.
@@ -51,6 +55,7 @@ public class HarvestService {
     /**
      * Record a harvest event.
      * Automatically validates and recalculates rates based on cultivation type,
+     * atomically guards against over-harvest against the live stock balance,
      * creates stock events, and handles batch closure if final harvest.
      */
     @Transactional
@@ -63,10 +68,29 @@ public class HarvestService {
         // Validate and recalculate harvest values based on cultivation type
         validateAndRecalculateHarvest(harvestLog);
 
+        // Atomic over-harvest guard (FRS-005, NFR-004, ADR-002): reject before
+        // anything is created if the requested count exceeds the live balance.
+        if (harvestLog.getCount() != null && harvestLog.getCount() > 0) {
+            int updated = fishStockBalanceRepository.deductBalance(
+                    tenantId, harvestLog.getPondId(), harvestLog.getFishTypeId(), harvestLog.getCount());
+            if (updated == 0) {
+                int available = fishStockBalanceRepository
+                        .findByTenantIdAndPondIdAndFishTypeId(tenantId, harvestLog.getPondId(), harvestLog.getFishTypeId())
+                        .map(FishStockBalance::getBalance)
+                        .orElse(0);
+                log.info("Harvest rejected (over-harvest) by {} (tenant: {}): pond={}, fishType={}, requested={}, available={}",
+                        actingUser(), tenantId, harvestLog.getPondId(), harvestLog.getFishTypeId(),
+                        harvestLog.getCount(), available);
+                throw new BusinessException(String.format(
+                        "Requested count (%d) exceeds available stock (%d) for this fish type in this pond.",
+                        harvestLog.getCount(), available));
+            }
+        }
+
         harvestLog.setTenantId(tenantId);
         HarvestLog savedLog = harvestLogRepository.save(harvestLog);
-        log.info("Recorded harvest: {} for batch: {}, pond: {}", 
-            savedLog.getId(), savedLog.getBatchId(), savedLog.getPondId());
+        log.info("Recorded harvest: {} for batch: {}, pond: {} (by {}, tenant: {})",
+            savedLog.getId(), savedLog.getBatchId(), savedLog.getPondId(), actingUser(), tenantId);
 
         // Create stock event for harvest
         if (savedLog.getCount() != null && savedLog.getCount() > 0) {
@@ -82,8 +106,21 @@ public class HarvestService {
     }
 
     /**
+     * Best-effort acting-user identifier for audit logging (NFR-005).
+     * Falls back to "unknown" outside a real security context (e.g. tests).
+     */
+    private String actingUser() {
+        Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
+        return authentication != null ? authentication.getName() : "unknown";
+    }
+
+    /**
      * Update an existing harvest log.
-     * Re-validates and recalculates rates from the submitted values.
+     * Re-validates and recalculates rates from the submitted values. Pond
+     * and fish type are immutable once a log exists (FRS-008); flipping
+     * {@code isFinal} runs or reverses the same batch-closure logic as
+     * create, unless the pond has moved on to a different batch since,
+     * in which case the whole update is blocked (FRS-010).
      */
     @Transactional
     public HarvestLog updateHarvestLog(String id, HarvestLog updated) {
@@ -95,20 +132,48 @@ public class HarvestService {
             throw new BusinessException("Access denied for harvest log: " + id);
         }
 
+        boolean pondChanged = updated.getPondId() != null && !updated.getPondId().equals(existing.getPondId());
+        boolean fishTypeChanged = updated.getFishTypeId() != null && !updated.getFishTypeId().equals(existing.getFishTypeId());
+        if (pondChanged || fishTypeChanged) {
+            throw new BusinessException("Pond and fish type cannot be changed on an existing harvest log.");
+        }
+
+        boolean wasFinal = Boolean.TRUE.equals(existing.getIsFinal());
+        boolean willBeFinal = Boolean.TRUE.equals(updated.getIsFinal());
+
+        // Block before anything is changed if un-finalizing would conflict
+        // with a pond that's since moved on to a different batch (FRS-010).
+        if (wasFinal && !willBeFinal && existing.getBatchId() != null) {
+            checkPondConsistentWithBatch(existing.getPondId(), existing.getBatchId());
+        }
+
         // Preserve identity fields
         updated.setId(id);
         updated.setTenantId(tenantId);
+        updated.setPondId(existing.getPondId());
+        updated.setFishTypeId(existing.getFishTypeId());
 
         // Re-validate and recalculate financials
         validateAndRecalculateHarvest(updated);
 
         HarvestLog saved = harvestLogRepository.save(updated);
-        log.info("Updated harvest log: {} for tenant: {}", id, tenantId);
+        log.info("Updated harvest log: {} for tenant: {} (by {})", id, tenantId, actingUser());
+
+        if (!wasFinal && willBeFinal && saved.getBatchId() != null) {
+            handleFinalHarvest(saved, tenantId);
+        } else if (wasFinal && !willBeFinal && existing.getBatchId() != null) {
+            reverseFinalHarvestClosure(existing.getBatchId(), existing.getPondId(), existing.getFishTypeId(), tenantId);
+        }
+
         return saved;
     }
 
     /**
-     * Delete a harvest log by ID.
+     * Delete a harvest log by ID. Also deletes the matching stock event,
+     * restores the fish-stock balance it deducted, and — if it was a
+     * final harvest — reverses the batch-closure effects, unless the
+     * pond has since been reassigned to a different batch, in which case
+     * the whole delete is blocked (FRS-009, FRS-010, ADR-003).
      */
     @Transactional
     public void deleteHarvestLog(String id) {
@@ -120,11 +185,83 @@ public class HarvestService {
             throw new BusinessException("Access denied for harvest log: " + id);
         }
 
+        boolean wasFinal = Boolean.TRUE.equals(existing.getIsFinal());
+
+        // Block before anything is deleted if reversing this final harvest
+        // would conflict with a pond that's since moved to a different batch.
+        if (wasFinal && existing.getBatchId() != null) {
+            checkPondConsistentWithBatch(existing.getPondId(), existing.getBatchId());
+        }
+
         harvestLogRepository.deleteById(id);
-        log.info("Deleted harvest log: {} for tenant: {}", id, tenantId);
+
+        fishStockEventRepository.findByTypeAndReferenceId(FishStockEventType.HARVEST, id)
+                .ifPresent(fishStockEventRepository::delete);
+
+        // Restore the balance this harvest deducted — the balance table is a
+        // derived cache of the event ledger (ADR-002/07-data-model.md); deleting
+        // the event without restoring the balance would leave it permanently wrong.
+        if (existing.getCount() != null && existing.getCount() > 0) {
+            fishStockBalanceService.adjustBalance(tenantId, existing.getPondId(), existing.getFishTypeId(), existing.getCount());
+        }
+
+        if (wasFinal && existing.getBatchId() != null) {
+            reverseFinalHarvestClosure(existing.getBatchId(), existing.getPondId(), existing.getFishTypeId(), tenantId);
+        }
+
+        log.info("Deleted harvest log: {} for tenant: {} (by {})", id, tenantId, actingUser());
     }
 
     // ========== Private Helper Methods ==========
+
+    /**
+     * Throws if reversing a final-harvest closure would conflict with a
+     * pond that's since been reassigned to a different batch (ADR-003,
+     * FRS-010). Call this before any mutation — it changes nothing itself.
+     * Shared between edit ({@code updateHarvestLog}) and delete
+     * ({@code deleteHarvestLog}, added in STORY-006).
+     */
+    private void checkPondConsistentWithBatch(String pondId, String batchId) {
+        if (pondId == null || batchId == null) {
+            return;
+        }
+        pondRepository.findById(pondId).ifPresent(pond -> {
+            if (pond.getCurrentBatchId() != null && !pond.getCurrentBatchId().equals(batchId)) {
+                log.info("Blocked un-finalize/delete by {}: pond {} has moved on to batch {} since batch {} closed it",
+                        actingUser(), pondId, pond.getCurrentBatchId(), batchId);
+                throw new BusinessException(
+                        "Cannot modify: pond has been reassigned to a different batch since this harvest closed it. Correct this manually.");
+            }
+        });
+    }
+
+    /**
+     * Pure mutation: reverses a final-harvest closure (seeds back to
+     * Active, pond assignment restored). Caller must have already passed
+     * {@link #checkPondConsistentWithBatch}.
+     */
+    private void reverseFinalHarvestClosure(String batchId, String pondId, String fishTypeId, String tenantId) {
+        batchRepository.findById(batchId).ifPresent(batch -> {
+            if (batch.getFishSeeds() != null) {
+                batch.getFishSeeds().forEach(seed -> {
+                    if (fishTypeId.equalsIgnoreCase(seed.getFishTypeId())) {
+                        seed.setStatus("Active");
+                    }
+                });
+                batchRepository.save(batch);
+            }
+        });
+
+        if (pondId != null) {
+            pondRepository.findById(pondId).ifPresent(pond -> {
+                pond.setCurrentBatchId(batchId);
+                pondRepository.save(pond);
+            });
+        }
+
+        log.info("Reversed final harvest closure for batch {} (pond: {}, fishType: {}, tenant: {}, by: {})",
+                batchId, pondId, fishTypeId, tenantId, actingUser());
+    }
 
     /**
      * Validates and recalculates harvest values based on cultivation type.

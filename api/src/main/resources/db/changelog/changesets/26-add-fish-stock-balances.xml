@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<databaseChangeLog
+        xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+        xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog
+        http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-latest.xsd">
+
+    <changeSet id="26-add-fish-stock-balances" author="aquagrow">
+        <comment>Live running balance of fish per pond/fish-type/tenant, derived from fish_stock_events, for O(1) availability reads and an atomic over-harvest guard.</comment>
+
+        <createTable tableName="fish_stock_balances">
+            <column name="id" type="VARCHAR(36)">
+                <constraints primaryKey="true" nullable="false"/>
+            </column>
+            <column name="pond_id" type="VARCHAR(36)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="fish_type_id" type="VARCHAR(36)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="tenant_id" type="VARCHAR(255)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="balance" type="INTEGER" defaultValueNumeric="0">
+                <constraints nullable="false"/>
+            </column>
+        </createTable>
+
+        <addUniqueConstraint
+                tableName="fish_stock_balances"
+                columnNames="pond_id, fish_type_id, tenant_id"
+                constraintName="uq_fish_stock_balances_pond_type_tenant"/>
+
+        <sql>
+            ALTER TABLE fish_stock_balances ADD CONSTRAINT chk_fish_stock_balances_non_negative CHECK (balance >= 0);
+        </sql>
+
+        <createIndex indexName="idx_fish_stock_balances_tenant_id" tableName="fish_stock_balances">
+            <column name="tenant_id"/>
+        </createIndex>
+
+        <!-- Backfill from existing fish_stock_events history so prior data isn't lost. -->
+        <sql>
+            INSERT INTO fish_stock_balances (id, pond_id, fish_type_id, tenant_id, balance)
+            SELECT gen_random_uuid()::varchar, pond_id, fish_type_id, tenant_id, SUM(quantity_delta)
+            FROM fish_stock_events
+            WHERE fish_type_id IS NOT NULL
+            GROUP BY pond_id, fish_type_id, tenant_id;
+        </sql>
+    </changeSet>
+
+</databaseChangeLog>
