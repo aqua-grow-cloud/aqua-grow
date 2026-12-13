@@ -1,6 +1,6 @@
 # Harvest checkout: count default and review breakdown
 
-Initiative `2026-12-13-harvest-checkout-defaults` | Status: approved by the owner, 2026-12-13
+Initiative `2026-12-13-harvest-checkout-defaults` | Status: built. The owner answered the draft on 2026-12-13 with the fish/shrimp rule; taken as go-ahead
 
 Condensed form of phases 01-09 for a small change to an existing screen. Condensing is the owner's decision
 (`troubleshooting.md`, "This workflow doesn't fit our project's situation").
@@ -38,4 +38,11 @@ Owner's rule: the 5% discount and the commission apply to fish only. Shrimp has 
 
 ## Decisions
 
-- Harvester-only users see the commission on the fish review; it is worked out from figures they typed.
+- Proposed, not yet confirmed by the owner: harvester-only users see the commission on the fish review, as it is worked
+  out from figures they typed. Pull request #28 hides commission on saved records, so its review should know this.
+- Code review: Next stays disabled until the fish type has loaded, so a shrimp review never shows fish deductions.
+
+## Left as they are
+
+- Count is set when the fish type is chosen; it does not follow a later change in available stock.
+- A rejected submit still closes the checkout and loses what was typed (unchanged behaviour).

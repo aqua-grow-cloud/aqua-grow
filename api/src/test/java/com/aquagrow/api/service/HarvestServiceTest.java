@@ -110,6 +110,25 @@ class HarvestServiceTest {
         assertThat(saved.getRevenue()).isEqualTo(TEST_BIOMASS * TEST_BASIC_RATE);
     }
 
+    @Test
+    @DisplayName("recordHarvest - should take the 5% discount and the commission for fish")
+    void recordHarvest_shouldTakeDiscountAndCommissionForFish() {
+        FishType rohu = FishType.builder().id(TEST_FISH_TYPE_ID).name("Rohu")
+                .cultivationType(CultivationType.FISH).tenantId(TEST_TENANT_ID).build();
+        when(fishTypeRepository.findById(TEST_FISH_TYPE_ID)).thenReturn(Optional.of(rohu));
+        when(harvestLogRepository.save(any(HarvestLog.class))).thenAnswer(call -> call.getArgument(0));
+        HarvestLog harvest = HarvestLog.builder()
+                .fishTypeId(TEST_FISH_TYPE_ID).pondId(TEST_POND_ID).count(10)
+                .biomassWeight(20.0).basicRate(100.0).commissionRate(0.2)
+                .build();
+
+        HarvestLog saved = harvestService.recordHarvest(harvest);
+
+        assertThat(saved.getDiscountWeight()).isCloseTo(1.0, within(1e-9));
+        assertThat(saved.getCommission()).isCloseTo(3.8, within(1e-9));
+        assertThat(saved.getRevenue()).isCloseTo(1896.2, within(1e-9));
+    }
+
     // ========== GET TESTS ==========
 
     @Test

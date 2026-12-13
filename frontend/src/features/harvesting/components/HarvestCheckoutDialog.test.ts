@@ -3,6 +3,9 @@ import { mount } from '@vue/test-utils';
 import { createPinia, setActivePinia } from 'pinia';
 import HarvestCheckoutDialog from './HarvestCheckoutDialog.vue';
 
+const fishTypes = vi.hoisted(() => ({
+    value: undefined as { id: string; name: string; cultivationType: string }[] | undefined,
+}));
 const mutateAsync = vi.hoisted(() => vi.fn().mockResolvedValue({ id: 'harvest-1' }));
 
 vi.mock('@tanstack/vue-query', () => ({
@@ -18,14 +21,7 @@ vi.mock('../../ponds/composables/usePonds', () => ({
 
 vi.mock('../../settings/api/fishTypeService', () => ({
     fishTypeService: {
-        useGetAll: () => ({
-            data: {
-                value: [
-                    { id: 'type-1', name: 'Rohu', cultivationType: 'FISH' },
-                    { id: 'type-2', name: 'Vannamei', cultivationType: 'SHRIMP' },
-                ],
-            },
-        }),
+        useGetAll: () => ({ data: fishTypes }),
     },
 }));
 
@@ -107,6 +103,10 @@ async function mountOpenAtFishTypeStep() {
 describe('HarvestCheckoutDialog', () => {
     beforeEach(() => {
         setActivePinia(createPinia());
+        fishTypes.value = [
+            { id: 'type-1', name: 'Rohu', cultivationType: 'FISH' },
+            { id: 'type-2', name: 'Vannamei', cultivationType: 'SHRIMP' },
+        ];
     });
 
     it('flags an over-stock request and disables proceeding to preview', async () => {
@@ -186,6 +186,19 @@ describe('HarvestCheckoutDialog', () => {
         expect(text).toContain('Weight after discount19.00 kg');
         expect(text).toContain('Commission (0.2%)-₹3.80');
         expect(text).toContain('₹1896.20');
+    });
+
+    // Without the type the review cannot tell shrimp from fish, so it must not be shown
+    it('does not go to review before the fish types have loaded', async () => {
+        fishTypes.value = undefined;
+        const wrapper = await mountOpenAtFishTypeStep();
+        await pickFishType(wrapper, 'type-2');
+        const inputs = wrapper.findAll('input');
+        await inputs[1]!.setValue(20); // biomassWeight
+        await inputs[2]!.setValue(100); // basicRate
+
+        const next = wrapper.findAll('button').find((b) => b.text() === 'Next')!;
+        expect(next.attributes('disabled')).toBeDefined();
     });
 
     it('takes no discount or commission for shrimp', async () => {

@@ -155,13 +155,14 @@ watch(fishTypeId, (id) => {
 
 // Shrimp carries no 5% discount and no commission
 const { data: fishTypes } = fishTypeService.useGetAll();
-const cultivationType = computed(() => fishTypes.value?.find((ft) => ft.id === fishTypeId.value)?.cultivationType);
+const selectedType = computed(() => fishTypes.value?.find((ft) => ft.id === fishTypeId.value));
+const cultivationType = computed(() => selectedType.value?.cultivationType);
 const isShrimp = computed(() => cultivationType.value === 'SHRIMP');
 
 const overStock = computed(() => !!fishTypeId.value && count.value > availableCountFor(fishTypeId.value));
 
 const canProceedToPreview = computed(() =>
-  !!fishTypeId.value && count.value > 0 && biomassWeight.value > 0 && basicRate.value > 0 && !overStock.value
+  !!selectedType.value && count.value > 0 && biomassWeight.value > 0 && basicRate.value > 0 && !overStock.value
 );
 
 const preview = computed(() =>
