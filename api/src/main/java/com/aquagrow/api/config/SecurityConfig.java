@@ -15,6 +15,7 @@ import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
 import java.util.Arrays;
 import java.util.List;
 
+import static org.springframework.http.HttpMethod.GET;
 import static org.springframework.http.HttpMethod.OPTIONS;
 
 @Configuration
@@ -24,12 +25,19 @@ import static org.springframework.http.HttpMethod.OPTIONS;
 public class SecurityConfig {
 
     /**
-     * Paths excluded from a request whose only recognized business role
-     * is {@code harvester} (ADR-001, FRS-007). A user who also holds any
-     * other role is unaffected — see {@link #notHarvesterOnly()}.
+     * Roles that give a user access of their own. Anything else in a token, such as the roles Keycloak adds to every
+     * user (offline_access, uma_authorization, default-roles-*, the account client's roles), does not count.
      */
-    private static final String[] HARVESTER_RESTRICTED_PATHS = {
-            "/api/feed-stock/**", "/api/employees/**", "/api/salary-payments/**", "/api/suppliers/**"
+    private static final java.util.Set<String> APP_ROLES_BESIDES_HARVESTER = java.util.Set.of(
+            "ROLE_Admin", "ROLE_Manager", "ROLE_Operator", "ROLE_manager", "ROLE_pond-manager", "ROLE_feeder");
+
+    /**
+     * What harvest checkout needs: harvest logs, and reading ponds, batches and fish types (FRS-007, BRD-006).
+     * A harvester-only account gets these and nothing else, so a new endpoint is closed to it until listed here.
+     */
+    private static final String HARVEST_LOG_PATHS = "/api/harvest-logs/**";
+    private static final String[] HARVESTER_READ_PATHS = {
+            "/api/ponds/**", "/api/batches/**", "/api/fish-types/**"
     };
 
     @Value("${cors.allowed-origins}")
@@ -42,11 +50,15 @@ public class SecurityConfig {
                 .csrf(csrf -> csrf.disable())
                 .authorizeHttpRequests(auth -> auth
                         .requestMatchers(OPTIONS, "/**").permitAll()
-                        .requestMatchers("/actuator/**").permitAll()
+                        // Only the probes are public. The rest of actuator serves heap dumps and the log file, and
+                        // the deployment exposes all of it, so it is closed here whatever the properties say.
+                        .requestMatchers("/actuator/health/**", "/actuator/info").permitAll()
+                        .requestMatchers("/actuator/**").denyAll()
                         .requestMatchers("/v3/api-docs/**", "/swagger-ui/**", "/swagger-ui.html").permitAll()
                         .requestMatchers("/api/admin/**").hasRole("Admin")
-                        .requestMatchers(HARVESTER_RESTRICTED_PATHS).access(notHarvesterOnly())
-                        .anyRequest().authenticated())
+                        .requestMatchers(HARVEST_LOG_PATHS, "/error").authenticated()
+                        .requestMatchers(GET, HARVESTER_READ_PATHS).authenticated()
+                        .anyRequest().access(notHarvesterOnly()))
                 .oauth2ResourceServer(
                         oauth2 -> oauth2.jwt(jwt -> jwt.jwtAuthenticationConverter(jwtAuthenticationConverter())));
 
@@ -97,27 +109,26 @@ public class SecurityConfig {
     }
 
     /**
-     * Denies a request whose recognized business roles (the {@code ROLE_}-
-     * prefixed authorities; non-role scopes are ignored) are exactly
-     * {@code {ROLE_harvester}} and nothing else — a dedicated harvester-only
-     * account. A user who holds {@code harvester} alongside any other
-     * recognized role is unaffected and keeps normal access (ADR-001
-     * option B, FRS-007).
+     * Denies a request from a harvester-only account: one holding {@code harvester} and none of
+     * {@link #APP_ROLES_BESIDES_HARVESTER}. A user who holds {@code harvester} alongside one of those
+     * keeps normal access (ADR-001 option B, FRS-007).
      */
     @Bean
     public org.springframework.security.authorization.AuthorizationManager<org.springframework.security.web.access.intercept.RequestAuthorizationContext> notHarvesterOnly() {
         return (authentication, context) -> {
             org.springframework.security.core.Authentication auth = authentication.get();
-            if (auth == null || !auth.isAuthenticated()) {
+            // Spring's anonymous user reports itself as authenticated, so it has to be checked for by type
+            if (auth == null || !auth.isAuthenticated()
+                    || auth instanceof org.springframework.security.authentication.AnonymousAuthenticationToken) {
                 return new org.springframework.security.authorization.AuthorizationDecision(false);
             }
 
             java.util.Set<String> roles = auth.getAuthorities().stream()
                     .map(org.springframework.security.core.GrantedAuthority::getAuthority)
-                    .filter(a -> a.startsWith("ROLE_"))
                     .collect(java.util.stream.Collectors.toSet());
 
-            boolean harvesterOnly = roles.equals(java.util.Set.of("ROLE_harvester"));
+            boolean harvesterOnly = roles.contains("ROLE_harvester")
+                    && java.util.Collections.disjoint(roles, APP_ROLES_BESIDES_HARVESTER);
             return new org.springframework.security.authorization.AuthorizationDecision(!harvesterOnly);
         };
     }
