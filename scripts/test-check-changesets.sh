@@ -13,7 +13,14 @@ git init -q -b main
 git config user.email test@example.com
 git config user.name test
 mkdir -p "$DIR"
+MASTER=api/src/main/resources/db/changelog/db.changelog-master.xml
+FIRST='    <include file="db/changelog/changesets/01-first.xml"/>'
+OTHER='    <include file="db/changelog/changesets/02-second.xml"/>'
+# write_master <line>...
+write_master() { printf '%s\n' '<databaseChangeLog>' "$@" '</databaseChangeLog>' > "$MASTER"; }
 echo one > "$DIR/01-first.xml"
+echo two > "$DIR/02-second.xml"
+write_master "$FIRST" "$OTHER"
 git add . && git commit -qm base
 
 failures=0
@@ -32,7 +39,7 @@ check() {
     fi
 }
 
-check "a new changeset is allowed"          0 "" "echo two > $DIR/02-second.xml"
+check "a new changeset is allowed"          0 "" "echo three > $DIR/03-third.xml"
 check "a change elsewhere is allowed"       0 "" "echo x > other.txt"
 check "an edited changeset is refused"      1 "" "echo edited > $DIR/01-first.xml"
 check "a deleted changeset is refused"      1 "" "rm $DIR/01-first.xml"
@@ -41,6 +48,12 @@ check "a stated reason allows the edit"     0 $'Summary\r\nChangeset-edit-reason
     "echo edited > $DIR/01-first.xml"
 check "an empty reason does not"            1 $'Changeset-edit-reason: \r\n' "echo edited > $DIR/01-first.xml"
 check "a mention mid-line does not"         1 "add a Changeset-edit-reason: line" "echo edited > $DIR/01-first.xml"
-BASE=no-such-ref check "an unknown base ref is an error" 2 "" "echo two > $DIR/02-second.xml"
+THIRD='    <include file="db/changelog/changesets/03-third.xml"/>'
+check "a new include is allowed"            0 "" 'write_master "$FIRST" "$OTHER" "$THIRD"'
+check "a removed include is refused"        1 "" 'write_master "$FIRST"'
+check "a commented-out include is refused"  1 "" 'write_master "$FIRST" "<!--" "$OTHER" "-->"'
+check "a reordered include is refused"      1 "" 'write_master "$OTHER" "$FIRST"'
+check "a reason allows removing an include" 0 "Changeset-edit-reason: never released" 'write_master "$FIRST"'
+BASE=no-such-ref check "an unknown base ref is an error" 2 "" "echo three > $DIR/03-third.xml"
 
 [ "$failures" = 0 ] || { echo "$failures failed"; exit 1; }

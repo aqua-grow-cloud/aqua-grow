@@ -17,7 +17,8 @@ Raise `required_approving_review_count` once there is a second reviewer or agent
 Databases that already ran a changeset never run it again, so a released one is not edited: add a new changeset.
 On every pull request that touches the backend, the `backend` job:
 
-1. fails if a changeset on the base branch is edited, renamed or deleted (`scripts/check-changesets.sh`);
+1. fails if a changeset on the base branch is edited, renamed or deleted, or is removed from or moved within
+   `db.changelog-master.xml` (`scripts/check-changesets.sh`);
 2. builds the base branch's schema on an empty PostgreSQL 15 and applies the pull request's changelog on top
    (`MigrationUpgradeTest`).
 
@@ -26,6 +27,7 @@ If a released changeset must change, add a line to the pull request description,
     Changeset-edit-reason: <why>
 
 The upgrade still fails on the changed checksum unless the changeset also declares `validCheckSum`.
+Changeset 26 already declares `ANY`, so for it the reason line is the only guard.
 The upgrade runs on an empty schema, so it does not catch a change that only fails on existing rows.
 
 ## If the self-hosted runner is offline
