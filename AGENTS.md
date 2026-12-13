@@ -27,6 +27,7 @@ Some `api` tests start PostgreSQL 15 with Testcontainers, so `:api:test` and `bu
 ## Development process
 - Branch from `origin/main`, one pull request per change. `main` accepts only pull requests with a green `ci`.
 - Read `docs/ci-gates.md` before changing the Liquibase changelog, or when a merge is blocked.
+- New features follow `docs/workflow/phases/00-orchestrator.md`.
 - Designs and implementation plans live in `docs/superpowers/`.
 
 ## Hard rules

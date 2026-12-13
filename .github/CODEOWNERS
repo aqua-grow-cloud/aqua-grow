@@ -1,4 +1,5 @@
 # Asked to review changes to these paths. Not enforced until main requires approvals.
+/docs/workflow/                                                  @narasimharajupathpati-a11y
 /api/src/main/resources/db/changelog/                            @narasimharajupathpati-a11y
 /api/src/main/java/com/aquagrow/api/security/                    @narasimharajupathpati-a11y
 /api/src/main/java/com/aquagrow/api/config/SecurityConfig.java   @narasimharajupathpati-a11y
