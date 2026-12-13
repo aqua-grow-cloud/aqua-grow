@@ -2,6 +2,7 @@ name: CI
 
 on:
   pull_request:
+    types: [opened, synchronize, reopened, edited]   # edited: a reason added to the description re-runs the checks
   workflow_call:   # also run by publish.yml on pushes to main
 
 concurrency:
@@ -36,6 +37,7 @@ jobs:
               - 'settings.gradle'
               - 'gradle.properties'
               - 'docker/**'
+              - 'scripts/*check-changesets.sh'
               - '.github/workflows/ci.yml'
             frontend:
               - 'frontend/**'
@@ -47,13 +49,35 @@ jobs:
     runs-on: ${{ vars.SELF_HOSTED == 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","aqua-grow-mac"]') || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0   # the changeset checks compare with the base branch
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '21'
       - uses: gradle/actions/setup-gradle@v4
+      # The description and branch name are passed as variables: they must never be spliced into a script.
+      - name: Released changesets are not edited
+        if: github.event_name == 'pull_request'
+        env:
+          PR_BODY: ${{ github.event.pull_request.body }}
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          bash scripts/test-check-changesets.sh
+          bash scripts/check-changesets.sh "origin/${BASE_REF}"
+      - name: Copy the base branch's changelog for the upgrade test
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          base="$(mktemp -d "${RUNNER_TEMP}/base-changelog.XXXXXX")"
+          git archive "origin/${BASE_REF}" api/src/main/resources | tar -x -C "$base"
+          echo "MIGRATION_BASE_DIR=$base/api/src/main/resources" >> "$GITHUB_ENV"
       - name: Build and test (api, mcp, resource-monitor)
         run: ./gradlew build --console=plain
+      - name: The schema upgrade test ran
+        if: github.event_name == 'pull_request'
+        run: grep -q 'tests="1" skipped="0"' api/build/test-results/test/TEST-com.aquagrow.api.MigrationUpgradeTest.xml
       # Known drift: the API renamed operations (logSample -> createSampleLog, ...) and added ~45 endpoints after
       # frontend/openapi.json was last exported. Advisory until the frontend is moved to the new names, then
       # delete `continue-on-error` so drift fails the build.

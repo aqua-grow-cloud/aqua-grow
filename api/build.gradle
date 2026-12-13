@@ -34,3 +34,13 @@ dependencies {
     testImplementation 'org.testcontainers:testcontainers-junit-jupiter'
     testRuntimeOnly 'com.h2database:h2'
 }
+
+// MigrationUpgradeTest reads a copy of the base branch's resources. Declare it, so that a cached or
+// up-to-date result from a run without it cannot stand in for the upgrade check.
+tasks.named('test') {
+    def baseDir = providers.environmentVariable('MIGRATION_BASE_DIR')
+    inputs.property('migrationBaseDir', baseDir.orElse(''))
+    if (baseDir.present) {
+        inputs.dir(baseDir).withPathSensitivity(PathSensitivity.RELATIVE)
+    }
+}
