@@ -20,7 +20,7 @@ public interface FeedStockRepository extends JpaRepository<FeedStock, String> {
 
     java.util.Optional<FeedStock> findByTenantIdAndFeedType(String tenantId, String feedType);
 
-    @Modifying(clearAutomatically = true)
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
     @Transactional
     @Query("UPDATE FeedStock f SET f.currentStock = f.currentStock - :amount, f.lastUpdated = :now " +
            "WHERE f.tenantId = :tenantId AND f.feedType = :feedType AND f.currentStock >= :amount")
