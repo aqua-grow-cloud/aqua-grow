@@ -38,7 +38,7 @@ public interface FishStockBalanceRepository extends JpaRepository<FishStockBalan
 
     /**
      * Atomically adds a signed delta to an existing balance row, never taking it below zero.
-     * Returns the number of rows updated: 0 means either no row exists yet for this
+     * Returns the number of rows updated: 0 means there is no row for this
      * pond/fish-type/tenant, or a negative delta is larger than the balance.
      */
     @Modifying(flushAutomatically = true, clearAutomatically = true)
@@ -47,6 +47,25 @@ public interface FishStockBalanceRepository extends JpaRepository<FishStockBalan
            "WHERE b.tenantId = :tenantId AND b.pondId = :pondId AND b.fishTypeId = :fishTypeId " +
            "AND b.balance + :delta >= 0")
     int incrementBalance(
+            @Param("tenantId") String tenantId,
+            @Param("pondId") String pondId,
+            @Param("fishTypeId") String fishTypeId,
+            @Param("delta") int delta
+    );
+
+    /**
+     * Adds to the balance, creating the row if there is none. One statement, so two first stockings
+     * of the same pond and fish type cannot collide. {@code delta} must be positive.
+     * Native, so the tenant filter does not apply: the tenant is part of the values and the conflict key.
+     */
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Transactional
+    @Query(value = "INSERT INTO fish_stock_balances (id, pond_id, fish_type_id, tenant_id, balance) " +
+           "VALUES (:id, :pondId, :fishTypeId, :tenantId, :delta) " +
+           "ON CONFLICT (pond_id, fish_type_id, tenant_id) " +
+           "DO UPDATE SET balance = fish_stock_balances.balance + excluded.balance", nativeQuery = true)
+    int upsertBalance(
+            @Param("id") String id,
             @Param("tenantId") String tenantId,
             @Param("pondId") String pondId,
             @Param("fishTypeId") String fishTypeId,
