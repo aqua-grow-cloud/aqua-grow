@@ -22,6 +22,12 @@ cd frontend && npm test -- --run     # Vitest (use --run, watch mode never exits
 cd frontend && npm run build
 ```
 Run only the tests for the service you changed, then the broader build if the change is shared.
+Some `api` tests start PostgreSQL 15 with Testcontainers, so `:api:test` and `build` need Docker running.
+
+## Development process
+- Branch from `origin/main`, one pull request per change. `main` accepts only pull requests with a green `ci`.
+- Read `docs/ci-gates.md` before changing the Liquibase changelog, or when a merge is blocked.
+- Designs and implementation plans live in `docs/superpowers/`.
 
 ## Hard rules
 1. **Multi-tenancy:** every JPA entity has `tenantId` and `@Filter(name = "tenantFilter", condition = "tenant_id = :tenantId")`. Always set `TenantContext.getTenantId()` when creating entities.
@@ -39,6 +45,8 @@ Run only the tests for the service you changed, then the broader build if the ch
 - 4 spaces, K&R braces, ~120 cols. Lombok: `@Data @Builder @NoArgsConstructor @AllArgsConstructor @RequiredArgsConstructor @Slf4j`.
 - DB names `snake_case`. Classes carry a suffix: `PondController`, `PondRepository`, `BatchService`.
 - Controller tests: `@WebMvcTest`; repository tests: `@DataJpaTest`.
+- Stock, feed and money writes are tested with `@PostgresTest` (`api/src/test/java/com/aquagrow/api/support/`),
+  a `@DataJpaTest` on real PostgreSQL with real commits. The fish stock upsert is PostgreSQL-only SQL, so H2 cannot run it.
 
 ## Frontend conventions
 - Feature-first: `src/features/<feature>/{components,composables,api,stores}` plus `<Feature>Page.vue`. Add routes in `router/index.ts`.
