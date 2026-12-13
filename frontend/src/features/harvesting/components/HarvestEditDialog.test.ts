@@ -7,6 +7,19 @@ vi.mock('@tanstack/vue-query', () => ({
     useQueryClient: () => ({ invalidateQueries: vi.fn() }),
 }));
 
+vi.mock('../../settings/api/fishTypeService', () => ({
+    fishTypeService: {
+        useGetAll: () => ({
+            data: {
+                value: [
+                    { id: 'type-1', name: 'Rohu', cultivationType: 'FISH' },
+                    { id: 'type-2', name: 'Vannamei', cultivationType: 'SHRIMP' },
+                ],
+            },
+        }),
+    },
+}));
+
 const mockUpdate = vi.fn().mockResolvedValue({ id: 'harvest-1' });
 
 vi.mock('../api/harvestLogService', () => ({
@@ -95,6 +108,18 @@ describe('HarvestEditDialog', () => {
             pondId: 'pond-1',
             fishTypeId: 'type-1',
         }));
+    });
+
+    it('has no commission for shrimp and saves none', async () => {
+        const wrapper = mount(HarvestEditDialog, {
+            props: { open: true, log: { ...baseLog, fishTypeId: 'type-2' }, pondName: 'Pond A', fishTypeName: 'Vannamei' },
+            global: { stubs },
+        });
+
+        expect(wrapper.find('[data-testid="commission-rate"]').exists()).toBe(false);
+        await wrapper.find('[data-testid="save-harvest-edit"]').trigger('click');
+
+        expect(mockUpdate).toHaveBeenCalledWith('harvest-1', expect.objectContaining({ commissionRate: 0 }));
     });
 
     it('requires a second confirmation before saving an un-finalize (true -> false)', async () => {

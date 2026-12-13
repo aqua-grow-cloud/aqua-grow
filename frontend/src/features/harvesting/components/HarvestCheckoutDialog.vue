@@ -54,7 +54,7 @@
             <v-col cols="6">
               <v-text-field v-model.number="basicRate" type="number" label="Rate (₹/kg)" variant="outlined" density="compact" />
             </v-col>
-            <v-col cols="6">
+            <v-col cols="6" v-if="!isShrimp">
               <v-text-field v-model.number="commissionRate" type="number" label="Commission (%)" variant="outlined" density="compact" />
             </v-col>
             <v-col cols="12">
@@ -76,6 +76,11 @@
           <div class="bg-grey-lighten-4 pa-4 rounded-lg mb-4" data-testid="harvest-preview">
             <div class="d-flex justify-space-between"><span>Average weight</span><strong>{{ preview.avgWeightGrams.toFixed(1) }}g</strong></div>
             <div class="d-flex justify-space-between"><span>Rate applied</span><strong>₹{{ preview.finalRate.toFixed(2) }}/kg</strong></div>
+            <template v-if="!isShrimp">
+              <div class="d-flex justify-space-between"><span>Discount (5%)</span><strong class="text-error">-{{ preview.discountWeight.toFixed(2) }} kg</strong></div>
+              <div class="d-flex justify-space-between"><span>Weight after discount</span><strong>{{ preview.actualWeight.toFixed(2) }} kg</strong></div>
+              <div class="d-flex justify-space-between"><span>Commission ({{ commissionRate || 0 }}%)</span><strong class="text-error">-₹{{ preview.commission.toFixed(2) }}</strong></div>
+            </template>
             <div class="d-flex justify-space-between"><span>Revenue</span><strong class="text-success">₹{{ preview.revenue.toFixed(2) }}</strong></div>
           </div>
 
@@ -118,6 +123,7 @@
 import { computed, ref, watch } from 'vue';
 import { usePonds } from '../../ponds/composables/usePonds';
 import { useHarvestCheckout, calculateHarvestPreview } from '../composables/useHarvestCheckout';
+import { fishTypeService } from '../../settings/api/fishTypeService';
 
 const open = defineModel<boolean>('open', { default: false });
 
@@ -142,10 +148,21 @@ watch(pondId, () => {
   fishTypeId.value = undefined;
 });
 
+// Most harvests take everything left, so start from the available count
+watch(fishTypeId, (id) => {
+  count.value = availableCountFor(id);
+});
+
+// Shrimp carries no 5% discount and no commission
+const { data: fishTypes } = fishTypeService.useGetAll();
+const selectedType = computed(() => fishTypes.value?.find((ft) => ft.id === fishTypeId.value));
+const cultivationType = computed(() => selectedType.value?.cultivationType);
+const isShrimp = computed(() => cultivationType.value === 'SHRIMP');
+
 const overStock = computed(() => !!fishTypeId.value && count.value > availableCountFor(fishTypeId.value));
 
 const canProceedToPreview = computed(() =>
-  !!fishTypeId.value && count.value > 0 && biomassWeight.value > 0 && basicRate.value > 0 && !overStock.value
+  !!selectedType.value && count.value > 0 && biomassWeight.value > 0 && basicRate.value > 0 && !overStock.value
 );
 
 const preview = computed(() =>
@@ -154,6 +171,7 @@ const preview = computed(() =>
     count: count.value,
     basicRate: basicRate.value,
     commissionRate: commissionRate.value,
+    cultivationType: cultivationType.value,
   })
 );
 
@@ -181,7 +199,7 @@ async function onSubmit() {
     count: count.value,
     biomassWeight: biomassWeight.value,
     basicRate: basicRate.value,
-    commissionRate: commissionRate.value,
+    commissionRate: isShrimp.value ? 0 : commissionRate.value,
     buyer: buyer.value,
     date: new Date().toISOString().substring(0, 10),
     isFinal: markFinal.value,

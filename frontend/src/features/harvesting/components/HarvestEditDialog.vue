@@ -29,8 +29,8 @@
           <v-col cols="6">
             <v-text-field v-model.number="basicRate" type="number" label="Rate (₹/kg)" variant="outlined" density="compact" />
           </v-col>
-          <v-col cols="6">
-            <v-text-field v-model.number="commissionRate" type="number" label="Commission (%)" variant="outlined" density="compact" />
+          <v-col cols="6" v-if="!isShrimp">
+            <v-text-field data-testid="commission-rate" v-model.number="commissionRate" type="number" label="Commission (%)" variant="outlined" density="compact" />
           </v-col>
           <v-col cols="12">
             <v-text-field v-model="buyer" label="Buyer" variant="outlined" density="compact" />
@@ -72,6 +72,7 @@
 import { computed, ref, watch } from 'vue';
 import type { HarvestLog } from '../api/harvestLogService';
 import { useHarvestLogs } from '../composables/useHarvestLogs';
+import { fishTypeService } from '../../settings/api/fishTypeService';
 
 const props = defineProps<{
   log: HarvestLog;
@@ -87,6 +88,10 @@ const count = ref(0);
 const biomassWeight = ref(0);
 const basicRate = ref(0);
 const commissionRate = ref(0);
+const { data: fishTypes } = fishTypeService.useGetAll();
+// Shrimp carries no commission
+const isShrimp = computed(() =>
+  fishTypes.value?.find((ft) => ft.id === props.log.fishTypeId)?.cultivationType === 'SHRIMP');
 const buyer = ref('');
 const isFinal = ref(false);
 const confirmUnfinalize = ref(false);
@@ -122,7 +127,7 @@ async function onSave() {
     count: count.value,
     biomassWeight: biomassWeight.value,
     basicRate: basicRate.value,
-    commissionRate: commissionRate.value,
+    commissionRate: isShrimp.value ? 0 : commissionRate.value,
     buyer: buyer.value,
     date: props.log.date,
     isFinal: isFinal.value,
