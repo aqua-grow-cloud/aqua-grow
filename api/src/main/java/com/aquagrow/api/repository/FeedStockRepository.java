@@ -30,4 +30,16 @@ public interface FeedStockRepository extends JpaRepository<FeedStock, String> {
         @Param("amount") double amount,
         @Param("now") LocalDateTime now
     );
+
+    /** Adds to the balance in the database, so that concurrent additions and deductions are all kept. */
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Transactional
+    @Query("UPDATE FeedStock f SET f.currentStock = f.currentStock + :amount, f.lastUpdated = :now " +
+           "WHERE f.tenantId = :tenantId AND f.feedType = :feedType")
+    int addStock(
+        @Param("tenantId") String tenantId,
+        @Param("feedType") String feedType,
+        @Param("amount") double amount,
+        @Param("now") LocalDateTime now
+    );
 }
