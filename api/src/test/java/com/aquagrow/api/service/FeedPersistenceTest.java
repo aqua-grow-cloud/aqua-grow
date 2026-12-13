@@ -6,15 +6,20 @@ import com.aquagrow.api.model.*;
 import com.aquagrow.api.repository.*;
 import com.aquagrow.api.security.TenantContext;
 import com.aquagrow.api.support.PostgresTest;
+import jakarta.persistence.EntityManager;
+import org.hibernate.Session;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.LocalDate;
 import java.util.List;
+import java.util.function.Supplier;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -31,6 +36,8 @@ class FeedPersistenceTest {
     @Autowired private FeedLogRepository feedLogRepository;
     @Autowired private FeedStockRepository feedStockRepository;
     @Autowired private JdbcTemplate jdbcTemplate;
+    @Autowired private PlatformTransactionManager transactionManager;
+    @Autowired private EntityManager entityManager;
 
     private String stockId;
 
@@ -87,14 +94,44 @@ class FeedPersistenceTest {
 
     @Test
     void createFeedLog_bySubTenant_deductsParentStock() {
-        TenantContext.setTenantId("sub-1");
-        TenantContext.setParentTenantId(TENANT);
+        asSubTenant(() -> feedService.createFeedLog(feeding(10)));
 
-        feedService.createFeedLog(feeding(10));
-
-        TenantContext.clear();
         assertThat(feedLogRepository.findAll()).extracting(FeedLog::getTenantId).containsExactly("sub-1");
         assertThat(stock()).isEqualTo(90);
+    }
+
+    @Test
+    void updateAndDeleteFeedLog_bySubTenant_adjustParentStock() {
+        String id = asSubTenant(() -> feedService.createFeedLog(feeding(10))).getId();
+
+        asSubTenant(() -> feedService.updateFeedLog(id, feeding(25)));
+        assertThat(stock()).isEqualTo(75);
+
+        asSubTenant(() -> {
+            feedService.deleteFeedLog(id);
+            return null;
+        });
+        assertThat(amounts()).isEmpty();
+        assertThat(stock()).isEqualTo(100);
+    }
+
+    /**
+     * Runs one committed request as a sub-account of the tenant, with the tenant filter already on for it,
+     * as {@code TenantAspect} leaves it in production. Without the filter a service that forgot to widen it
+     * to the parent's stock would still pass.
+     */
+    private <T> T asSubTenant(Supplier<T> request) {
+        TenantContext.setTenantId("sub-1");
+        TenantContext.setParentTenantId(TENANT);
+        try {
+            return new TransactionTemplate(transactionManager).execute(status -> {
+                entityManager.unwrap(Session.class).enableFilter("tenantFilter").setParameter("tenantId", "sub-1");
+                return request.get();
+            });
+        } finally {
+            // Assertions then read with no caller: the tenant guard would refuse the parent the sub-account's logs.
+            TenantContext.clear();
+        }
     }
 
     @Test
