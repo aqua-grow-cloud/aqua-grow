@@ -3,6 +3,8 @@ import { mount } from '@vue/test-utils';
 import { createPinia, setActivePinia } from 'pinia';
 import HarvestCheckoutDialog from './HarvestCheckoutDialog.vue';
 
+const mutateAsync = vi.hoisted(() => vi.fn().mockResolvedValue({ id: 'harvest-1' }));
+
 vi.mock('@tanstack/vue-query', () => ({
     useQueryClient: () => ({ invalidateQueries: vi.fn() }),
     useQuery: () => ({ data: { value: [] }, isLoading: { value: false } }),
@@ -14,12 +16,26 @@ vi.mock('../../ponds/composables/usePonds', () => ({
     }),
 }));
 
+vi.mock('../../settings/api/fishTypeService', () => ({
+    fishTypeService: {
+        useGetAll: () => ({
+            data: {
+                value: [
+                    { id: 'type-1', name: 'Rohu', cultivationType: 'FISH' },
+                    { id: 'type-2', name: 'Vannamei', cultivationType: 'SHRIMP' },
+                ],
+            },
+        }),
+    },
+}));
+
 vi.mock('../api/fishStockService', () => ({
     fishStockService: {
         useAvailableStock: () => ({
             data: {
                 value: [
                     { fishTypeId: 'type-1', fishTypeName: 'Rohu', availableCount: 50 },
+                    { fishTypeId: 'type-2', fishTypeName: 'Vannamei', availableCount: 800 },
                 ],
             },
             isLoading: { value: false },
@@ -30,7 +46,7 @@ vi.mock('../api/fishStockService', () => ({
 vi.mock('../api/harvestLogService', () => ({
     harvestLogService: {
         useRecord: () => ({
-            mutateAsync: vi.fn().mockResolvedValue({ id: 'harvest-1' }),
+            mutateAsync,
             isPending: { value: false },
         }),
     },
@@ -130,5 +146,60 @@ describe('HarvestCheckoutDialog', () => {
         expect(confirmCheckbox.exists()).toBe(true);
         await confirmCheckbox.setValue(true);
         expect(submitButton().attributes('disabled')).toBeUndefined();
+    });
+
+    async function pickFishType(wrapper: Awaited<ReturnType<typeof mountOpenAtFishTypeStep>>, id: string) {
+        const selects = wrapper.findAll('select');
+        await selects[selects.length - 1]!.setValue(id);
+    }
+
+    async function review(wrapper: Awaited<ReturnType<typeof mountOpenAtFishTypeStep>>) {
+        const inputs = wrapper.findAll('input');
+        await inputs[0]!.setValue(10); // count
+        await inputs[1]!.setValue(20); // biomassWeight
+        await inputs[2]!.setValue(100); // basicRate
+        await wrapper.findAll('button').find((b) => b.text() === 'Next')!.trigger('click');
+        return wrapper.find('[data-testid="harvest-preview"]').text();
+    }
+
+    const countValue = (wrapper: Awaited<ReturnType<typeof mountOpenAtFishTypeStep>>) =>
+        (wrapper.findAll('input')[0]!.element as HTMLInputElement).value;
+
+    it('fills the count with what is available for the chosen fish type', async () => {
+        const wrapper = await mountOpenAtFishTypeStep();
+
+        await pickFishType(wrapper, 'type-1');
+        expect(countValue(wrapper)).toBe('50');
+
+        await wrapper.findAll('input')[0]!.setValue(10);
+        await pickFishType(wrapper, 'type-2');
+        expect(countValue(wrapper)).toBe('800');
+    });
+
+    it('shows the 5% discount and the commission when reviewing fish', async () => {
+        const wrapper = await mountOpenAtFishTypeStep();
+        await pickFishType(wrapper, 'type-1');
+
+        const text = await review(wrapper);
+
+        expect(text).toContain('Discount (5%)-1.00 kg');
+        expect(text).toContain('Weight after discount19.00 kg');
+        expect(text).toContain('Commission (0.2%)-₹3.80');
+        expect(text).toContain('₹1896.20');
+    });
+
+    it('takes no discount or commission for shrimp', async () => {
+        mutateAsync.mockClear();
+        const wrapper = await mountOpenAtFishTypeStep();
+        await pickFishType(wrapper, 'type-2');
+        expect(wrapper.findAll('input')).toHaveLength(4); // count, weight, rate, buyer: no commission
+
+        const text = await review(wrapper);
+        expect(text).not.toContain('Discount');
+        expect(text).not.toContain('Commission');
+        expect(text).toContain('₹2000.00');
+
+        await wrapper.findAll('button').find((b) => b.text() === 'Submit Harvest')!.trigger('click');
+        expect(mutateAsync).toHaveBeenCalledWith({ data: expect.objectContaining({ commissionRate: 0 }) });
     });
 });

@@ -345,6 +345,11 @@ public class HarvestService {
         if (commissionRateValue == null) {
             commissionRateValue = 0.0;
         }
+        // Shrimp carries no commission, whatever the client sends
+        if (cultivationType == CultivationType.SHRIMP) {
+            commissionRateValue = 0.0;
+            harvestLog.setCommissionRate(0.0);
+        }
         
         double commission = (actualWeight * finalRate) * (commissionRateValue / 100);
         double revenue = (actualWeight * finalRate) - commission;

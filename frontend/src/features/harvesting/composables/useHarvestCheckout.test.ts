@@ -30,6 +30,16 @@ vi.mock('../api/harvestLogService', () => ({
 }));
 
 describe('calculateHarvestPreview', () => {
+    it('takes no commission for shrimp, whatever rate is passed', () => {
+        const preview = calculateHarvestPreview({
+            biomassWeight: 20, count: 10, basicRate: 100, commissionRate: 0.2, cultivationType: 'SHRIMP',
+        });
+
+        expect(preview.commission).toBe(0);
+        expect(preview.discountWeight).toBe(0);
+        expect(preview.revenue).toBe(2000);
+    });
+
     it('applies the 5% discount and rate adjustment for non-shrimp fish below 1kg average weight', () => {
         const preview = calculateHarvestPreview({
             biomassWeight: 100,

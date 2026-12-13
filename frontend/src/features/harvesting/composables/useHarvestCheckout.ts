@@ -42,7 +42,7 @@ export function calculateHarvestPreview(input: HarvestPreviewInput): HarvestPrev
         finalRate = basicRate - (1000 - avgWeightGrams) * 0.02;
     }
 
-    const commission = actualWeight * finalRate * (commissionRate / 100);
+    const commission = cultivationType === 'SHRIMP' ? 0 : actualWeight * finalRate * (commissionRate / 100);
     const revenue = actualWeight * finalRate - commission;
 
     return { avgWeightGrams, discountWeight, actualWeight, finalRate, commission, revenue };

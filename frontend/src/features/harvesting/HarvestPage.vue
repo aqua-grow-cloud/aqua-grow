@@ -101,17 +101,15 @@
                         prefix="₹"
                     ></v-text-field>
                   </v-col>
-                  <v-col cols="12" sm="4">
+                  <v-col cols="12" sm="4" v-if="calculated.cultivationType !== 'SHRIMP'">
                     <v-text-field
                         v-model.number="form.commissionRate"
-                        :label="calculated.cultivationType === 'SHRIMP' ? 'Commission Rate (Optional %)' : 'Commission Rate (%)'"
+                        label="Commission Rate (%)"
                         type="number"
                         step="0.01"
                         variant="outlined"
                         density="compact"
                         suffix="%"
-                        :hint="calculated.cultivationType === 'SHRIMP' ? 'Optional for Shrimp' : ''"
-                        persistent-hint
                     ></v-text-field>
                   </v-col>
               </v-row>
@@ -152,11 +150,11 @@
                           <span>Applicable Rate:</span>
                           <span class="font-weight-bold text-primary">₹{{ calculated.finalRate.toFixed(2) }} /kg</span>
                       </div>
-                      <div class="d-flex justify-space-between mb-1">
+                      <div class="d-flex justify-space-between mb-1" v-if="calculated.cultivationType !== 'SHRIMP'">
                           <span>Discount (5%):</span>
                           <span class="text-error">-{{ calculated.discountWeight.toFixed(1) }} KG</span>
                       </div>
-                      <div class="d-flex justify-space-between mb-1">
+                      <div class="d-flex justify-space-between mb-1" v-if="calculated.cultivationType !== 'SHRIMP'">
                           <span>Commission ({{ form.commissionRate }}%):</span>
                           <span class="text-error">-₹{{ calculated.commission.toLocaleString('en-IN', { minimumFractionDigits: 2 }) }}</span>
                       </div>
@@ -458,7 +456,7 @@ const calculated = computed(() => {
         finalRate = basicRate - (1000 - avgWeightGrams) * 0.02;
     }
 
-    const commission = (actualWeight * finalRate) * (form.value.commissionRate / 100);
+    const commission = cultivationType === 'SHRIMP' ? 0 : (actualWeight * finalRate) * (form.value.commissionRate / 100);
     const revenue = (actualWeight * finalRate) - commission;
 
     return {
@@ -551,7 +549,7 @@ async function save() {
       count: form.value.count,
       biomassWeight: form.value.biomassWeight,
       basicRate: form.value.basicRate,
-      commissionRate: form.value.commissionRate,
+      commissionRate: calculated.value.cultivationType === 'SHRIMP' ? 0 : form.value.commissionRate,
       buyer: form.value.buyer,
       avgWeightGrams: calculated.value.avgWeightGrams,
       finalRate: calculated.value.finalRate,

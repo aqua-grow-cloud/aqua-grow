@@ -92,6 +92,24 @@ class HarvestServiceTest {
         TenantContext.clear();
     }
 
+    @Test
+    @DisplayName("recordHarvest - should take no discount or commission for shrimp")
+    void recordHarvest_shouldTakeNoCommissionForShrimp() {
+        stubShrimpFishType();
+        when(harvestLogRepository.save(any(HarvestLog.class))).thenAnswer(call -> call.getArgument(0));
+        HarvestLog harvest = HarvestLog.builder()
+                .fishTypeId(TEST_FISH_TYPE_ID).pondId(TEST_POND_ID).count(10)
+                .biomassWeight(TEST_BIOMASS).basicRate(TEST_BASIC_RATE).commissionRate(0.2)
+                .build();
+
+        HarvestLog saved = harvestService.recordHarvest(harvest);
+
+        assertThat(saved.getCommissionRate()).isZero();
+        assertThat(saved.getCommission()).isZero();
+        assertThat(saved.getDiscountWeight()).isZero();
+        assertThat(saved.getRevenue()).isEqualTo(TEST_BIOMASS * TEST_BASIC_RATE);
+    }
+
     // ========== GET TESTS ==========
 
     @Test
