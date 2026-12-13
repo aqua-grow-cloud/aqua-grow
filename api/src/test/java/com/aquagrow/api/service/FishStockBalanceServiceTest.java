@@ -7,7 +7,6 @@ import com.aquagrow.api.repository.FishStockBalanceRepository;
 import com.aquagrow.api.repository.FishTypeRepository;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -15,9 +14,9 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.*;
 
 @ExtendWith(MockitoExtension.class)
@@ -33,29 +32,23 @@ class FishStockBalanceServiceTest {
     private FishStockBalanceService fishStockBalanceService;
 
     @Test
-    void adjustBalance_whenRowExists_incrementsInPlace() {
-        when(fishStockBalanceRepository.incrementBalance("tenant-1", "pond-1", "type-1", 50))
-                .thenReturn(1);
-
+    void adjustBalance_withPositiveDelta_addsOrCreatesInOneStatement() {
         fishStockBalanceService.adjustBalance("tenant-1", "pond-1", "type-1", 50);
 
-        verify(fishStockBalanceRepository).incrementBalance("tenant-1", "pond-1", "type-1", 50);
-        verify(fishStockBalanceRepository, never()).save(any(FishStockBalance.class));
+        verify(fishStockBalanceRepository)
+                .upsertBalance(anyString(), eq("tenant-1"), eq("pond-1"), eq("type-1"), eq(50));
+        verify(fishStockBalanceRepository, never()).incrementBalance(anyString(), anyString(), anyString(), anyInt());
     }
 
     @Test
-    void adjustBalance_whenNoRowExists_createsOneWithDeltaAsInitialBalance() {
-        when(fishStockBalanceRepository.incrementBalance("tenant-1", "pond-1", "type-1", 50))
-                .thenReturn(0);
+    void adjustBalance_withNegativeDelta_updatesTheExistingRowOnly() {
+        when(fishStockBalanceRepository.incrementBalance("tenant-1", "pond-1", "type-1", -5)).thenReturn(1);
 
-        fishStockBalanceService.adjustBalance("tenant-1", "pond-1", "type-1", 50);
+        fishStockBalanceService.adjustBalance("tenant-1", "pond-1", "type-1", -5);
 
-        ArgumentCaptor<FishStockBalance> captor = ArgumentCaptor.forClass(FishStockBalance.class);
-        verify(fishStockBalanceRepository).save(captor.capture());
-        assertThat(captor.getValue().getTenantId()).isEqualTo("tenant-1");
-        assertThat(captor.getValue().getPondId()).isEqualTo("pond-1");
-        assertThat(captor.getValue().getFishTypeId()).isEqualTo("type-1");
-        assertThat(captor.getValue().getBalance()).isEqualTo(50);
+        verify(fishStockBalanceRepository).incrementBalance("tenant-1", "pond-1", "type-1", -5);
+        verify(fishStockBalanceRepository, never())
+                .upsertBalance(anyString(), anyString(), anyString(), anyString(), anyInt());
     }
 
     @Test
@@ -63,7 +56,8 @@ class FishStockBalanceServiceTest {
         fishStockBalanceService.adjustBalance("tenant-1", "pond-1", "type-1", 0);
 
         verify(fishStockBalanceRepository, never()).incrementBalance(anyString(), anyString(), anyString(), anyInt());
-        verify(fishStockBalanceRepository, never()).save(any(FishStockBalance.class));
+        verify(fishStockBalanceRepository, never())
+                .upsertBalance(anyString(), anyString(), anyString(), anyString(), anyInt());
     }
 
     @Test

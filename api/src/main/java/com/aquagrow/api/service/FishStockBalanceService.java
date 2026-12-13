@@ -6,6 +6,7 @@ import com.aquagrow.api.model.FishStockBalance;
 import com.aquagrow.api.model.FishType;
 import com.aquagrow.api.repository.FishStockBalanceRepository;
 import com.aquagrow.api.repository.FishTypeRepository;
+import com.aquagrow.api.security.TenantGuard;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -14,6 +15,7 @@ import org.springframework.transaction.annotation.Transactional;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 
 /**
  * Keeps {@link FishStockBalance} (the live, per pond/fish-type running
@@ -40,31 +42,23 @@ public class FishStockBalanceService {
             return;
         }
 
-        int updated = fishStockBalanceRepository.incrementBalance(tenantId, pondId, fishTypeId, delta);
-        if (updated == 0) {
-            // Also covers an existing row that is too low: a negative delta never creates or overdraws one.
-            if (delta < 0) {
-                int available = fishStockBalanceRepository
-                        .findByTenantIdAndPondIdAndFishTypeId(tenantId, pondId, fishTypeId)
-                        .map(FishStockBalance::getBalance)
-                        .orElse(0);
-                throw new BusinessException(String.format(
-                        "Requested count (%d) exceeds available stock (%d) for this fish type in this pond.",
-                        -delta, available));
-            }
-            FishStockBalance balance = FishStockBalance.builder()
-                    .tenantId(tenantId)
-                    .pondId(pondId)
-                    .fishTypeId(fishTypeId)
-                    .balance(delta)
-                    .build();
-            fishStockBalanceRepository.save(balance);
-            log.debug("Created new fish stock balance row (pond: {}, fishType: {}, tenant: {}, balance: {})",
-                    pondId, fishTypeId, tenantId, delta);
-        } else {
-            log.debug("Adjusted fish stock balance by {} (pond: {}, fishType: {}, tenant: {})",
-                    delta, pondId, fishTypeId, tenantId);
+        if (delta > 0) {
+            // The upsert is native SQL, so the entity listener that guards new rows does not run for it.
+            TenantGuard.checkPersist(FishStockBalance.builder().tenantId(tenantId).build());
+            fishStockBalanceRepository.upsertBalance(
+                    UUID.randomUUID().toString(), tenantId, pondId, fishTypeId, delta);
+        } else if (fishStockBalanceRepository.incrementBalance(tenantId, pondId, fishTypeId, delta) == 0) {
+            // No row, or a row that is too low: a negative delta never creates or overdraws one.
+            int available = fishStockBalanceRepository
+                    .findByTenantIdAndPondIdAndFishTypeId(tenantId, pondId, fishTypeId)
+                    .map(FishStockBalance::getBalance)
+                    .orElse(0);
+            throw new BusinessException(String.format(
+                    "Requested count (%d) exceeds available stock (%d) for this fish type in this pond.",
+                    -delta, available));
         }
+        log.debug("Adjusted fish stock balance by {} (pond: {}, fishType: {}, tenant: {})",
+                delta, pondId, fishTypeId, tenantId);
     }
 
     /**
