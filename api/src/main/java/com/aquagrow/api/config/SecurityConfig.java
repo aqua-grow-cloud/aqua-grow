@@ -123,14 +123,18 @@ public class SecurityConfig {
                 return new org.springframework.security.authorization.AuthorizationDecision(false);
             }
 
-            java.util.Set<String> roles = auth.getAuthorities().stream()
-                    .map(org.springframework.security.core.GrantedAuthority::getAuthority)
-                    .collect(java.util.stream.Collectors.toSet());
-
-            boolean harvesterOnly = roles.contains("ROLE_harvester")
-                    && java.util.Collections.disjoint(roles, APP_ROLES_BESIDES_HARVESTER);
-            return new org.springframework.security.authorization.AuthorizationDecision(!harvesterOnly);
+            return new org.springframework.security.authorization.AuthorizationDecision(!isHarvesterOnly(auth));
         };
+    }
+
+    /** Whether the user holds {@code harvester} and none of {@link #APP_ROLES_BESIDES_HARVESTER}. */
+    public static boolean isHarvesterOnly(org.springframework.security.core.Authentication auth) {
+        java.util.Set<String> roles = auth.getAuthorities().stream()
+                .map(org.springframework.security.core.GrantedAuthority::getAuthority)
+                .collect(java.util.stream.Collectors.toSet());
+
+        return roles.contains("ROLE_harvester")
+                && java.util.Collections.disjoint(roles, APP_ROLES_BESIDES_HARVESTER);
     }
 
     @Bean

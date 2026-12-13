@@ -273,9 +273,9 @@
                 <td class="text-error">{{ (log.discountWeight || 0).toFixed(1) }}</td>
                 <td class="font-weight-medium">{{ (log.biomassWeight || 0).toLocaleString() }}</td>
                 <td class="font-weight-medium">{{ (log.actualWeight || 0).toLocaleString() }}</td>
-                <td class="text-error text-caption">₹{{ (log.commission || 0).toLocaleString('en-IN', {maximumFractionDigits: 0}) }}</td>
-                <td class="text-success font-weight-bold text-no-wrap">₹{{ (log.revenue || 0).toLocaleString('en-IN', {maximumFractionDigits: 0}) }}</td>
-                <td class="text-caption">{{ (log.finalRate || 0).toFixed(2) }}</td>
+                <td class="text-error text-caption">{{ log.commission === undefined ? '—' : `₹${(log.commission || 0).toLocaleString('en-IN', {maximumFractionDigits: 0})}` }}</td>
+                <td class="text-success font-weight-bold text-no-wrap">{{ log.revenue === undefined ? '—' : `₹${(log.revenue || 0).toLocaleString('en-IN', {maximumFractionDigits: 0})}` }}</td>
+                <td class="text-caption">{{ log.finalRate === undefined ? '—' : (log.finalRate || 0).toFixed(2) }}</td>
                 <td class="text-caption">{{ ((log.avgWeightGrams || 0)/1000).toFixed(3) }}</td>
                 <td v-if="store.isOperator || store.isManager" class="text-no-wrap">
                   <v-btn icon="mdi-pencil" size="x-small" variant="text" :data-testid="`edit-${log.id}`" @click="openEdit(log)" />
