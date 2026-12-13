@@ -12,6 +12,8 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.LocalDate;
 import java.util.concurrent.CountDownLatch;
@@ -39,6 +41,7 @@ class FishStockPersistenceTest {
     @Autowired private PondRepository pondRepository;
     @Autowired private BatchRepository batchRepository;
     @Autowired private JdbcTemplate jdbcTemplate;
+    @Autowired private PlatformTransactionManager transactionManager;
 
     private String fishTypeId;
     private String pondId;
@@ -76,11 +79,13 @@ class FishStockPersistenceTest {
 
     @Test
     void adjustBalance_keepsTheStockEventSavedJustBeforeIt() {
-        fishStockEventRepository.save(FishStockEvent.builder()
-                .pondId(pondId).batchId(batchId).date(LocalDate.now()).type(FishStockEventType.MORTALITY)
-                .fishTypeId(fishTypeId).quantityDelta(-5).tenantId(TENANT).build());
-
-        fishStockBalanceService.adjustBalance(TENANT, pondId, fishTypeId, -5);
+        // One transaction, as in the services: the event is still pending when the balance query clears.
+        new TransactionTemplate(transactionManager).executeWithoutResult(status -> {
+            fishStockEventRepository.save(FishStockEvent.builder()
+                    .pondId(pondId).batchId(batchId).date(LocalDate.now()).type(FishStockEventType.MORTALITY)
+                    .fishTypeId(fishTypeId).quantityDelta(-5).tenantId(TENANT).build());
+            fishStockBalanceService.adjustBalance(TENANT, pondId, fishTypeId, -5);
+        });
 
         assertThat(fishStockEventRepository.findAll()).hasSize(1);
         assertThat(balance()).isEqualTo(95);
