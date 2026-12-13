@@ -3,6 +3,7 @@ package com.aquagrow.api.config;
 import org.junit.jupiter.api.Test;
 import org.springframework.security.authorization.AuthorizationManager;
 import org.springframework.security.authorization.AuthorizationResult;
+import org.springframework.security.authentication.AnonymousAuthenticationToken;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.GrantedAuthority;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
@@ -51,6 +52,15 @@ class SecurityConfigTest {
     @Test
     void deniesWhenUnauthenticated() {
         AuthorizationResult decision = notHarvesterOnly.authorize(() -> null, null);
+
+        assertThat(decision.isGranted()).isFalse();
+    }
+
+    @Test
+    void deniesSpringsAnonymousUser() {
+        // It reports itself as authenticated, so the rule has to check for it
+        AuthorizationResult decision = notHarvesterOnly.authorize(() -> new AnonymousAuthenticationToken(
+                "key", "anonymousUser", List.of(new SimpleGrantedAuthority("ROLE_ANONYMOUS"))), null);
 
         assertThat(decision.isGranted()).isFalse();
     }
