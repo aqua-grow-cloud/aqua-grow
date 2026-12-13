@@ -60,27 +60,25 @@ public class FeedOrderService {
             return Optional.empty();
         return feedOrderRepository.findById(id)
                 .map(order -> {
-                    if (order.getStatus() == OrderStatus.RECEIVED) {
-                        return order;
+                    if (order.getStatus() == OrderStatus.RECEIVED
+                            || feedOrderRepository.markReceived(id, LocalDateTime.now()) == 0) {
+                        // Already received, possibly by a request that ran alongside this one.
+                        return feedOrderRepository.findById(id).orElseThrow();
                     }
 
-                    order.setStatus(OrderStatus.RECEIVED);
-                    order.setReceivedDate(LocalDateTime.now());
-
-                    // Update stock levels
-                    feedStockRepository.findByTenantIdAndFeedType(order.getTenantId(), order.getFeedType())
-                            .ifPresentOrElse(stock -> {
-                                stock.setCurrentStock(stock.getCurrentStock() + order.getQuantity());
-                                feedStockRepository.save(stock);
-                                log.info("Updated stock for {}: +{} kg (New balance: {} kg)",
-                                        order.getFeedType(), order.getQuantity(), stock.getCurrentStock());
-                            }, () -> {
-                                log.warn("Feed stock record not found for type: {}. Cannot auto-update inventory.",
-                                        order.getFeedType());
-                            });
-
-                    return feedOrderRepository.save(order);
+                    addToStock(order);
+                    return feedOrderRepository.findById(id).orElseThrow();
                 });
+    }
+
+    private void addToStock(FeedOrder order) {
+        int updated = feedStockRepository.addStock(
+                order.getTenantId(), order.getFeedType(), order.getQuantity(), LocalDateTime.now());
+        if (updated == 0) {
+            log.warn("Feed stock record not found for type: {}. Cannot auto-update inventory.", order.getFeedType());
+            return;
+        }
+        log.info("Updated stock for {}: +{} kg", order.getFeedType(), order.getQuantity());
     }
 
     @Transactional

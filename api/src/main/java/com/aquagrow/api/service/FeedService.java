@@ -9,6 +9,7 @@ import com.aquagrow.api.repository.FeedLogRepository;
 import com.aquagrow.api.repository.FeedStockRepository;
 import com.aquagrow.api.security.TenantContext;
 import jakarta.persistence.EntityManager;
+import jakarta.persistence.LockModeType;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -331,8 +332,7 @@ public class FeedService {
      */
     @Transactional
     public FeedLog updateFeedLog(String id, FeedLog updated) {
-        FeedLog existing = feedLogRepository.findById(id)
-                .orElseThrow(() -> new BusinessException("Feed log not found: " + id));
+        FeedLog existing = lockFeedLog(id);
 
         String tenantId = existing.getTenantId();
         String stockTenantId = TenantContext.getEffectiveFeedTenantId();
@@ -369,8 +369,7 @@ public class FeedService {
      */
     @Transactional
     public void deleteFeedLog(String id) {
-        FeedLog existing = feedLogRepository.findById(id)
-                .orElseThrow(() -> new BusinessException("Feed log not found: " + id));
+        FeedLog existing = lockFeedLog(id);
 
         String tenantId = existing.getTenantId();
         String stockTenantId = TenantContext.getEffectiveFeedTenantId();
@@ -385,6 +384,19 @@ public class FeedService {
     }
 
     /**
+     * Loads a feed log and locks its row until the transaction ends. An edit or delete gives the logged amount
+     * back to stock, so a second one of the same log has to wait and then see what the first one left.
+     * {@code find} applies the same tenant guard as {@code findById}.
+     */
+    private FeedLog lockFeedLog(String id) {
+        FeedLog feedLog = entityManager.find(FeedLog.class, id, LockModeType.PESSIMISTIC_WRITE);
+        if (feedLog == null) {
+            throw new BusinessException("Feed log not found: " + id);
+        }
+        return feedLog;
+    }
+
+    /**
      * Restores feed amount back to inventory stock.
      *
      * @param tenantId the tenant ID
@@ -395,14 +407,9 @@ public class FeedService {
         if (amount == null || amount <= 0) return;
         scopeTenantFilterTo(tenantId);
         try {
-            feedStockRepository.findByTenantIdAndFeedType(tenantId, feedType)
-                    .ifPresent(stock -> {
-                        double current = stock.getCurrentStock() != null ? stock.getCurrentStock() : 0.0;
-                        stock.setCurrentStock(current + amount);
-                        feedStockRepository.save(stock);
-                        log.info("Restored {} kg of {} to inventory (new total: {} kg, tenant: {})",
-                                amount, feedType, stock.getCurrentStock(), tenantId);
-                    });
+            if (feedStockRepository.addStock(tenantId, feedType, amount, java.time.LocalDateTime.now()) > 0) {
+                log.info("Restored {} kg of {} to inventory (tenant: {})", amount, feedType, tenantId);
+            }
         } finally {
             scopeTenantFilterTo(TenantContext.getTenantId());
         }
