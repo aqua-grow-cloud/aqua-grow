@@ -39,7 +39,7 @@ Owner's rule: the 5% discount and the commission apply to fish only. Shrimp has 
 ## Decisions
 
 - Proposed, not yet confirmed by the owner: harvester-only users see the commission on the fish review, as it is worked
-  out from figures they typed. Pull request #28 hides commission on saved records, so its review should know this.
+  out from figures they typed. Pull request #28 (merged) hides commission amounts on saved records from them.
 - Code review: Next stays disabled until the fish type has loaded, so a shrimp review never shows fish deductions.
 
 ## Left as they are
