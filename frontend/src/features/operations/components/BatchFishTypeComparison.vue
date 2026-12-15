@@ -108,14 +108,14 @@ const sides = computed(() => [
   sideFor('b', 'Against', b, growthB.data),
 ]);
 
-function seriesName(selection: ComparisonSelection): string {
+function seriesName(side: 'A' | 'B', selection: ComparisonSelection): string {
   const batch = batchOptions.value.find(x => x.id === selection.batchId)?.name ?? '';
-  return `${batch} · ${typeNames.value[selection.fishTypeId ?? ''] ?? ''}`;
+  return `${side}: ${batch} · ${typeNames.value[selection.fishTypeId ?? ''] ?? ''}`;
 }
 
 const curves = computed(() => [
-  { name: seriesName(a), data: a.batchId && a.fishTypeId ? growthCurve(growthA.data.value) : [] },
-  { name: seriesName(b), data: b.batchId && b.fishTypeId ? growthCurve(growthB.data.value) : [] },
+  { name: seriesName('A', a), data: a.batchId && a.fishTypeId ? growthCurve(growthA.data.value) : [] },
+  { name: seriesName('B', b), data: b.batchId && b.fishTypeId ? growthCurve(growthB.data.value) : [] },
 ].filter(c => c.data.length > 0));
 
 const hasCurves = computed(() => curves.value.length > 0);

@@ -63,6 +63,8 @@ describe('growthComparison helpers', () => {
     ]
     expect(growthCurve(g)).toEqual([[0, 100], [10, 150.46]])
     expect(growthCurve(undefined)).toEqual([])
+    g.points = [g.points[1]!, g.points[0]!]
+    expect(growthCurve(g)[0]).toEqual([0, 100])
   })
 })
 
@@ -97,6 +99,24 @@ describe('BatchFishTypeComparison', () => {
     await wrapper.vm.$nextTick()
     const fishItems = wrapper.findAllComponents(select)[1]!.props('items') as { id: string }[]
     expect(fishItems.map(i => i.id)).toEqual(['rc'])
+  })
+
+  it('clears a side\'s fish type when its batch changes and leaves the other side alone', async () => {
+    results.set('active|rc', growth('active', 120))
+    results.set('closed|rc', growth('closed', 900))
+    const wrapper = mount(BatchFishTypeComparison, { global: { stubs } })
+    const sel = () => wrapper.findAllComponents(select)
+    sel()[0]!.vm.$emit('update:modelValue', 'active')
+    sel()[1]!.vm.$emit('update:modelValue', 'rc')
+    sel()[2]!.vm.$emit('update:modelValue', 'closed')
+    sel()[3]!.vm.$emit('update:modelValue', 'rc')
+    await wrapper.vm.$nextTick()
+    sel()[0]!.vm.$emit('update:modelValue', 'closed')
+    await wrapper.vm.$nextTick()
+    expect(refsSeen[0]!.fishTypeId.value).toBeUndefined()
+    expect(wrapper.find('[data-testid="pending-a"]').exists()).toBe(true)
+    expect([refsSeen[1]!.batchId.value, refsSeen[1]!.fishTypeId.value]).toEqual(['closed', 'rc'])
+    expect(wrapper.get('[data-testid="summary-b"]').text()).toContain('900.0 g')
   })
 
   it('says so when a side has no samples', async () => {
