@@ -53,3 +53,17 @@ export function cycleProgressCurve(growth: BatchFishTypeGrowth | undefined, batc
     .filter(p => p.days >= 0)
     .map(p => [Math.round((p.days / total) * 1000) / 10, Math.round(p.w * 100) / 100] as [number, number]);
 }
+
+/**
+ * [days since the batch's stocking date, weighted average g] per weighing, so batches stocked on different dates
+ * share an x axis. Empty without a stocking date. Weighings before stocking are dropped.
+ */
+export function batchDaysCurve(growth: BatchFishTypeGrowth | undefined, batch: BatchCycle | undefined): [number, number][] {
+  if (!batch?.stockingDate) return [];
+  const start = Date.parse(batch.stockingDate);
+  if (!Number.isFinite(start)) return [];
+  const points = [...(growth?.points ?? [])].sort((x, y) => x.date.localeCompare(y.date));
+  return points
+    .map(p => [Math.round((Date.parse(p.date) - start) / 86_400_000), Math.round(p.weightedAverage * 100) / 100] as [number, number])
+    .filter(([days]) => days >= 0);
+}
