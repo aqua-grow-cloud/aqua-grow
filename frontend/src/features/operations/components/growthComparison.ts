@@ -25,3 +25,31 @@ export function growthCurve(growth: BatchFishTypeGrowth | undefined): [number, n
     Math.round(p.weightedAverage * 100) / 100,
   ]);
 }
+
+export interface BatchCycle {
+  stockingDate?: string;
+  estimatedHarvestDate?: string;
+}
+
+/** Planned cycle length in whole days (stocking to estimated harvest), null when unknown or not positive. */
+export function cycleDays(batch: BatchCycle | undefined): number | null {
+  if (!batch?.stockingDate || !batch.estimatedHarvestDate) return null;
+  const days = Math.round((Date.parse(batch.estimatedHarvestDate) - Date.parse(batch.stockingDate)) / 86_400_000);
+  return Number.isFinite(days) && days > 0 ? days : null;
+}
+
+/**
+ * [relative sampling progress %, weighted average g] per weighing, where
+ * progress = days since batch start / total cycle days x 100, so batches with different cycle lengths line up
+ * at the same stage. Empty when the cycle length is unknown. Weighings before stocking are dropped.
+ */
+export function cycleProgressCurve(growth: BatchFishTypeGrowth | undefined, batch: BatchCycle | undefined): [number, number][] {
+  const total = cycleDays(batch);
+  if (total === null || !batch?.stockingDate) return [];
+  const start = Date.parse(batch.stockingDate);
+  const points = [...(growth?.points ?? [])].sort((x, y) => x.date.localeCompare(y.date));
+  return points
+    .map(p => ({ days: Math.round((Date.parse(p.date) - start) / 86_400_000), w: p.weightedAverage }))
+    .filter(p => p.days >= 0)
+    .map(p => [Math.round((p.days / total) * 1000) / 10, Math.round(p.w * 100) / 100] as [number, number]);
+}

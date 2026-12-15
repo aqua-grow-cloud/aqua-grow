@@ -26,7 +26,8 @@ Those endpoints are left unchanged (other screens use them, see "Left as they ar
 | R2 | Samples of other batches never feed the figures | A closed batch with samples of the same fish type does not change the active batch's figures (tests) |
 | R3 | Figures per fish type | Average weight over time, growth in g/day between weighings, latest average weight, number of samples |
 | R4 | Same-day entries are one weighing | Per day: mean of the entries' averages and the count-weighted average. Growth uses the weighted average |
-| R5 | Compare two batch and fish type pairs | Sample Logs page, tab "Batch & Fish Type Comparison": pick batch and fish type for each side; summary per side and one chart, days since first weighing on the x axis |
+| R5 | Compare two batch and fish type pairs | Sample Logs page, tab "Batch & Fish Type Comparison": pick batch and fish type for each side; summary per side and one chart |
+| R6 | Compare at the same stage of the cycle | Chart x axis defaults to relative sampling progress = days since batch start / total cycle days x 100, so day 10 of a 50-day cycle and day 40 of a 200-day cycle both sit at 20%. A toggle switches to days since first weighing |
 
 ## Design (Software Architect)
 
@@ -44,6 +45,10 @@ Those endpoints are left unchanged (other screens use them, see "Left as they ar
 
 - Comparison tab (`BatchFishTypeComparison.vue`, frontend only): each side calls the same endpoint with its own batch
   and fish type, so the two sides never share samples. Choosing a batch clears that side's fish type. No API change.
+
+- Cycle length is the planned one: `estimatedHarvestDate` minus `stockingDate` of the batch. A batch without both dates, or with a
+  non-positive length, has no curve in progress mode and a warning names the side. Weighings before stocking are dropped. Progress can
+  exceed 100% for an overrunning batch. Frontend only, no API change.
 
 ## Decisions
 

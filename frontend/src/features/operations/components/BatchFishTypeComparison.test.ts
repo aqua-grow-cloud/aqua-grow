@@ -2,19 +2,19 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { mount } from '@vue/test-utils'
 import { ref, unref, type Ref } from 'vue'
 import BatchFishTypeComparison from './BatchFishTypeComparison.vue'
-import { fishTypeOptionsForBatch, growthCurve } from './growthComparison'
+import { cycleDays, cycleProgressCurve, fishTypeOptionsForBatch, growthCurve } from './growthComparison'
 import type { BatchFishTypeGrowth } from '../api/sampleLogService'
 
 const requests: { batchId: string; fishTypeId: string | undefined }[][] = []
 let refsSeen: { batchId: Ref<string>; fishTypeId: Ref<string | undefined> }[] = []
 const results = new Map<string, BatchFishTypeGrowth>()
 
-vi.mock('vue-echarts', () => ({ default: { name: 'VChart', template: '<div data-testid="chart" />' } }))
+vi.mock('vue-echarts', () => ({ default: { name: 'VChart', props: ['option'], template: '<div data-testid="chart" />' } }))
 vi.mock('../../batches/composables/useBatches', () => ({
   useBatches: () => ({
     batches: ref([
-      { id: 'active', name: 'Active', fishSeeds: [{ fishTypeId: 'rc' }, { fishTypeId: 'phangus' }, { fishTypeId: 'rc' }] },
-      { id: 'closed', name: 'Closed', fishSeeds: [{ fishTypeId: 'rc' }] },
+      { id: 'active', name: 'Active', stockingDate: '2026-01-01', estimatedHarvestDate: '2026-02-20', fishSeeds: [{ fishTypeId: 'rc' }, { fishTypeId: 'phangus' }, { fishTypeId: 'rc' }] },
+      { id: 'closed', name: 'Closed', stockingDate: '2026-01-01', estimatedHarvestDate: '2026-07-20', fishSeeds: [{ fishTypeId: 'rc' }] },
     ]),
   }),
 }))
@@ -37,7 +37,7 @@ const select = {
 }
 const stubs = {
   'v-row': { template: '<div><slot /></div>' }, 'v-col': { template: '<div><slot /></div>' },
-  'v-card': { template: '<div><slot /></div>' }, 'v-select': select, VChart: true,
+  'v-card': { template: '<div><slot /></div>' }, 'v-select': select, 'v-btn-toggle': { template: '<div><slot /></div>' }, 'v-btn': { template: '<button><slot /></button>' }, 'v-alert': { template: '<div><slot /></div>' }, VChart: true,
 }
 
 function growth(batchId: string, latest: number, entries = 2): BatchFishTypeGrowth {
@@ -65,6 +65,26 @@ describe('growthComparison helpers', () => {
     expect(growthCurve(undefined)).toEqual([])
     g.points = [g.points[1]!, g.points[0]!]
     expect(growthCurve(g)[0]).toEqual([0, 100])
+  })
+})
+
+describe('cycle progress', () => {
+  const pt = (date: string, w: number) => ({ date, entryCount: 1, sampleCount: 10, meanOfAverages: w, weightedAverage: w, growthGramsPerDay: null })
+  const g = (...points: ReturnType<typeof pt>[]): BatchFishTypeGrowth => ({ ...growth('b', 0), points })
+
+  it('puts a sample at day 10 of a 50-day cycle and day 40 of a 200-day cycle at the same 20%', () => {
+    const a = cycleProgressCurve(g(pt('2026-01-11', 100)), { stockingDate: '2026-01-01', estimatedHarvestDate: '2026-02-20' })
+    const b = cycleProgressCurve(g(pt('2026-02-10', 100)), { stockingDate: '2026-01-01', estimatedHarvestDate: '2026-07-20' })
+    expect(a).toEqual([[20, 100]])
+    expect(b).toEqual([[20, 100]])
+  })
+
+  it('has no curve without a usable cycle length, and drops weighings before stocking', () => {
+    expect(cycleDays({ stockingDate: '2026-01-01' })).toBeNull()
+    expect(cycleDays({ stockingDate: '2026-02-01', estimatedHarvestDate: '2026-01-01' })).toBeNull()
+    expect(cycleProgressCurve(g(pt('2026-01-11', 100)), { stockingDate: '2026-01-01' })).toEqual([])
+    const early = cycleProgressCurve(g(pt('2025-12-25', 50), pt('2026-01-11', 100)), { stockingDate: '2026-01-01', estimatedHarvestDate: '2026-02-20' })
+    expect(early).toEqual([[20, 100]])
   })
 })
 
@@ -127,5 +147,22 @@ describe('BatchFishTypeComparison', () => {
     selects[1]!.vm.$emit('update:modelValue', 'rc')
     await wrapper.vm.$nextTick()
     expect(wrapper.find('[data-testid="empty-a"]').exists()).toBe(true)
+  })
+
+  it('plots both sides by % of their own cycle by default, and by days when toggled', async () => {
+    const at = (date: string, w: number): BatchFishTypeGrowth => ({ ...growth('x', w), points: [{ date, entryCount: 1, sampleCount: 10, meanOfAverages: w, weightedAverage: w, growthGramsPerDay: null }] })
+    results.set('active|rc', at('2026-01-11', 100)) // day 10 of 50
+    results.set('closed|rc', at('2026-02-10', 300)) // day 40 of 200
+    const wrapper = mount(BatchFishTypeComparison, { global: { stubs } })
+    const sel = () => wrapper.findAllComponents(select)
+    sel()[0]!.vm.$emit('update:modelValue', 'active'); sel()[1]!.vm.$emit('update:modelValue', 'rc')
+    sel()[2]!.vm.$emit('update:modelValue', 'closed'); sel()[3]!.vm.$emit('update:modelValue', 'rc')
+    await wrapper.vm.$nextTick()
+    type Opt = { xAxis: { name: string }; series: { name: string; data: number[][] }[] }
+    const opt = () => wrapper.findComponent({ name: 'VChart' }).props('option') as Opt
+    expect(opt().xAxis.name).toContain('cycle progress')
+    expect(opt().series.map(s => s.data[0]![0])).toEqual([20, 20])
+    expect(opt().series.map(s => s.name.slice(0, 2))).toEqual(['A:', 'B:'])
+    expect(wrapper.find('[data-testid="missing-cycle"]').exists()).toBe(false)
   })
 })
