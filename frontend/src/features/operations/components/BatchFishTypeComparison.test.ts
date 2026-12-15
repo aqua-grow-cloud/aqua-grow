@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { mount } from '@vue/test-utils'
 import { ref, unref, type Ref } from 'vue'
 import BatchFishTypeComparison from './BatchFishTypeComparison.vue'
-import { cycleDays, cycleProgressCurve, fishTypeOptionsForBatch, growthCurve } from './growthComparison'
+import { batchDaysCurve, cycleDays, cycleProgressCurve, fishTypeOptionsForBatch, growthCurve } from './growthComparison'
 import type { BatchFishTypeGrowth } from '../api/sampleLogService'
 
 const requests: { batchId: string; fishTypeId: string | undefined }[][] = []
@@ -15,6 +15,7 @@ vi.mock('../../batches/composables/useBatches', () => ({
     batches: ref([
       { id: 'active', name: 'Active', stockingDate: '2026-01-01', estimatedHarvestDate: '2026-02-20', fishSeeds: [{ fishTypeId: 'rc' }, { fishTypeId: 'phangus' }, { fishTypeId: 'rc' }] },
       { id: 'nodates', name: 'No dates', stockingDate: '2026-01-01', fishSeeds: [{ fishTypeId: 'rc' }] },
+      { id: 'nostock', name: 'No stocking', fishSeeds: [{ fishTypeId: 'rc' }] },
       { id: 'closed', name: 'Closed', stockingDate: '2026-01-01', estimatedHarvestDate: '2026-07-20', fishSeeds: [{ fishTypeId: 'rc' }] },
     ]),
   }),
@@ -86,6 +87,20 @@ describe('cycle progress', () => {
     expect(cycleProgressCurve(g(pt('2026-01-11', 100)), { stockingDate: '2026-01-01' })).toEqual([])
     const early = cycleProgressCurve(g(pt('2025-12-25', 50), pt('2026-01-11', 100)), { stockingDate: '2026-01-01', estimatedHarvestDate: '2026-02-20' })
     expect(early).toEqual([[20, 100]])
+  })
+})
+
+describe('batchDaysCurve', () => {
+  const g = (date: string, w: number): BatchFishTypeGrowth => ({ ...growth('b', w), points: [{ date, entryCount: 1, sampleCount: 10, meanOfAverages: w, weightedAverage: w, growthGramsPerDay: null }] })
+
+  it('counts days from the stocking date, so batches stocked at different times share an axis', () => {
+    expect(batchDaysCurve(g('2026-01-11', 100), { stockingDate: '2026-01-01' })).toEqual([[10, 100]])
+    expect(batchDaysCurve(g('2026-03-11', 100), { stockingDate: '2026-03-01' })).toEqual([[10, 100]])
+  })
+
+  it('is empty without a stocking date and drops weighings before stocking', () => {
+    expect(batchDaysCurve(g('2026-01-11', 100), {})).toEqual([])
+    expect(batchDaysCurve(g('2025-12-25', 100), { stockingDate: '2026-01-01' })).toEqual([])
   })
 })
 
@@ -192,5 +207,36 @@ describe('BatchFishTypeComparison', () => {
     await wrapper.vm.$nextTick()
     expect(wrapper.get('[data-testid="missing-cycle"]').text()).toContain('Side B')
     expect(wrapper.get('[data-testid="missing-cycle"]').text()).not.toContain('Side A')
+  })
+
+  it('plots days since batch start when that mode is chosen, and warns only for a missing stocking date', async () => {
+    const at = (date: string, w: number): BatchFishTypeGrowth => ({ ...growth('x', w), points: [{ date, entryCount: 1, sampleCount: 10, meanOfAverages: w, weightedAverage: w, growthGramsPerDay: null }] })
+    results.set('active|rc', at('2026-01-11', 100))
+    results.set('nodates|rc', at('2026-02-10', 300)) // has stockingDate 2026-01-01, no harvest date
+    const wrapper = mount(BatchFishTypeComparison, { global: { stubs } })
+    const sel = () => wrapper.findAllComponents(select)
+    sel()[0]!.vm.$emit('update:modelValue', 'active'); sel()[1]!.vm.$emit('update:modelValue', 'rc')
+    sel()[2]!.vm.$emit('update:modelValue', 'nodates'); sel()[3]!.vm.$emit('update:modelValue', 'rc')
+    ;(wrapper.vm as unknown as { xMode: string }).xMode = 'batchDays'
+    await wrapper.vm.$nextTick()
+    const opt = wrapper.findComponent({ name: 'VChart' }).props('option') as { xAxis: { name: string }; series: { data: number[][] }[] }
+    expect(opt.xAxis.name).toBe('Days since batch start')
+    expect(opt.series.map(s => s.data[0]![0])).toEqual([10, 40])
+    expect(wrapper.find('[data-testid="missing-cycle"]').exists()).toBe(false)
+  })
+
+  it('warns about the stocking date only, in days since batch start mode', async () => {
+    results.set('active|rc', growth('active', 100))
+    results.set('nostock|rc', growth('nostock', 100))
+    const wrapper = mount(BatchFishTypeComparison, { global: { stubs } })
+    const sel = () => wrapper.findAllComponents(select)
+    sel()[0]!.vm.$emit('update:modelValue', 'active'); sel()[1]!.vm.$emit('update:modelValue', 'rc')
+    sel()[2]!.vm.$emit('update:modelValue', 'nostock'); sel()[3]!.vm.$emit('update:modelValue', 'rc')
+    ;(wrapper.vm as unknown as { xMode: string }).xMode = 'batchDays'
+    await wrapper.vm.$nextTick()
+    const text = wrapper.get('[data-testid="missing-cycle"]').text()
+    expect(text).toContain('Side B')
+    expect(text).toContain('stocking date')
+    expect(text).not.toContain('estimated harvest')
   })
 })

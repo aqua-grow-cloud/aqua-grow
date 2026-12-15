@@ -27,7 +27,7 @@ Those endpoints are left unchanged (other screens use them, see "Left as they ar
 | R3 | Figures per fish type | Average weight over time, growth in g/day between weighings, latest average weight, number of samples |
 | R4 | Same-day entries are one weighing | Per day: mean of the entries' averages and the count-weighted average. Growth uses the weighted average |
 | R5 | Compare two batch and fish type pairs | Sample Logs page, tab "Batch & Fish Type Comparison": pick batch and fish type for each side; summary per side and one chart |
-| R6 | Compare at the same stage of the cycle | Chart x axis defaults to relative sampling progress = days since batch start / total cycle days x 100, so day 10 of a 50-day cycle and day 40 of a 200-day cycle both sit at 20%. A toggle switches to days since first weighing |
+| R6 | Compare at the same stage of the cycle | Chart x axis defaults to relative sampling progress = days since batch start / total cycle days x 100, so day 10 of a 50-day cycle and day 40 of a 200-day cycle both sit at 20%. Toggle options: days since batch start (stocking date, comparable across batches) and days since first weighing |
 
 ## Design (Software Architect)
 
