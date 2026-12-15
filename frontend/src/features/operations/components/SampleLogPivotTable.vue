@@ -57,7 +57,7 @@
 
     <div v-else-if="rows.length === 0" class="text-center py-12 text-grey">
       <v-icon icon="mdi-table-off" size="48" class="mb-2 opacity-20"></v-icon>
-      <div>{{ batchId || fishTypeId ? 'No samples for this batch and fish type.' : 'No sample log records found.' }}</div>
+      <div>{{ batchId || fishTypeId ? 'No samples for the selected filters.' : 'No sample log records found.' }}</div>
     </div>
 
     <div v-else class="overflow-x-auto">

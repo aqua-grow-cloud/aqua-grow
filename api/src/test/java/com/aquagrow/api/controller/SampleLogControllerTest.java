@@ -311,5 +311,7 @@ class SampleLogControllerTest {
         when(sampleService.getPivotByDate(null, null)).thenReturn(List.of());
 
         mockMvc.perform(get("/api/sample-logs/pivot/by-date")).andExpect(status().isOk());
+
+        verify(sampleService).getPivotByDate(null, null);
     }
 }

@@ -65,6 +65,6 @@ describe('SampleLogPivotTable filters', () => {
     const wrapper = mount(SampleLogPivotTable, { global: { stubs } })
     wrapper.findAllComponents(select)[0]!.vm.$emit('update:modelValue', 'closed')
     await wrapper.vm.$nextTick()
-    expect(wrapper.text()).toContain('No samples for this batch and fish type.')
+    expect(wrapper.text()).toContain('No samples for the selected filters.')
   })
 })
