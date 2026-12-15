@@ -27,6 +27,8 @@ Those endpoints are left unchanged (other screens use them, see "Left as they ar
 | R3 | Figures per fish type | Average weight over time, growth in g/day between weighings, latest average weight, number of samples |
 | R4 | Same-day entries are one weighing | Per day: mean of the entries' averages and the count-weighted average. Growth uses the weighted average |
 
+| R5 | Compare two batch and fish type pairs | Sample Logs page, tab "Batch & Fish Type Comparison": pick batch and fish type for each side; summary per side and one chart, days since first weighing on the x axis |
+
 ## Design (Software Architect)
 
 - API: new `GET /api/sample-logs/batch/{batchId}/fish-type/{fishTypeId}/growth` returning `BatchFishTypeGrowth`
@@ -40,6 +42,9 @@ Those endpoints are left unchanged (other screens use them, see "Left as they ar
   `sampleLogService.useGetGrowthByBatchFishType` (hand-written, not generated).
 - Batch status needs no handling: scoping by batch id is what keeps closed batches out. Viewing a closed batch shows
   that batch's own figures.
+
+- Comparison tab (`BatchFishTypeComparison.vue`, frontend only): each side calls the same endpoint with its own batch
+  and fish type, so the two sides never share samples. Choosing a batch clears that side's fish type. No API change.
 
 ## Decisions
 
