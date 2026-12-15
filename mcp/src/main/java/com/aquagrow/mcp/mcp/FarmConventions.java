@@ -68,6 +68,7 @@ public class FarmConventions {
                 1. Call preview_feeding or preview_sample. This saves nothing.
                 2. Show the user the plan (batch, feed type or fish type, dates, quantities, totals, stock, and every warning) and ask for their explicit approval.
                 3. Only after the user clearly says yes in this conversation, call confirm_feeding or confirm_sample with the previewToken.
+                - Several weighings of one batch, fish type and day are logged together with preview_samples then confirm_samples (one approval, one sample log per weighing).
                 - Never confirm on your own initiative, never reuse a token, and never confirm something the user has not seen. A preview expires after %d minutes; if it fails, preview again and ask again.
                 - If a preview is BLOCKED (not enough stock, entries already exist on those dates), explain why and let the user decide. Do not work around it: use overlap='add' only if the user says they want extra entries on top of existing ones.
 

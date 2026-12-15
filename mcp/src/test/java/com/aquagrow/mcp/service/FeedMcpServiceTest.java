@@ -28,6 +28,7 @@ class FeedMcpServiceTest {
     @Mock FarmDataClient farmData;
     @Mock ResolverService resolver;
     private FeedMcpService service;
+    private final tools.jackson.databind.ObjectMapper json = tools.jackson.databind.json.JsonMapper.builder().build();
 
     @BeforeEach
     void setUp() {
@@ -39,14 +40,33 @@ class FeedMcpServiceTest {
     }
 
     @Test
-    void feedLogs_allAndByBatch() {
-        FeedLog log = FeedLog.builder().batchId("b-1").date(LocalDate.of(2026, 10, 1)).amount(10.0).build();
+    void feedLogs_areSlimAndNameTheBatchAcrossTheFarm() throws Exception {
+        FeedLog log = FeedLog.builder().id("f-1").tenantId("t-1").batchId("b-1").date(LocalDate.of(2026, 10, 1))
+                .feedType("King").amount(10.0).time("09:00").build();
         when(farmData.feedLogs()).thenReturn(List.of(log));
-        givenBatch();
-        when(farmData.feedLogsByBatch("b-1")).thenReturn(List.of(log));
+        when(farmData.batches()).thenReturn(List.of(Batch.builder().id("b-1").name("Sept").build()));
 
-        assertThat(service.listFeedLogs()).containsExactly(log);
-        assertThat(service.listFeedLogsByBatch("pond 3")).containsExactly(log);
+        LogViews.Page<LogViews.Feed> page = service.listFeedLogs(null, null, null);
+
+        assertThat(page.rows()).containsExactly(new LogViews.Feed("Sept", "2026-10-01", "09:00", "King", 10.0));
+        assertThat(json.writeValueAsString(page)).doesNotContain("tenant", "f-1", "b-1");
+    }
+
+    @Test
+    void feedLogsOfOneBatch_leaveOutTheBatchAndAcceptFilters() {
+        givenBatch();
+        when(farmData.feedLogsByBatch("b-1")).thenReturn(List.of(
+                FeedLog.builder().batchId("b-1").date(LocalDate.of(2026, 10, 1)).feedType("King").amount(10.0).build(),
+                FeedLog.builder().batchId("b-1").date(LocalDate.of(2026, 10, 2)).feedType("King").amount(11.0).build(),
+                FeedLog.builder().batchId("b-1").date(LocalDate.of(2026, 10, 3)).feedType("King").amount(12.0).build()));
+
+        LogViews.Page<LogViews.Feed> all = service.listFeedLogsByBatch("pond 3", null, null, null);
+        LogViews.Page<LogViews.Feed> newest = service.listFeedLogsByBatch("pond 3", "2026-10-02", null, 1);
+
+        assertThat(all.rows()).hasSize(3).allSatisfy(r -> assertThat(r.batch()).isNull());
+        assertThat(newest.rows()).extracting(LogViews.Feed::kg).containsExactly(12.0);
+        assertThat(newest.total()).isEqualTo(2);
+        assertThat(newest.note()).contains("newest 1 of 2");
     }
 
     @Test
@@ -74,7 +94,7 @@ class FeedMcpServiceTest {
     void anAmbiguousBatchNameIsReportedNotGuessed() {
         when(resolver.resolveAnyBatch("tilapia")).thenThrow(new ResolverService.AmbiguousReferenceException("More than one batch"));
 
-        assertThatThrownBy(() -> service.listFeedLogsByBatch("tilapia")).isInstanceOf(ResolverService.AmbiguousReferenceException.class);
+        assertThatThrownBy(() -> service.listFeedLogsByBatch("tilapia", null, null, null)).isInstanceOf(ResolverService.AmbiguousReferenceException.class);
         verify(farmData, never()).feedLogsByBatch("tilapia");
     }
 }
