@@ -1,5 +1,6 @@
 package com.aquagrow.api.controller;
 
+import com.aquagrow.api.dto.BatchFishTypeGrowth;
 import com.aquagrow.api.model.SampleLog;
 import com.aquagrow.api.service.SampleService;
 import tools.jackson.databind.ObjectMapper;
@@ -282,7 +283,7 @@ class SampleLogControllerTest {
     @Test
     @WithMockUser
     void getFishTypeGrowth_shouldReturnAnalysisForBatchAndFishType() throws Exception {
-        var growth = com.aquagrow.api.dto.BatchFishTypeGrowth.builder()
+        var growth = BatchFishTypeGrowth.builder()
                 .batchId("batch-1").fishTypeId("fish-1").entryCount(2).weighingCount(1)
                 .latestAverageWeight(120.0).points(List.of()).build();
         when(sampleService.getGrowthForBatchFishType("batch-1", "fish-1")).thenReturn(growth);

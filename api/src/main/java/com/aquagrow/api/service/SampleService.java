@@ -25,6 +25,7 @@ import java.io.InputStreamReader;
 import java.io.Reader;
 import java.time.LocalDate;
 import java.time.format.DateTimeFormatter;
+import java.time.temporal.ChronoUnit;
 import java.util.*;
 import java.util.stream.Collectors;
 
@@ -326,7 +327,7 @@ public class SampleService {
             Double growth = null;
             if (!points.isEmpty()) {
                 BatchFishTypeGrowth.Point prev = points.get(points.size() - 1);
-                long days = java.time.temporal.ChronoUnit.DAYS.between(prev.getDate(), day.getKey());
+                long days = ChronoUnit.DAYS.between(prev.getDate(), day.getKey());
                 growth = (weighted - prev.getWeightedAverage()) / days;
             }
             points.add(BatchFishTypeGrowth.Point.builder()
@@ -343,7 +344,7 @@ public class SampleService {
         BatchFishTypeGrowth.Point last = points.isEmpty() ? null : points.get(points.size() - 1);
         Double overall = null;
         if (points.size() >= 2) {
-            long days = java.time.temporal.ChronoUnit.DAYS.between(first.getDate(), last.getDate());
+            long days = ChronoUnit.DAYS.between(first.getDate(), last.getDate());
             overall = (last.getWeightedAverage() - first.getWeightedAverage()) / days;
         }
 
