@@ -68,7 +68,7 @@
       <span class="text-caption text-grey">
         {{ xMode === 'progress'
           ? 'Progress = days since stocking / planned cycle days (stocking to estimated harvest) x 100.'
-          : 'Calendar days only; ignores how long each cycle is.' }}
+          : 'Days from each side\'s first weighing; ignores how long each cycle is.' }}
       </span>
     </div>
     <v-alert v-if="xMode === 'progress' && missingCycle.length" type="warning" variant="tonal" density="compact" class="mt-3"
