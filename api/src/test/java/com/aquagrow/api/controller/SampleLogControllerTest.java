@@ -278,4 +278,18 @@ class SampleLogControllerTest {
                 .andExpect(jsonPath("$", hasSize(1)))
                 .andExpect(jsonPath("$[0].id").value("sample-1"));
     }
+
+    @Test
+    @WithMockUser
+    void getFishTypeGrowth_shouldReturnAnalysisForBatchAndFishType() throws Exception {
+        var growth = com.aquagrow.api.dto.BatchFishTypeGrowth.builder()
+                .batchId("batch-1").fishTypeId("fish-1").entryCount(2).weighingCount(1)
+                .latestAverageWeight(120.0).points(List.of()).build();
+        when(sampleService.getGrowthForBatchFishType("batch-1", "fish-1")).thenReturn(growth);
+
+        mockMvc.perform(get("/api/sample-logs/batch/batch-1/fish-type/fish-1/growth"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.batchId").value("batch-1"))
+                .andExpect(jsonPath("$.latestAverageWeight").value(120.0));
+    }
 }

@@ -1,5 +1,6 @@
 package com.aquagrow.api.controller;
 
+import com.aquagrow.api.dto.BatchFishTypeGrowth;
 import com.aquagrow.api.dto.DateSpeciesPivotRow;
 import com.aquagrow.api.dto.SamplePivotRow;
 import com.aquagrow.api.model.SampleLog;
@@ -81,6 +82,11 @@ public class SampleLogController {
     @GetMapping("/batch/{batchId}/weight-trend")
     public List<Map<String, Object>> getWeightTrend(@PathVariable String batchId) {
         return sampleService.getWeightTrendForBatch(batchId);
+    }
+
+    @GetMapping("/batch/{batchId}/fish-type/{fishTypeId}/growth")
+    public BatchFishTypeGrowth getFishTypeGrowth(@PathVariable String batchId, @PathVariable String fishTypeId) {
+        return sampleService.getGrowthForBatchFishType(batchId, fishTypeId);
     }
 
     @GetMapping("/batch/{batchId}/growth-rate")

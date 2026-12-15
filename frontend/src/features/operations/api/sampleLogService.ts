@@ -8,7 +8,7 @@ import {
 import {customInstance} from '@/api/axios-instance.ts';
 import {useQuery} from '@tanstack/vue-query';
 import type {SampleLog} from '@/api/generated/model';
-import type {MaybeRef} from 'vue';
+import {computed, type MaybeRef, toValue} from 'vue';
 
 // DTO matching DateSpeciesPivotRow on the backend
 export interface DateSpeciesPivotRow {
@@ -35,6 +35,27 @@ export interface SamplePivotRow {
     firstSampleDate: string | null;
     lastSampleDate: string | null;
     entries: SamplePivotEntry[];
+}
+
+// DTO matching BatchFishTypeGrowth on the backend: growth of ONE fish type within ONE batch (grams)
+export interface BatchFishTypeGrowthPoint {
+    date: string;
+    entryCount: number;
+    sampleCount: number;
+    meanOfAverages: number;
+    weightedAverage: number;
+    growthGramsPerDay: number | null;
+}
+
+export interface BatchFishTypeGrowth {
+    batchId: string;
+    fishTypeId: string;
+    entryCount: number;
+    weighingCount: number;
+    latestAverageWeight: number | null;
+    latestSampleDate: string | null;
+    overallGrowthGramsPerDay: number | null;
+    points: BatchFishTypeGrowthPoint[];
 }
 
 /**
@@ -96,6 +117,23 @@ export const sampleLogService = {
             queryFn: async () => {
                 return customInstance<SamplePivotRow[]>({
                     url: '/api/sample-logs/pivot',
+                    method: 'get',
+                });
+            },
+        });
+    },
+
+    /**
+     * Growth analysis for one fish type within one batch. Server uses only that batch's samples,
+     * so samples of other (e.g. closed) batches never change the figures.
+     */
+    useGetGrowthByBatchFishType(batchId: MaybeRef<string>, fishTypeId: MaybeRef<string | undefined>) {
+        return useQuery({
+            queryKey: ['sample-logs', 'growth', batchId, fishTypeId],
+            enabled: computed(() => !!toValue(batchId) && !!toValue(fishTypeId)),
+            queryFn: async () => {
+                return customInstance<BatchFishTypeGrowth>({
+                    url: `/api/sample-logs/batch/${toValue(batchId)}/fish-type/${toValue(fishTypeId)}/growth`,
                     method: 'get',
                 });
             },

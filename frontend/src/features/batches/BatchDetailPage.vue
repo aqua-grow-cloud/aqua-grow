@@ -117,6 +117,13 @@
         </v-col>
       </v-row>
 
+      <!-- Growth for one fish type, from this batch's samples only -->
+      <v-row class="mt-4">
+        <v-col cols="12">
+          <BatchFishTypeGrowthCard :batch-id="batchId" :fish-types="batchFishTypes" />
+        </v-col>
+      </v-row>
+
       <!-- Event Ledger Table -->
       <v-row class="mt-4">
         <v-col cols="12">
@@ -179,6 +186,7 @@ import {useRoute, useRouter} from 'vue-router';
 import {useBatches} from '../batches/composables/useBatches';
 import {useGetFishStockEventsByBatch} from '@/api/manual/hooks';
 import FishStockChart from '../batches/components/FishStockChart.vue';
+import BatchFishTypeGrowthCard from '../batches/components/BatchFishTypeGrowthCard.vue';
 import SeedMortalityDialog from '../batches/components/SeedMortalityDialog.vue';
 import {fishTypeService} from '../settings/api/fishTypeService';
 import {FishStockEventType} from '@/api/manual/types';
@@ -195,6 +203,12 @@ const batch = computed(() => batches.value?.find(b => b.id === batchId));
 
 const { data: events, isLoading: eventsLoading } = useGetFishStockEventsByBatch(batchId);
 const { data: fishTypes } = fishTypeService.useGetAll();
+
+// Fish types stocked in this batch, for the growth card
+const batchFishTypes = computed(() => {
+  const ids = [...new Set((batch.value?.fishSeeds || []).map(s => s.fishTypeId).filter((id): id is string => !!id))];
+  return ids.map(id => ({ id, name: getFishTypeName(id) }));
+});
 
 const headers = [
   { title: 'Date', key: 'date' },

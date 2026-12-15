@@ -1,5 +1,6 @@
 package com.aquagrow.api.service;
 
+import com.aquagrow.api.dto.BatchFishTypeGrowth;
 import com.aquagrow.api.dto.CsvSampleLog;
 import com.aquagrow.api.dto.DateSpeciesPivotRow;
 import com.aquagrow.api.dto.SamplePivotRow;
@@ -287,6 +288,87 @@ public class SampleService {
 
         double weightGain = last.getAverageWeight() - first.getAverageWeight();
         return weightGain / daysBetween;
+    }
+
+    /**
+     * Growth analysis for one fish type within one batch. Uses only that batch's samples of that fish type.
+     * Entries of the same day are one weighing: mean of their averages and the count-weighted average.
+     */
+    @Transactional(readOnly = true)
+    public BatchFishTypeGrowth getGrowthForBatchFishType(String batchId, String fishTypeId) {
+        batchRepository.findById(batchId)
+                .orElseThrow(() -> new BusinessException("Batch not found: " + batchId));
+
+        List<SampleLog> entries = sampleLogRepository.findByBatchIdAndFishTypeId(batchId, fishTypeId).stream()
+                // Defence in depth: the figures must never include another batch or fish type
+                .filter(s -> batchId.equals(s.getBatchId()) && fishTypeId.equals(s.getFishTypeId()))
+                .filter(s -> entryAverage(s) != null)
+                .toList();
+
+        Map<LocalDate, List<SampleLog>> byDay = new TreeMap<>(
+                entries.stream().collect(Collectors.groupingBy(SampleLog::getDate)));
+
+        List<BatchFishTypeGrowth.Point> points = new ArrayList<>();
+        for (Map.Entry<LocalDate, List<SampleLog>> day : byDay.entrySet()) {
+            List<SampleLog> logs = day.getValue();
+            double meanOfAverages = logs.stream().mapToDouble(this::entryAverage).average().orElse(0.0);
+            double weightSum = 0.0;
+            int fishCount = 0;
+            for (SampleLog s : logs) {
+                int count = s.getSampleCount() != null ? s.getSampleCount() : 0;
+                if (count > 0) {
+                    weightSum += entryAverage(s) * count;
+                    fishCount += count;
+                }
+            }
+            double weighted = fishCount > 0 ? weightSum / fishCount : meanOfAverages;
+
+            Double growth = null;
+            if (!points.isEmpty()) {
+                BatchFishTypeGrowth.Point prev = points.get(points.size() - 1);
+                long days = java.time.temporal.ChronoUnit.DAYS.between(prev.getDate(), day.getKey());
+                growth = (weighted - prev.getWeightedAverage()) / days;
+            }
+            points.add(BatchFishTypeGrowth.Point.builder()
+                    .date(day.getKey())
+                    .entryCount(logs.size())
+                    .sampleCount(fishCount)
+                    .meanOfAverages(meanOfAverages)
+                    .weightedAverage(weighted)
+                    .growthGramsPerDay(growth)
+                    .build());
+        }
+
+        BatchFishTypeGrowth.Point first = points.isEmpty() ? null : points.get(0);
+        BatchFishTypeGrowth.Point last = points.isEmpty() ? null : points.get(points.size() - 1);
+        Double overall = null;
+        if (points.size() >= 2) {
+            long days = java.time.temporal.ChronoUnit.DAYS.between(first.getDate(), last.getDate());
+            overall = (last.getWeightedAverage() - first.getWeightedAverage()) / days;
+        }
+
+        return BatchFishTypeGrowth.builder()
+                .batchId(batchId)
+                .fishTypeId(fishTypeId)
+                .entryCount(entries.size())
+                .weighingCount(points.size())
+                .latestAverageWeight(last != null ? last.getWeightedAverage() : null)
+                .latestSampleDate(last != null ? last.getDate() : null)
+                .overallGrowthGramsPerDay(overall)
+                .points(points)
+                .build();
+    }
+
+    /** Average weight of one entry in grams: its averageWeight, else total weight / count; null when neither. */
+    private Double entryAverage(SampleLog s) {
+        if (s.getAverageWeight() != null && s.getAverageWeight() > 0) {
+            return s.getAverageWeight();
+        }
+        if (s.getTotalSampleWeight() != null && s.getTotalSampleWeight() > 0
+                && s.getSampleCount() != null && s.getSampleCount() > 0) {
+            return s.getTotalSampleWeight() / s.getSampleCount();
+        }
+        return null;
     }
 
     /**

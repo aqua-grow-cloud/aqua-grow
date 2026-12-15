@@ -489,4 +489,92 @@ class SampleServiceTest {
         // Then
         assertThat(biomass).isEqualTo(0.0);
     }
+
+    // ==================== Growth per batch and fish type ====================
+
+    private SampleLog growthLog(String batchId, String fishTypeId, LocalDate date, int count, double avg) {
+        return SampleLog.builder().batchId(batchId).fishTypeId(fishTypeId).date(date)
+                .sampleCount(count).averageWeight(avg).tenantId("tenant-123").build();
+    }
+
+    @Test
+    void getGrowthForBatchFishType_usesOnlyThatBatchesSamples_closedBatchExcluded() {
+        when(batchRepository.findById("active")).thenReturn(Optional.of(Batch.builder().id("active").build()));
+        // A closed batch has heavy samples of the same fish type; the query for "active" must not see them.
+        when(sampleLogRepository.findByBatchIdAndFishTypeId("active", "rc")).thenReturn(List.of(
+                growthLog("active", "rc", LocalDate.of(2026, 1, 1), 10, 100.0),
+                growthLog("active", "rc", LocalDate.of(2026, 1, 11), 10, 150.0)));
+        lenient().when(sampleLogRepository.findByBatchIdAndFishTypeId("closed", "rc")).thenReturn(List.of(
+                growthLog("closed", "rc", LocalDate.of(2026, 1, 1), 10, 900.0)));
+
+        var result = sampleService.getGrowthForBatchFishType("active", "rc");
+
+        assertThat(result.getEntryCount()).isEqualTo(2);
+        assertThat(result.getLatestAverageWeight()).isEqualTo(150.0);
+        assertThat(result.getOverallGrowthGramsPerDay()).isEqualTo(5.0);
+        verify(sampleLogRepository, never()).findByBatchIdAndFishTypeId(eq("closed"), any());
+        verify(sampleLogRepository, never()).findAll();
+        verify(sampleLogRepository, never()).findByBatchId(any());
+    }
+
+    @Test
+    void getGrowthForBatchFishType_dropsRowsOfOtherBatchOrFishTypeEvenIfRepositoryReturnsThem() {
+        when(batchRepository.findById("active")).thenReturn(Optional.of(Batch.builder().id("active").build()));
+        when(sampleLogRepository.findByBatchIdAndFishTypeId("active", "rc")).thenReturn(List.of(
+                growthLog("active", "rc", LocalDate.of(2026, 1, 1), 10, 100.0),
+                growthLog("closed", "rc", LocalDate.of(2026, 1, 1), 10, 900.0),
+                growthLog("active", "phangus", LocalDate.of(2026, 1, 1), 10, 500.0)));
+
+        var result = sampleService.getGrowthForBatchFishType("active", "rc");
+
+        assertThat(result.getEntryCount()).isEqualTo(1);
+        assertThat(result.getPoints().get(0).getWeightedAverage()).isEqualTo(100.0);
+    }
+
+    @Test
+    void getGrowthForBatchFishType_groupsSameDayEntries_meanAndWeightedAverage() {
+        when(batchRepository.findById("b")).thenReturn(Optional.of(Batch.builder().id("b").build()));
+        LocalDate d1 = LocalDate.of(2026, 1, 1);
+        LocalDate d2 = LocalDate.of(2026, 1, 3);
+        when(sampleLogRepository.findByBatchIdAndFishTypeId("b", "rc")).thenReturn(List.of(
+                growthLog("b", "rc", d1, 10, 100.0),
+                growthLog("b", "rc", d1, 30, 200.0),
+                growthLog("b", "rc", d2, 20, 300.0)));
+
+        var result = sampleService.getGrowthForBatchFishType("b", "rc");
+
+        assertThat(result.getEntryCount()).isEqualTo(3);
+        assertThat(result.getWeighingCount()).isEqualTo(2);
+        var first = result.getPoints().get(0);
+        assertThat(first.getEntryCount()).isEqualTo(2);
+        assertThat(first.getSampleCount()).isEqualTo(40);
+        assertThat(first.getMeanOfAverages()).isEqualTo(150.0);
+        assertThat(first.getWeightedAverage()).isEqualTo(175.0);
+        assertThat(first.getGrowthGramsPerDay()).isNull();
+        var second = result.getPoints().get(1);
+        assertThat(second.getGrowthGramsPerDay()).isEqualTo(62.5); // (300 - 175) / 2 days
+        assertThat(result.getLatestAverageWeight()).isEqualTo(300.0);
+        assertThat(result.getLatestSampleDate()).isEqualTo(d2);
+    }
+
+    @Test
+    void getGrowthForBatchFishType_noSamples_returnsEmptyAnalysis() {
+        when(batchRepository.findById("b")).thenReturn(Optional.of(Batch.builder().id("b").build()));
+        when(sampleLogRepository.findByBatchIdAndFishTypeId("b", "rc")).thenReturn(List.of());
+
+        var result = sampleService.getGrowthForBatchFishType("b", "rc");
+
+        assertThat(result.getEntryCount()).isZero();
+        assertThat(result.getPoints()).isEmpty();
+        assertThat(result.getLatestAverageWeight()).isNull();
+        assertThat(result.getOverallGrowthGramsPerDay()).isNull();
+    }
+
+    @Test
+    void getGrowthForBatchFishType_unknownBatch_throws() {
+        when(batchRepository.findById("nope")).thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> sampleService.getGrowthForBatchFishType("nope", "rc"))
+                .isInstanceOf(BusinessException.class);
+    }
 }
