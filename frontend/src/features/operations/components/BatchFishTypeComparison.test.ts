@@ -14,6 +14,7 @@ vi.mock('../../batches/composables/useBatches', () => ({
   useBatches: () => ({
     batches: ref([
       { id: 'active', name: 'Active', stockingDate: '2026-01-01', estimatedHarvestDate: '2026-02-20', fishSeeds: [{ fishTypeId: 'rc' }, { fishTypeId: 'phangus' }, { fishTypeId: 'rc' }] },
+      { id: 'nodates', name: 'No dates', stockingDate: '2026-01-01', fishSeeds: [{ fishTypeId: 'rc' }] },
       { id: 'closed', name: 'Closed', stockingDate: '2026-01-01', estimatedHarvestDate: '2026-07-20', fishSeeds: [{ fishTypeId: 'rc' }] },
     ]),
   }),
@@ -149,7 +150,7 @@ describe('BatchFishTypeComparison', () => {
     expect(wrapper.find('[data-testid="empty-a"]').exists()).toBe(true)
   })
 
-  it('plots both sides by % of their own cycle by default, and by days when toggled', async () => {
+  it('plots both sides by % of their own cycle by default', async () => {
     const at = (date: string, w: number): BatchFishTypeGrowth => ({ ...growth('x', w), points: [{ date, entryCount: 1, sampleCount: 10, meanOfAverages: w, weightedAverage: w, growthGramsPerDay: null }] })
     results.set('active|rc', at('2026-01-11', 100)) // day 10 of 50
     results.set('closed|rc', at('2026-02-10', 300)) // day 40 of 200
@@ -164,5 +165,32 @@ describe('BatchFishTypeComparison', () => {
     expect(opt().series.map(s => s.data[0]![0])).toEqual([20, 20])
     expect(opt().series.map(s => s.name.slice(0, 2))).toEqual(['A:', 'B:'])
     expect(wrapper.find('[data-testid="missing-cycle"]').exists()).toBe(false)
+  })
+
+  it('switches to days since first weighing when toggled', async () => {
+    const at = (date: string, w: number): BatchFishTypeGrowth => ({ ...growth('x', w), points: [{ date, entryCount: 1, sampleCount: 10, meanOfAverages: w, weightedAverage: w, growthGramsPerDay: null }] })
+    results.set('active|rc', at('2026-01-11', 100))
+    results.set('closed|rc', at('2026-02-10', 300))
+    const wrapper = mount(BatchFishTypeComparison, { global: { stubs } })
+    const sel = () => wrapper.findAllComponents(select)
+    sel()[0]!.vm.$emit('update:modelValue', 'active'); sel()[1]!.vm.$emit('update:modelValue', 'rc')
+    sel()[2]!.vm.$emit('update:modelValue', 'closed'); sel()[3]!.vm.$emit('update:modelValue', 'rc')
+    ;(wrapper.vm as unknown as { xMode: string }).xMode = 'days'
+    await wrapper.vm.$nextTick()
+    const opt = wrapper.findComponent({ name: 'VChart' }).props('option') as { xAxis: { name: string }; series: { data: number[][] }[] }
+    expect(opt.xAxis.name).toBe('Days since first weighing')
+    expect(opt.series.map(s => s.data[0]![0])).toEqual([0, 0])
+  })
+
+  it('warns and omits the curve for a side whose batch has no estimated harvest date', async () => {
+    results.set('nodates|rc', growth('nodates', 100))
+    results.set('active|rc', growth('active', 120))
+    const wrapper = mount(BatchFishTypeComparison, { global: { stubs } })
+    const sel = () => wrapper.findAllComponents(select)
+    sel()[0]!.vm.$emit('update:modelValue', 'active'); sel()[1]!.vm.$emit('update:modelValue', 'rc')
+    sel()[2]!.vm.$emit('update:modelValue', 'nodates'); sel()[3]!.vm.$emit('update:modelValue', 'rc')
+    await wrapper.vm.$nextTick()
+    expect(wrapper.get('[data-testid="missing-cycle"]').text()).toContain('Side B')
+    expect(wrapper.get('[data-testid="missing-cycle"]').text()).not.toContain('Side A')
   })
 })
