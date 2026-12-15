@@ -577,4 +577,35 @@ class SampleServiceTest {
         assertThatThrownBy(() -> sampleService.getGrowthForBatchFishType("nope", "rc"))
                 .isInstanceOf(BusinessException.class);
     }
+
+    // ==================== Pivot by date, filtered ====================
+
+    @Test
+    void getPivotByDate_withBatchAndFishType_usesOnlyThatBatchesSamples() {
+        when(sampleLogRepository.findByBatchIdAndFishTypeId("active", "rc")).thenReturn(List.of(
+                growthLog("active", "rc", LocalDate.of(2026, 1, 1), 10, 100.0)));
+
+        var rows = sampleService.getPivotByDate("active", "rc");
+
+        assertThat(rows).hasSize(1);
+        assertThat(rows.get(0).getAbwBySpecies()).containsOnlyKeys("rc");
+        assertThat(rows.get(0).getAbwBySpecies().get("rc")).isEqualTo(100.0);
+        verify(sampleLogRepository, never()).findAll();
+        verify(sampleLogRepository, never()).findByBatchIdAndFishTypeId(eq("closed"), any());
+    }
+
+    @Test
+    void getPivotByDate_batchOnly_andFishTypeOnly_andNoFilter_pickTheMatchingQuery() {
+        when(sampleLogRepository.findByBatchId("active")).thenReturn(List.of());
+        when(sampleLogRepository.findByFishTypeId("rc")).thenReturn(List.of());
+        when(sampleLogRepository.findAll()).thenReturn(List.of());
+
+        sampleService.getPivotByDate("active", " ");
+        sampleService.getPivotByDate(null, "rc");
+        sampleService.getPivotByDate();
+
+        verify(sampleLogRepository).findByBatchId("active");
+        verify(sampleLogRepository).findByFishTypeId("rc");
+        verify(sampleLogRepository).findAll();
+    }
 }

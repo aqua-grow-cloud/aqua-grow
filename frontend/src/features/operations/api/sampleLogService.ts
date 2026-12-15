@@ -93,15 +93,16 @@ export const sampleLogService = {
 
     /**
      * Pre-aggregated pivot data grouped by date × species.
-     * Each row = one date; columns = one ABW value per fishTypeId.
+     * Each row = one date; columns = one ABW value per fishTypeId. Optionally limited to one batch and/or fish type.
      */
-    useGetPivotByDate() {
+    useGetPivotByDate(batchId?: MaybeRef<string | undefined>, fishTypeId?: MaybeRef<string | undefined>) {
         return useQuery({
-            queryKey: ['sample-logs', 'pivot', 'by-date'],
+            queryKey: ['sample-logs', 'pivot', 'by-date', batchId, fishTypeId],
             queryFn: async () => {
                 return customInstance<DateSpeciesPivotRow[]>({
                     url: '/api/sample-logs/pivot/by-date',
                     method: 'get',
+                    params: { batchId: toValue(batchId) || undefined, fishTypeId: toValue(fishTypeId) || undefined },
                 });
             },
         });

@@ -293,4 +293,25 @@ class SampleLogControllerTest {
                 .andExpect(jsonPath("$.batchId").value("batch-1"))
                 .andExpect(jsonPath("$.latestAverageWeight").value(120.0));
     }
+
+    @Test
+    @WithMockUser
+    void getPivotByDate_passesBatchAndFishTypeFilters() throws Exception {
+        when(sampleService.getPivotByDate("batch-1", "fish-1")).thenReturn(List.of());
+
+        mockMvc.perform(get("/api/sample-logs/pivot/by-date").param("batchId", "batch-1").param("fishTypeId", "fish-1"))
+                .andExpect(status().isOk());
+
+        verify(sampleService).getPivotByDate("batch-1", "fish-1");
+    }
+
+    @Test
+    @WithMockUser
+    void getPivotByDate_withoutParams_stillWorks() throws Exception {
+        when(sampleService.getPivotByDate(null, null)).thenReturn(List.of());
+
+        mockMvc.perform(get("/api/sample-logs/pivot/by-date")).andExpect(status().isOk());
+
+        verify(sampleService).getPivotByDate(null, null);
+    }
 }

@@ -28,6 +28,7 @@ Those endpoints are left unchanged (other screens use them, see "Left as they ar
 | R4 | Same-day entries are one weighing | Per day: mean of the entries' averages and the count-weighted average. Growth uses the weighted average |
 | R5 | Compare two batch and fish type pairs | Sample Logs page, tab "Batch & Fish Type Comparison": pick batch and fish type for each side; summary per side and one chart |
 | R6 | Compare at the same stage of the cycle | Chart x axis defaults to relative sampling progress = days since batch start / total cycle days x 100, so day 10 of a 50-day cycle and day 40 of a 200-day cycle both sit at 20%. Toggle options: days since batch start (stocking date, comparable across batches) and days since first weighing |
+| R7 | Growth Analysis tab can filter by batch and fish type | Two clearable selects above the Date x Species table. With a batch chosen only its samples are used and only its fish types are offered |
 
 ## Design (Software Architect)
 
@@ -49,6 +50,10 @@ Those endpoints are left unchanged (other screens use them, see "Left as they ar
 - Cycle length is the planned one: `estimatedHarvestDate` minus `stockingDate` of the batch. A batch without both dates, or with a
   non-positive length, has no curve in progress mode and a warning names the side. Weighings before stocking are dropped. Progress can
   exceed 100% for an overrunning batch. Frontend only, no API change.
+
+- Growth Analysis filters: `GET /api/sample-logs/pivot/by-date` gains optional `batchId` and `fishTypeId` query parameters
+  (additive; without them the response is as before). `SampleService.getPivotByDate(batchId, fishTypeId)` picks the scoped
+  repository query, new `findByFishTypeId` for a fish type alone.
 
 ## Decisions
 

@@ -35,4 +35,13 @@ class SampleLogRepositoryTest {
         assertThat(result).hasSize(1);
         assertThat(result.get(0).getAverageWeight()).isEqualTo(100.0);
     }
+
+    @Test
+    void findByFishTypeId_returnsThatFishTypeAcrossBatches() {
+        save("active", "rc", 100.0);
+        save("closed", "rc", 900.0);
+        save("active", "phangus", 50.0);
+
+        assertThat(repository.findByFishTypeId("rc")).hasSize(2);
+    }
 }

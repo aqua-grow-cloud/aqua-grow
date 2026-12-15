@@ -10,5 +10,7 @@ import java.util.List;
 public interface SampleLogRepository extends JpaRepository<SampleLog, String>, JpaSpecificationExecutor<SampleLog> {
     List<SampleLog> findByBatchId(String batchId);
 
+    List<SampleLog> findByFishTypeId(String fishTypeId);
+
     List<SampleLog> findByBatchIdAndFishTypeId(String batchId, String fishTypeId);
 }

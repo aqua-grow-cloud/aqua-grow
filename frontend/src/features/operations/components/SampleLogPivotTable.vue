@@ -19,13 +19,45 @@
       </div>
     </v-card-title>
 
+    <div class="d-flex flex-wrap ga-3 px-6 py-3 border-b">
+      <v-select
+        v-model="batchId"
+        :items="batchOptions"
+        item-title="name"
+        item-value="id"
+        label="Batch"
+        placeholder="All batches"
+        variant="outlined"
+        density="compact"
+        clearable
+        hide-details
+        style="max-width: 260px"
+        data-testid="filter-batch"
+        @update:model-value="onBatchChange"
+      ></v-select>
+      <v-select
+        v-model="fishTypeId"
+        :items="fishTypeOptions"
+        item-title="name"
+        item-value="id"
+        label="Fish type"
+        placeholder="All fish types"
+        variant="outlined"
+        density="compact"
+        clearable
+        hide-details
+        style="max-width: 260px"
+        data-testid="filter-fish-type"
+      ></v-select>
+    </div>
+
     <div v-if="isLoading" class="d-flex justify-center align-center py-12">
       <v-progress-circular indeterminate color="primary"></v-progress-circular>
     </div>
 
     <div v-else-if="rows.length === 0" class="text-center py-12 text-grey">
       <v-icon icon="mdi-table-off" size="48" class="mb-2 opacity-20"></v-icon>
-      <div>No sample log records found.</div>
+      <div>{{ batchId || fishTypeId ? 'No samples for the selected filters.' : 'No sample log records found.' }}</div>
     </div>
 
     <div v-else class="overflow-x-auto">
@@ -98,12 +130,35 @@
 </template>
 
 <script setup lang="ts">
-import {computed} from 'vue';
+import {computed, ref} from 'vue';
 import {type DateSpeciesPivotRow, sampleLogService} from '../api/sampleLogService';
 import {fishTypeService} from '../../settings/api/fishTypeService';
+import {useBatches} from '../../batches/composables/useBatches';
+import {fishTypeOptionsForBatch} from './growthComparison';
 
-const { data: pivotData, isLoading } = sampleLogService.useGetPivotByDate();
+// Filters: empty means all. With a batch chosen only that batch's samples feed the table,
+// so samples of other (e.g. closed) batches never affect its figures.
+const batchId = ref<string | null>(null);
+const fishTypeId = ref<string | null>(null);
+
+const { batches } = useBatches();
 const { data: fishTypes } = fishTypeService.useGetAll();
+const { data: pivotData, isLoading } = sampleLogService.useGetPivotByDate(
+  computed(() => batchId.value ?? undefined),
+  computed(() => fishTypeId.value ?? undefined),
+);
+
+const batchOptions = computed(() => (batches.value || []).map(b => ({ id: b.id as string, name: b.name || (b.id as string) })));
+
+const typeNames = computed(() => Object.fromEntries((fishTypes.value || []).map(t => [t.id as string, t.name || (t.id as string)])));
+// A chosen batch offers only the fish types stocked in it; otherwise all fish types
+const fishTypeOptions = computed(() => batchId.value
+  ? fishTypeOptionsForBatch(batches.value?.find(b => b.id === batchId.value), typeNames.value)
+  : (fishTypes.value || []).map(t => ({ id: t.id as string, name: t.name || (t.id as string) })));
+
+function onBatchChange() {
+  if (fishTypeId.value && !fishTypeOptions.value.some(o => o.id === fishTypeId.value)) fishTypeId.value = null;
+}
 
 // Sorted ascending by date (backend already sorts, but guard here too)
 const rows = computed<DateSpeciesPivotRow[]>(() =>
