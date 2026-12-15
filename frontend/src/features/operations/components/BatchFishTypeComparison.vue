@@ -1,0 +1,135 @@
+<template>
+  <div data-testid="comparison">
+    <v-row dense>
+      <v-col v-for="side in sides" :key="side.key" cols="12" md="6">
+        <v-card variant="outlined" class="pa-3">
+          <div class="text-overline mb-2">{{ side.label }}</div>
+          <v-row dense>
+            <v-col cols="12" sm="6">
+              <v-select
+                v-model="side.selection.batchId"
+                :items="batchOptions"
+                item-title="name"
+                item-value="id"
+                label="Batch"
+                variant="outlined"
+                density="compact"
+                hide-details
+                :data-testid="`batch-${side.key}`"
+                @update:model-value="side.selection.fishTypeId = undefined"
+              ></v-select>
+            </v-col>
+            <v-col cols="12" sm="6">
+              <v-select
+                v-model="side.selection.fishTypeId"
+                :items="side.fishTypes"
+                item-title="name"
+                item-value="id"
+                label="Fish type"
+                variant="outlined"
+                density="compact"
+                hide-details
+                :disabled="!side.selection.batchId"
+                :data-testid="`fish-type-${side.key}`"
+              ></v-select>
+            </v-col>
+          </v-row>
+          <div v-if="!side.growth" class="text-grey mt-3" :data-testid="`pending-${side.key}`">
+            Select a batch and fish type.
+          </div>
+          <div v-else-if="side.growth.entryCount === 0" class="text-grey mt-3" :data-testid="`empty-${side.key}`">
+            No samples for this fish type in this batch.
+          </div>
+          <div v-else class="d-flex flex-wrap ga-6 mt-3" :data-testid="`summary-${side.key}`">
+            <div>
+              <div class="text-caption text-grey">Latest average weight</div>
+              <div class="text-h6">{{ fmt(side.growth.latestAverageWeight) }} g</div>
+            </div>
+            <div>
+              <div class="text-caption text-grey">Growth</div>
+              <div class="text-h6">
+                {{ side.growth.overallGrowthGramsPerDay == null ? '-' : fmt(side.growth.overallGrowthGramsPerDay) + ' g/day' }}
+              </div>
+            </div>
+            <div>
+              <div class="text-caption text-grey">Samples</div>
+              <div class="text-h6">{{ side.growth.entryCount }} <span class="text-caption">in {{ side.growth.weighingCount }} weighings</span></div>
+            </div>
+          </div>
+        </v-card>
+      </v-col>
+    </v-row>
+
+    <v-chart v-if="hasCurves" :option="chartOption" autoresize style="height: 320px" class="mt-4"></v-chart>
+  </div>
+</template>
+
+<script setup lang="ts">
+import {computed, reactive} from 'vue';
+import {use} from 'echarts/core';
+import {CanvasRenderer} from 'echarts/renderers';
+import {LineChart} from 'echarts/charts';
+import {GridComponent, LegendComponent, TooltipComponent} from 'echarts/components';
+import VChart from 'vue-echarts';
+import {useBatches} from '../../batches/composables/useBatches';
+import {fishTypeService} from '../../settings/api/fishTypeService';
+import {sampleLogService} from '../api/sampleLogService';
+import {type ComparisonSelection, fishTypeOptionsForBatch, growthCurve} from './growthComparison';
+
+use([CanvasRenderer, LineChart, GridComponent, TooltipComponent, LegendComponent]);
+
+const { batches } = useBatches();
+const { data: fishTypes } = fishTypeService.useGetAll();
+
+const a = reactive<ComparisonSelection>({});
+const b = reactive<ComparisonSelection>({});
+
+const batchOptions = computed(() => (batches.value || []).map(x => ({ id: x.id as string, name: x.name || x.id || '' })));
+const typeNames = computed(() =>
+  Object.fromEntries((fishTypes.value || []).map(t => [t.id as string, t.name || (t.id as string)])));
+
+// One query per side, keyed by its own batch and fish type: the two sides never share samples
+const growthA = sampleLogService.useGetGrowthByBatchFishType(computed(() => a.batchId ?? ''), computed(() => a.fishTypeId));
+const growthB = sampleLogService.useGetGrowthByBatchFishType(computed(() => b.batchId ?? ''), computed(() => b.fishTypeId));
+
+function sideFor(key: 'a' | 'b', label: string, selection: ComparisonSelection, growth: typeof growthA.data) {
+  return {
+    key, label, selection,
+    get fishTypes() {
+      return fishTypeOptionsForBatch(batches.value?.find(x => x.id === selection.batchId), typeNames.value);
+    },
+    get growth() {
+      return selection.batchId && selection.fishTypeId ? growth.value : undefined;
+    },
+  };
+}
+const sides = computed(() => [
+  sideFor('a', 'Compare', a, growthA.data),
+  sideFor('b', 'Against', b, growthB.data),
+]);
+
+function seriesName(selection: ComparisonSelection): string {
+  const batch = batchOptions.value.find(x => x.id === selection.batchId)?.name ?? '';
+  return `${batch} · ${typeNames.value[selection.fishTypeId ?? ''] ?? ''}`;
+}
+
+const curves = computed(() => [
+  { name: seriesName(a), data: a.batchId && a.fishTypeId ? growthCurve(growthA.data.value) : [] },
+  { name: seriesName(b), data: b.batchId && b.fishTypeId ? growthCurve(growthB.data.value) : [] },
+].filter(c => c.data.length > 0));
+
+const hasCurves = computed(() => curves.value.length > 0);
+
+const chartOption = computed(() => ({
+  tooltip: { trigger: 'axis' },
+  legend: { top: 0, type: 'scroll' },
+  grid: { left: 55, right: 20, top: 40, bottom: 40 },
+  xAxis: { type: 'value', name: 'Days since first weighing' },
+  yAxis: { type: 'value', name: 'Average weight (g)' },
+  series: curves.value.map(c => ({ name: c.name, type: 'line', data: c.data, symbol: 'circle', symbolSize: 5 })),
+}));
+
+function fmt(value: number | null | undefined): string {
+  return value == null ? '-' : value.toFixed(1);
+}
+</script>

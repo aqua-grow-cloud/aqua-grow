@@ -13,6 +13,7 @@
       >
         <v-tab value="history">Sample History</v-tab>
         <v-tab value="analysis">Growth Analysis</v-tab>
+        <v-tab value="comparison">Batch & Fish Type Comparison</v-tab>
       </v-tabs>
 
       <v-window v-model="tab">
@@ -139,6 +140,12 @@
             <SampleLogPivotTable />
           </v-container>
         </v-window-item>
+
+        <v-window-item value="comparison">
+          <v-container fluid>
+            <BatchFishTypeComparison />
+          </v-container>
+        </v-window-item>
       </v-window>
     </v-card>
   </v-container>
@@ -174,6 +181,7 @@ import {useBatches} from '../batches/composables/useBatches';
 import {sampleLogService} from './api/sampleLogService';
 import {fishTypeService} from '../settings/api/fishTypeService';
 import SampleLogPivotTable from './components/SampleLogPivotTable.vue';
+import BatchFishTypeComparison from './components/BatchFishTypeComparison.vue';
 import SampleLogDialog from './components/SampleLogDialog.vue';
 import type {SampleLog} from '@/api/generated/model';
 
