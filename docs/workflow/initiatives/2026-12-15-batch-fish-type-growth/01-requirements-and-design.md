@@ -1,0 +1,51 @@
+# Growth analysis per batch and fish type
+
+Initiative `2026-12-15-batch-fish-type-growth` | Status: built, awaiting owner review
+
+Condensed form of phases 01-09 for a small change, as the owner accepts (see `2026-12-13-harvest-checkout-defaults`).
+
+## Why (Product Owner)
+
+User story: as a customer, I want to see the growth analysis for a fish type within a batch, so that closed batches
+have no influence on the current batch analysis.
+
+## What mixed data before (Discovery)
+
+- `GET /api/sample-logs/pivot/by-date` and the dashboard pivot group every sample of the farm by date and fish type,
+  across all batches, closed ones included.
+- `GET /api/sample-logs/batch/{id}/growth-rate`, `weight-trend`, `latest` are per batch but mix fish types.
+- Batch detail page shows only a batch-wide ABW. No growth figures per fish type.
+
+Those endpoints are left unchanged (other screens use them, see "Left as they are").
+
+## Requirements (Business Analyst)
+
+| ID | Requirement | Acceptance |
+|---|---|---|
+| R1 | Growth is shown for one batch and one fish type | Batch detail page has a card with a fish type selector. Only fish types stocked in that batch are offered |
+| R2 | Samples of other batches never feed the figures | A closed batch with samples of the same fish type does not change the active batch's figures (tests) |
+| R3 | Figures per fish type | Average weight over time, growth in g/day between weighings, latest average weight, number of samples |
+| R4 | Same-day entries are one weighing | Per day: mean of the entries' averages and the count-weighted average. Growth uses the weighted average |
+
+## Design (Software Architect)
+
+- API: new `GET /api/sample-logs/batch/{batchId}/fish-type/{fishTypeId}/growth` returning `BatchFishTypeGrowth`
+  (new DTO, additive). `SampleService.getGrowthForBatchFishType` loads `findByBatchIdAndFishTypeId` (tenant filter
+  applies through the entity filter), fails with `BusinessException` for an unknown batch, and drops any row of another
+  batch or fish type again before calculating.
+- Calculation in the API so the frontend only renders. Entry average = `averageWeight`, else total weight / count.
+  Weighted average = Σ(entry average x count) / Σ count. Growth between weighings = change in weighted average over
+  the days between. Overall growth = first to latest weighing. Entries with no usable weight are ignored.
+- Frontend: `BatchFishTypeGrowthCard.vue` on `BatchDetailPage.vue`, one query per batch and fish type via
+  `sampleLogService.useGetGrowthByBatchFishType` (hand-written, not generated).
+- Batch status needs no handling: scoping by batch id is what keeps closed batches out. Viewing a closed batch shows
+  that batch's own figures.
+
+## Decisions
+
+- Surface chosen from the code, not asked: the page already is per batch, the API endpoint keeps the exclusion
+  testable on the server. Table, no chart, to keep the change small.
+
+## Left as they are
+
+- The farm-wide pivot and the dashboard ABW curves still mix fish types, or all batches, by design (comparison views).
