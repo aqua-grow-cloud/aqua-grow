@@ -73,8 +73,10 @@ public class SampleLogController {
     }
 
     @GetMapping("/pivot/by-date")
-    public List<DateSpeciesPivotRow> getPivotByDate() {
-        return sampleService.getPivotByDate();
+    public List<DateSpeciesPivotRow> getPivotByDate(
+            @RequestParam(required = false) String batchId,
+            @RequestParam(required = false) String fishTypeId) {
+        return sampleService.getPivotByDate(batchId, fishTypeId);
     }
 
     // ==================== Analytics Endpoints ====================

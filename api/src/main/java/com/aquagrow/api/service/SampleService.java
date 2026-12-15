@@ -434,7 +434,27 @@ public class SampleService {
      */
     @Transactional(readOnly = true)
     public List<DateSpeciesPivotRow> getPivotByDate() {
-        List<SampleLog> all = sampleLogRepository.findAll();
+        return getPivotByDate(null, null);
+    }
+
+    /**
+     * Same pivot, optionally limited to one batch and/or one fish type. A blank filter means no filter on that
+     * field, so with both set only that batch's samples of that fish type feed the figures.
+     */
+    @Transactional(readOnly = true)
+    public List<DateSpeciesPivotRow> getPivotByDate(String batchId, String fishTypeId) {
+        boolean byBatch = batchId != null && !batchId.isBlank();
+        boolean byType = fishTypeId != null && !fishTypeId.isBlank();
+        List<SampleLog> all;
+        if (byBatch && byType) {
+            all = sampleLogRepository.findByBatchIdAndFishTypeId(batchId, fishTypeId);
+        } else if (byBatch) {
+            all = sampleLogRepository.findByBatchId(batchId);
+        } else if (byType) {
+            all = sampleLogRepository.findByFishTypeId(fishTypeId);
+        } else {
+            all = sampleLogRepository.findAll();
+        }
 
         // Group by date
         Map<LocalDate, List<SampleLog>> byDate = all.stream()
