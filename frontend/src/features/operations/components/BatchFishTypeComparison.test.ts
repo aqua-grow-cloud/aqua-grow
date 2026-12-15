@@ -15,6 +15,7 @@ vi.mock('../../batches/composables/useBatches', () => ({
     batches: ref([
       { id: 'active', name: 'Active', stockingDate: '2026-01-01', estimatedHarvestDate: '2026-02-20', fishSeeds: [{ fishTypeId: 'rc' }, { fishTypeId: 'phangus' }, { fishTypeId: 'rc' }] },
       { id: 'nodates', name: 'No dates', stockingDate: '2026-01-01', fishSeeds: [{ fishTypeId: 'rc' }] },
+      { id: 'nostock', name: 'No stocking', fishSeeds: [{ fishTypeId: 'rc' }] },
       { id: 'closed', name: 'Closed', stockingDate: '2026-01-01', estimatedHarvestDate: '2026-07-20', fishSeeds: [{ fishTypeId: 'rc' }] },
     ]),
   }),
@@ -222,5 +223,20 @@ describe('BatchFishTypeComparison', () => {
     expect(opt.xAxis.name).toBe('Days since batch start')
     expect(opt.series.map(s => s.data[0]![0])).toEqual([10, 40])
     expect(wrapper.find('[data-testid="missing-cycle"]').exists()).toBe(false)
+  })
+
+  it('warns about the stocking date only, in days since batch start mode', async () => {
+    results.set('active|rc', growth('active', 100))
+    results.set('nostock|rc', growth('nostock', 100))
+    const wrapper = mount(BatchFishTypeComparison, { global: { stubs } })
+    const sel = () => wrapper.findAllComponents(select)
+    sel()[0]!.vm.$emit('update:modelValue', 'active'); sel()[1]!.vm.$emit('update:modelValue', 'rc')
+    sel()[2]!.vm.$emit('update:modelValue', 'nostock'); sel()[3]!.vm.$emit('update:modelValue', 'rc')
+    ;(wrapper.vm as unknown as { xMode: string }).xMode = 'batchDays'
+    await wrapper.vm.$nextTick()
+    const text = wrapper.get('[data-testid="missing-cycle"]').text()
+    expect(text).toContain('Side B')
+    expect(text).toContain('stocking date')
+    expect(text).not.toContain('estimated harvest')
   })
 })
