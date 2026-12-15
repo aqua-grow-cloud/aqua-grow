@@ -16,7 +16,7 @@ export function fishTypeOptionsForBatch(
 
 /** [days since the first weighing, weighted average g] per weighing, so two curves line up from day 0. */
 export function growthCurve(growth: BatchFishTypeGrowth | undefined): [number, number][] {
-  const points = growth?.points ?? [];
+  const points = [...(growth?.points ?? [])].sort((x, y) => x.date.localeCompare(y.date));
   const first = points[0];
   if (!first) return [];
   const start = Date.parse(first.date);
