@@ -5,7 +5,7 @@
 | Rule | Why |
 |---|---|
 | Changes arrive by pull request | Nothing lands without checks |
-| The `ci` check must pass | It covers the backend, container and frontend jobs; a skipped job counts as passed |
+| The `ci` check must pass | It covers the backend (api, mcp and resource-monitor build in parallel), container and frontend jobs; a skipped job counts as passed |
 | Review conversations must be resolved | Findings are answered before merge |
 | No force pushes or branch deletion | History stays intact |
 
@@ -15,7 +15,7 @@ Raise `required_approving_review_count` once there is a second reviewer or agent
 ## Database changesets
 
 Databases that already ran a changeset never run it again, so a released one is not edited: add a new changeset.
-On every pull request that touches the backend, the `backend` job:
+On every pull request that touches the backend, the `backend (api)` job:
 
 1. fails if a changeset on the base branch is edited, renamed or deleted, or is removed from or moved within
    `db.changelog-master.xml` (`scripts/check-changesets.sh`);
