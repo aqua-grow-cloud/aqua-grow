@@ -328,4 +328,109 @@ class SamplingWriteMcpServiceTest {
                 .hasMessageContaining("Sample count must be greater than zero")
                 .hasMessageContaining("preview_sample again");
     }
+
+    // ---- batch of weighings: preview_samples / confirm_samples ----
+
+    private static SamplingWriteMcpService.SampleEntry entry(int count, double totalG) {
+        return new SamplingWriteMcpService.SampleEntry(count, totalG, null, null);
+    }
+
+    private List<SamplingWriteMcpService.SampleEntry> sevenWeighings() {
+        return List.of(entry(20, 4900), entry(20, 3900), entry(20, 3900), entry(20, 4200),
+                entry(40, 7400), entry(40, 7700), entry(31, 5400));
+    }
+
+    @Test
+    void previewSamples_oneTokenForAllEntriesAndNothingSaved() {
+        givenFarm();
+
+        var p = service.previewSamples("pond 3", "2026-10-12", null, "add", sevenWeighings());
+
+        assertThat(p.status()).isEqualTo("READY_TO_CONFIRM");
+        assertThat(p.entries()).hasSize(7);
+        assertThat(p.entries().get(0).avgG()).isEqualTo(245.0);
+        assertThat(p.totalFish()).isEqualTo(191);
+        assertThat(p.weightedAvgG()).isEqualTo(195.81);
+        assertThat(p.fishType()).isEqualTo("Catfish");
+        assertThat(p.previewToken()).isNotBlank();
+        verify(apiClient, never()).createSample(any());
+    }
+
+    @Test
+    void confirmSamples_savesEveryEntryAsItsOwnSampleLog() {
+        givenFarm();
+        String token = service.previewSamples("pond 3", "2026-10-12", null, "add", sevenWeighings()).previewToken();
+        when(apiClient.createSample(any())).thenAnswer(inv -> new SampleLogResult("s-" + System.nanoTime(), "b-3",
+                "ft-2", LocalDate.of(2026, 10, 12), 1, 1.0, 1.0, null, null));
+
+        var result = service.confirmSamples(token);
+
+        ArgumentCaptor<SampleLogPayload> captor = ArgumentCaptor.forClass(SampleLogPayload.class);
+        verify(apiClient, times(7)).createSample(captor.capture());
+        assertThat(captor.getAllValues()).extracting(SampleLogPayload::sampleCount)
+                .containsExactly(20, 20, 20, 20, 40, 40, 31);
+        assertThat(captor.getAllValues()).allSatisfy(sent -> {
+            assertThat(sent.batchId()).isEqualTo("b-3");
+            assertThat(sent.fishTypeId()).isEqualTo("ft-2");
+            assertThat(sent.date()).isEqualTo(LocalDate.of(2026, 10, 12));
+        });
+        assertThat(result.status()).isEqualTo("SAVED");
+        assertThat(result.saved()).isEqualTo(7);
+        assertThat(result.message()).contains("7");
+        assertThatThrownBy(() -> service.confirmSamples(token)).isInstanceOf(ToolUserException.class);
+    }
+
+    @Test
+    void previewSamples_blocksWhenTheDayHasASampleUnlessAddIsChosen() {
+        givenFarm();
+        givenHistory(List.of(new Existing("2026-10-12", 20, 50.0)), null);
+
+        var blocked = service.previewSamples("pond 3", "2026-10-12", null, null, List.of(entry(20, 1000)));
+        var added = service.previewSamples("pond 3", "2026-10-12", null, "add", List.of(entry(20, 1000)));
+
+        assertThat(blocked.status()).isEqualTo("BLOCKED");
+        assertThat(blocked.previewToken()).isNull();
+        assertThat(added.status()).isEqualTo("READY_TO_CONFIRM");
+    }
+
+    @Test
+    void previewSamples_namesTheBadEntry() {
+        givenFarm();
+
+        assertThatThrownBy(() -> service.previewSamples("pond 3", "2026-10-12", null, null,
+                List.of(entry(20, 1000), entry(0, 500))))
+                .isInstanceOf(ToolUserException.class).hasMessageContaining("Entry 2");
+        assertThatThrownBy(() -> service.previewSamples("pond 3", "2026-10-12", null, null, List.of()))
+                .isInstanceOf(ToolUserException.class).hasMessageContaining("entries");
+        assertThatThrownBy(() -> service.previewSamples("pond 3", "2026-10-12", null, null, null))
+                .isInstanceOf(ToolUserException.class).hasMessageContaining("entries");
+    }
+
+    @Test
+    void confirmSamples_apiFailureMidwayReportsWhatWasSaved() {
+        givenFarm();
+        String token = service.previewSamples("pond 3", "2026-10-12", null, "add",
+                List.of(entry(20, 1000), entry(20, 1100), entry(20, 1200))).previewToken();
+        when(apiClient.createSample(any()))
+                .thenReturn(new SampleLogResult("s-1", "b-3", "ft-2", null, 20, 1000.0, 50.0, null, null))
+                .thenThrow(new ToolUserException("Rejected by the API"));
+
+        assertThatThrownBy(() -> service.confirmSamples(token))
+                .isInstanceOf(ToolUserException.class)
+                .hasMessageContaining("Saved 1 of 3").hasMessageContaining("s-1")
+                .hasMessageContaining("Entry 2").hasMessageContaining("Rejected by the API")
+                .hasMessageContaining("overlap='add'");
+        verify(apiClient, times(2)).createSample(any());
+    }
+
+    @Test
+    void confirmSamples_rejectsASingleSampleTokenAndTheReverse() {
+        givenFarm();
+        String single = previewExample().previewToken();
+        String batch = service.previewSamples("pond 3", "2026-10-12", null, null, List.of(entry(20, 1000))).previewToken();
+
+        assertThatThrownBy(() -> service.confirmSamples(single)).isInstanceOf(ToolUserException.class);
+        assertThatThrownBy(() -> service.confirmSample(batch)).isInstanceOf(ToolUserException.class);
+        verify(apiClient, never()).createSample(any());
+    }
 }

@@ -23,17 +23,32 @@ public class FeedMcpService {
     private final FarmDataClient farmData;
     private final ResolverService resolver;
 
+    private static final String FROM = "Only rows on or after this date, YYYY-MM-DD";
+    private static final String TO = "Only rows on or before this date, YYYY-MM-DD";
+    private static final String LIMIT = "Keep only the newest N rows (the answer says how many exist)";
+
     @Tool(name = "list_feed_logs",
-          description = "List all feed logs (daily feeding records: date, feed type, amount in kg).")
-    public List<FeedLog> listFeedLogs() {
-        return farmData.feedLogs();
+          description = "List feed logs for the whole farm, oldest first (batch, date, time, feed type, amount in kg). "
+                  + "Prefer list_feed_logs_by_batch, or pass a date range or limit.")
+    public LogViews.Page<LogViews.Feed> listFeedLogs(
+            @ToolParam(description = FROM, required = false) String fromDate,
+            @ToolParam(description = TO, required = false) String toDate,
+            @ToolParam(description = LIMIT, required = false) Integer limit) {
+        LogViews.Window window = LogViews.Window.of(fromDate, toDate, limit);
+        java.util.Map<String, String> batches = LogViews.batchNames(farmData);
+        return LogViews.page(farmData.feedLogs(), FeedLog::getDate, window, f -> LogViews.feed(f, batches));
     }
 
     @Tool(name = "list_feed_logs_by_batch",
-          description = "List the feed logs of one batch.")
-    public List<FeedLog> listFeedLogsByBatch(
-            @ToolParam(description = "Batch id, batch name, or pond name (e.g. 'Pond 3')") String batchId) {
-        return farmData.feedLogsByBatch(resolver.resolveAnyBatch(batchId).id());
+          description = "List the feed logs of one batch, oldest first (date, time, feed type, amount in kg).")
+    public LogViews.Page<LogViews.Feed> listFeedLogsByBatch(
+            @ToolParam(description = "Batch id, batch name, or pond name (e.g. 'Pond 3')") String batchId,
+            @ToolParam(description = FROM, required = false) String fromDate,
+            @ToolParam(description = TO, required = false) String toDate,
+            @ToolParam(description = LIMIT, required = false) Integer limit) {
+        LogViews.Window window = LogViews.Window.of(fromDate, toDate, limit);
+        List<FeedLog> logs = farmData.feedLogsByBatch(resolver.resolveAnyBatch(batchId).id());
+        return LogViews.page(logs, FeedLog::getDate, window, f -> LogViews.feed(f, null));
     }
 
     @Tool(name = "list_feed_stock",

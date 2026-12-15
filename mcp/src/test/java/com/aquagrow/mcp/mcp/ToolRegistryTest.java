@@ -48,8 +48,8 @@ class ToolRegistryTest {
 
         assertThat(tools).noneMatch(n -> n.startsWith("create_") || n.startsWith("update_") || n.startsWith("delete_"));
         assertThat(tools.stream().filter(n -> n.startsWith("confirm_")).collect(Collectors.toSet()))
-                .containsExactlyInAnyOrder("confirm_feeding", "confirm_sample");
-        assertThat(tools).contains("preview_feeding", "preview_sample");
+                .containsExactlyInAnyOrder("confirm_feeding", "confirm_sample", "confirm_samples");
+        assertThat(tools).contains("preview_feeding", "preview_sample", "preview_samples");
     }
 
     @Test
@@ -65,8 +65,8 @@ class ToolRegistryTest {
 
     @Test
     void theRegistryHasExactlyTheExpectedTools() throws Exception {
-        // 31 read + 4 finance + 2 preview + 2 confirm
-        assertThat(TestToolRegistry.registeredTools()).hasSize(39);
+        // 31 read + summarize_samples + 4 finance + 3 preview + 3 confirm
+        assertThat(TestToolRegistry.registeredTools()).hasSize(42);
     }
 
     @Test
@@ -97,6 +97,20 @@ class ToolRegistryTest {
         assertThat(sampleRequired).containsExactlyInAnyOrder("batch", "date", "sampleCount", "totalSampleWeightGrams");
         assertThat(byName.get("preview_sample").description()).contains("DOES NOT SAVE").contains("GRAMS");
         assertThat(byName.get("confirm_sample").description()).contains("ONLY after the user has clearly approved");
+    }
+
+    @Test
+    void batchSampleEntriesRequireOnlyCountAndWeight() throws Exception {
+        var byName = Arrays.stream(TestToolRegistry.provider().getToolCallbacks())
+                .collect(Collectors.toMap(c -> c.getToolDefinition().name(), c -> c.getToolDefinition()));
+        var schema = new tools.jackson.databind.ObjectMapper().readTree(byName.get("preview_samples").inputSchema());
+        var required = new java.util.HashSet<String>();
+        schema.get("required").forEach(n -> required.add(n.asText()));
+        assertThat(required).containsExactlyInAnyOrder("batch", "date", "entries");
+        var entry = schema.get("properties").get("entries").get("items");
+        var entryRequired = new java.util.HashSet<String>();
+        entry.get("required").forEach(n -> entryRequired.add(n.asText()));
+        assertThat(entryRequired).containsExactlyInAnyOrder("sampleCount", "totalSampleWeightGrams");
     }
 
     @Test
