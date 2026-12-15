@@ -60,12 +60,28 @@
       </v-col>
     </v-row>
 
+    <div class="d-flex align-center flex-wrap ga-3 mt-4">
+      <v-btn-toggle v-model="xMode" mandatory density="compact" variant="outlined" divided data-testid="x-mode">
+        <v-btn value="progress">% of batch cycle</v-btn>
+        <v-btn value="days">Days since first weighing</v-btn>
+      </v-btn-toggle>
+      <span class="text-caption text-grey">
+        {{ xMode === 'progress'
+          ? 'Progress = days since stocking / planned cycle days (stocking to estimated harvest) x 100.'
+          : 'Days from each side\'s first weighing; ignores how long each cycle is.' }}
+      </span>
+    </div>
+    <v-alert v-if="xMode === 'progress' && missingCycle.length" type="warning" variant="tonal" density="compact" class="mt-3"
+             data-testid="missing-cycle">
+      {{ missingCycle.join(' and ') }}: set the batch's stocking and estimated harvest dates to place it on the cycle axis.
+    </v-alert>
+
     <v-chart v-if="hasCurves" :option="chartOption" autoresize style="height: 320px" class="mt-4"></v-chart>
   </div>
 </template>
 
 <script setup lang="ts">
-import {computed, reactive} from 'vue';
+import {computed, reactive, ref} from 'vue';
 import {use} from 'echarts/core';
 import {CanvasRenderer} from 'echarts/renderers';
 import {LineChart} from 'echarts/charts';
@@ -74,7 +90,9 @@ import VChart from 'vue-echarts';
 import {useBatches} from '../../batches/composables/useBatches';
 import {fishTypeService} from '../../settings/api/fishTypeService';
 import {sampleLogService} from '../api/sampleLogService';
-import {type ComparisonSelection, fishTypeOptionsForBatch, growthCurve} from './growthComparison';
+import {
+  type ComparisonSelection, cycleDays, cycleProgressCurve, fishTypeOptionsForBatch, growthCurve,
+} from './growthComparison';
 
 use([CanvasRenderer, LineChart, GridComponent, TooltipComponent, LegendComponent]);
 
@@ -113,10 +131,26 @@ function seriesName(side: 'A' | 'B', selection: ComparisonSelection): string {
   return `${side}: ${batch} · ${typeNames.value[selection.fishTypeId ?? ''] ?? ''}`;
 }
 
+const xMode = ref<'progress' | 'days'>('progress');
+
+function curveFor(selection: ComparisonSelection, growth: typeof growthA.data): [number, number][] {
+  if (!selection.batchId || !selection.fishTypeId) return [];
+  if (xMode.value === 'days') return growthCurve(growth.value);
+  return cycleProgressCurve(growth.value, batches.value?.find(x => x.id === selection.batchId));
+}
+
 const curves = computed(() => [
-  { name: seriesName('A', a), data: a.batchId && a.fishTypeId ? growthCurve(growthA.data.value) : [] },
-  { name: seriesName('B', b), data: b.batchId && b.fishTypeId ? growthCurve(growthB.data.value) : [] },
+  { name: seriesName('A', a), data: curveFor(a, growthA.data) },
+  { name: seriesName('B', b), data: curveFor(b, growthB.data) },
 ].filter(c => c.data.length > 0));
+
+// Sides that are chosen but have no usable cycle length, so they cannot be placed on the progress axis
+const missingCycle = computed(() => (['A', 'B'] as const)
+  .filter(side => {
+    const sel = side === 'A' ? a : b;
+    return sel.batchId && sel.fishTypeId && cycleDays(batches.value?.find(x => x.id === sel.batchId)) === null;
+  })
+  .map(side => `Side ${side}`));
 
 const hasCurves = computed(() => curves.value.length > 0);
 
@@ -124,7 +158,9 @@ const chartOption = computed(() => ({
   tooltip: { trigger: 'axis' },
   legend: { top: 0, type: 'scroll' },
   grid: { left: 55, right: 20, top: 40, bottom: 40 },
-  xAxis: { type: 'value', name: 'Days since first weighing' },
+  xAxis: xMode.value === 'progress'
+    ? { type: 'value', name: 'Batch cycle progress (%)', min: 0 }
+    : { type: 'value', name: 'Days since first weighing' },
   yAxis: { type: 'value', name: 'Average weight (g)' },
   series: curves.value.map(c => ({ name: c.name, type: 'line', data: c.data, symbol: 'circle', symbolSize: 5 })),
 }));
