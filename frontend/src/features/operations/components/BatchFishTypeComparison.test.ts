@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { mount } from '@vue/test-utils'
 import { ref, unref, type Ref } from 'vue'
 import BatchFishTypeComparison from './BatchFishTypeComparison.vue'
-import { batchDaysCurve, cycleDays, cycleProgressCurve, fishTypeOptionsForBatch, growthCurve } from './growthComparison'
+import { batchDaysCurve, cycleDays, cycleProgressCurve, fishTypeOptionsForBatch, growthCurve, growthSteps } from './growthComparison'
 import type { BatchFishTypeGrowth } from '../api/sampleLogService'
 
 const requests: { batchId: string; fishTypeId: string | undefined }[][] = []
@@ -104,6 +104,13 @@ describe('batchDaysCurve', () => {
   })
 })
 
+describe('growthSteps', () => {
+  it('gives grams gained since the previous point, null for the first', () => {
+    expect(growthSteps([[0, 100], [10, 150], [20, 140]])).toEqual([null, 50, -10])
+    expect(growthSteps([])).toEqual([])
+  })
+})
+
 describe('BatchFishTypeComparison', () => {
   beforeEach(() => { requests.length = 0; refsSeen = []; results.clear() })
 
@@ -175,10 +182,10 @@ describe('BatchFishTypeComparison', () => {
     sel()[2]!.vm.$emit('update:modelValue', 'closed'); sel()[3]!.vm.$emit('update:modelValue', 'rc')
     ;(wrapper.vm as unknown as { xMode: string }).xMode = 'progress'
     await wrapper.vm.$nextTick()
-    type Opt = { xAxis: { name: string }; series: { name: string; data: number[][] }[] }
+    type Opt = { xAxis: { name: string }; series: { name: string; data: { value: number[] }[] }[] }
     const opt = () => wrapper.findComponent({ name: 'VChart' }).props('option') as Opt
     expect(opt().xAxis.name).toContain('cycle progress')
-    expect(opt().series.map(s => s.data[0]![0])).toEqual([20, 20])
+    expect(opt().series.map(s => s.data[0]!.value[0])).toEqual([20, 20])
     expect(opt().series.map(s => s.name.slice(0, 2))).toEqual(['A:', 'B:'])
     expect(wrapper.find('[data-testid="missing-cycle"]').exists()).toBe(false)
   })
@@ -193,9 +200,9 @@ describe('BatchFishTypeComparison', () => {
     sel()[2]!.vm.$emit('update:modelValue', 'closed'); sel()[3]!.vm.$emit('update:modelValue', 'rc')
     ;(wrapper.vm as unknown as { xMode: string }).xMode = 'days'
     await wrapper.vm.$nextTick()
-    const opt = wrapper.findComponent({ name: 'VChart' }).props('option') as { xAxis: { name: string }; series: { data: number[][] }[] }
+    const opt = wrapper.findComponent({ name: 'VChart' }).props('option') as { xAxis: { name: string }; series: { data: { value: number[] }[] }[] }
     expect(opt.xAxis.name).toBe('Days since first weighing')
-    expect(opt.series.map(s => s.data[0]![0])).toEqual([0, 0])
+    expect(opt.series.map(s => s.data[0]!.value[0])).toEqual([0, 0])
   })
 
   it('defaults to days since batch start, so a batch without a harvest date plots without a warning', async () => {
@@ -236,9 +243,9 @@ describe('BatchFishTypeComparison', () => {
     sel()[2]!.vm.$emit('update:modelValue', 'nodates'); sel()[3]!.vm.$emit('update:modelValue', 'rc')
     ;(wrapper.vm as unknown as { xMode: string }).xMode = 'batchDays'
     await wrapper.vm.$nextTick()
-    const opt = wrapper.findComponent({ name: 'VChart' }).props('option') as { xAxis: { name: string }; series: { data: number[][] }[] }
+    const opt = wrapper.findComponent({ name: 'VChart' }).props('option') as { xAxis: { name: string }; series: { data: { value: number[] }[] }[] }
     expect(opt.xAxis.name).toBe('Days since batch start')
-    expect(opt.series.map(s => s.data[0]![0])).toEqual([10, 40])
+    expect(opt.series.map(s => s.data[0]!.value[0])).toEqual([10, 40])
     expect(wrapper.find('[data-testid="missing-cycle"]').exists()).toBe(false)
   })
 
@@ -255,5 +262,33 @@ describe('BatchFishTypeComparison', () => {
     expect(text).toContain('Side B')
     expect(text).toContain('stocking date')
     expect(text).not.toContain('estimated harvest')
+  })
+
+  it('puts a medal on every sample point after the first, red for a loss', async () => {
+    const pts = (...p: [string, number][]): BatchFishTypeGrowth => ({
+      ...growth('x', 300),
+      points: p.map(([date, w]) => ({ date, entryCount: 1, sampleCount: 10, meanOfAverages: w, weightedAverage: w, growthGramsPerDay: null })),
+    })
+    results.set('active|rc', pts(['2026-01-01', 100], ['2026-01-11', 150], ['2026-01-21', 140]))
+    results.set('closed|rc', pts(['2026-01-01', 10], ['2026-01-11', 40]))
+    const wrapper = mount(BatchFishTypeComparison, { global: { stubs } })
+    const sel = () => wrapper.findAllComponents(select)
+    sel()[0]!.vm.$emit('update:modelValue', 'active'); sel()[1]!.vm.$emit('update:modelValue', 'rc')
+    sel()[2]!.vm.$emit('update:modelValue', 'closed'); sel()[3]!.vm.$emit('update:modelValue', 'rc')
+    await wrapper.vm.$nextTick()
+    type Label = { show: boolean; formatter: string; position: string; color: string }
+    type Opt = { series: { data: { value: number[]; label?: Label }[] }[] }
+    const { series } = wrapper.findComponent({ name: 'VChart' }).props('option') as Opt
+
+    const a = series[0]!.data
+    expect(a[0]!.label).toBeUndefined()
+    expect(a.slice(1).map(d => d.label!.formatter)).toEqual(['+50.0 g', '-10.0 g'])
+    expect(a[1]!.label!.position).toBe('top')
+    expect(a[2]!.label!.color).not.toBe(a[1]!.label!.color)
+
+    const b = series[1]!.data
+    expect(b[0]!.label).toBeUndefined()
+    expect(b[1]!.label!.formatter).toBe('+30.0 g')
+    expect(b[1]!.label!.position).toBe('bottom')
   })
 })

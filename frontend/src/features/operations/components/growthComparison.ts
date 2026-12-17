@@ -67,3 +67,8 @@ export function batchDaysCurve(growth: BatchFishTypeGrowth | undefined, batch: B
     .map(p => [Math.round((Date.parse(p.date) - start) / 86_400_000), Math.round(p.weightedAverage * 100) / 100] as [number, number])
     .filter(([days]) => days >= 0);
 }
+
+/** Growth in grams from the previous point of a curve, per point; null for the first point. */
+export function growthSteps(curve: [number, number][]): (number | null)[] {
+  return curve.map((point, i) => i === 0 ? null : Math.round((point[1] - curve[i - 1]![1]) * 100) / 100);
+}

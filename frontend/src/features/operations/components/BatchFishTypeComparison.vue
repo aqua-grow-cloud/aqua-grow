@@ -75,7 +75,7 @@
       {{ missingCycle.join(' and ') }}: {{ missingHint }}
     </v-alert>
 
-    <v-chart v-if="hasCurves" :option="chartOption" autoresize style="height: 320px" class="mt-4"></v-chart>
+    <v-chart v-if="hasCurves" :option="chartOption" autoresize style="height: 380px" class="mt-4"></v-chart>
   </div>
 </template>
 
@@ -91,6 +91,7 @@ import {fishTypeService} from '../../settings/api/fishTypeService';
 import {sampleLogService} from '../api/sampleLogService';
 import {
   type ComparisonSelection, batchDaysCurve, cycleDays, cycleProgressCurve, fishTypeOptionsForBatch, growthCurve,
+  growthSteps,
 } from './growthComparison';
 
 use([CanvasRenderer, LineChart, GridComponent, TooltipComponent, LegendComponent]);
@@ -154,10 +155,35 @@ function curveFor(selection: ComparisonSelection, growth: typeof growthA.data): 
   return xMode.value === 'batchDays' ? batchDaysCurve(growth.value, batch) : cycleProgressCurve(growth.value, batch);
 }
 
+// Line and medal colours per side; a loss is always red
+const sideStyle = {
+  A: { line: '#378ADD', bg: '#E6F1FB', text: '#0C447C', position: 'top' },
+  B: { line: '#1D9E75', bg: '#E1F5EE', text: '#085041', position: 'bottom' },
+} as const;
+const lossStyle = { bg: '#FCEBEB', text: '#791F1F' };
+
 const curves = computed(() => [
-  { name: seriesName('A', a), data: curveFor(a, growthA.data) },
-  { name: seriesName('B', b), data: curveFor(b, growthB.data) },
+  { side: 'A' as const, name: seriesName('A', a), data: curveFor(a, growthA.data) },
+  { side: 'B' as const, name: seriesName('B', b), data: curveFor(b, growthB.data) },
 ].filter(c => c.data.length > 0));
+
+// Each sample point after the first carries a medal with the grams gained since the previous sample point
+function medalData(curve: { side: 'A' | 'B'; data: [number, number][] }) {
+  const style = sideStyle[curve.side];
+  const steps = growthSteps(curve.data);
+  return curve.data.map((point, i) => {
+    const step = steps[i];
+    if (step == null) return { value: point };
+    const colours = step < 0 ? lossStyle : style;
+    return {
+      value: point,
+      label: {
+        show: true, position: style.position, formatter: `${signed(step)} g`, fontSize: 11,
+        color: colours.text, backgroundColor: colours.bg, borderRadius: 10, padding: [3, 8],
+      },
+    };
+  });
+}
 
 // Sides that are chosen but have no usable cycle length, so they cannot be placed on the progress axis
 const missingCycle = computed(() => (['A', 'B'] as const)
@@ -179,11 +205,18 @@ const xAxisName = computed(() => ({
 const chartOption = computed(() => ({
   tooltip: { trigger: 'axis' },
   legend: { top: 0, type: 'scroll' },
-  grid: { left: 55, right: 20, top: 40, bottom: 40 },
+  grid: { left: 55, right: 30, top: 50, bottom: 50 },
   xAxis: { type: 'value', name: xAxisName.value, min: 0 },
   yAxis: { type: 'value', name: 'Average weight (g)' },
-  series: curves.value.map(c => ({ name: c.name, type: 'line', data: c.data, symbol: 'circle', symbolSize: 5 })),
+  series: curves.value.map(c => ({
+    name: c.name, type: 'line', data: medalData(c), symbol: 'circle', symbolSize: 5,
+    color: sideStyle[c.side].line, lineStyle: { color: sideStyle[c.side].line }, itemStyle: { color: sideStyle[c.side].line },
+  })),
 }));
+
+function signed(value: number): string {
+  return (value > 0 ? '+' : '') + value.toFixed(1);
+}
 
 function fmt(value: number | null | undefined): string {
   return value == null ? '-' : value.toFixed(1);
