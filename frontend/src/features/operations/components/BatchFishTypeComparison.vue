@@ -16,7 +16,7 @@
                 density="compact"
                 hide-details
                 :data-testid="`batch-${side.key}`"
-                @update:model-value="side.selection.fishTypeId = undefined; side.selection.fromDate = undefined; side.selection.toDate = undefined"
+                @update:model-value="side.selection.fishTypeId = undefined"
               ></v-select>
             </v-col>
             <v-col cols="12" sm="6">
@@ -31,7 +31,6 @@
                 hide-details
                 :disabled="!side.selection.batchId"
                 :data-testid="`fish-type-${side.key}`"
-                @update:model-value="side.selection.fromDate = undefined; side.selection.toDate = undefined"
               ></v-select>
             </v-col>
           </v-row>
@@ -57,41 +56,6 @@
               <div class="text-h6">{{ side.growth.entryCount }} <span class="text-caption">in {{ side.growth.weighingCount }} weighings</span></div>
             </div>
           </div>
-          <div v-if="side.growth && side.growth.entryCount > 0" class="d-flex flex-wrap align-center ga-3 mt-3">
-            <v-select
-              :model-value="side.from"
-              :items="side.dates"
-              label="From sampling"
-              variant="outlined"
-              density="compact"
-              hide-details
-              style="max-width: 170px"
-              :data-testid="`from-${side.key}`"
-              @update:model-value="side.selection.fromDate = $event"
-            ></v-select>
-            <v-select
-              :model-value="side.to"
-              :items="side.dates"
-              label="To sampling"
-              variant="outlined"
-              density="compact"
-              hide-details
-              style="max-width: 170px"
-              :data-testid="`to-${side.key}`"
-              @update:model-value="side.selection.toDate = $event"
-            ></v-select>
-            <v-chip v-if="side.medal" :color="side.medal.grams >= 0 ? 'success' : 'error'" variant="flat" size="large"
-                    prepend-icon="mdi-medal" :data-testid="`medal-${side.key}`">
-              {{ signed(side.medal.grams) }} g
-              <span v-if="side.medal.percent != null" class="ml-1">({{ signed(side.medal.percent) }}%)</span>
-              <span class="ml-2 text-caption">
-                {{ side.medal.days }} days<template v-if="side.medal.gramsPerDay != null"> · {{ signed(side.medal.gramsPerDay) }} g/day</template>
-              </span>
-            </v-chip>
-            <span v-else class="text-caption text-grey" :data-testid="`medal-hint-${side.key}`">
-              Pick two samplings to see growth between them.
-            </span>
-          </div>
         </v-card>
       </v-col>
     </v-row>
@@ -111,7 +75,7 @@
       {{ missingCycle.join(' and ') }}: {{ missingHint }}
     </v-alert>
 
-    <v-chart v-if="hasCurves" :option="chartOption" autoresize style="height: 320px" class="mt-4"></v-chart>
+    <v-chart v-if="hasCurves" :option="chartOption" autoresize style="height: 380px" class="mt-4"></v-chart>
   </div>
 </template>
 
@@ -126,8 +90,8 @@ import {useBatches} from '../../batches/composables/useBatches';
 import {fishTypeService} from '../../settings/api/fishTypeService';
 import {sampleLogService} from '../api/sampleLogService';
 import {
-  type ComparisonSelection, batchDaysCurve, cycleDays, cycleProgressCurve, fishTypeOptionsForBatch, growthBetween,
-  growthCurve, weighingDates,
+  type ComparisonSelection, batchDaysCurve, cycleDays, cycleProgressCurve, fishTypeOptionsForBatch, growthCurve,
+  growthSteps,
 } from './growthComparison';
 
 use([CanvasRenderer, LineChart, GridComponent, TooltipComponent, LegendComponent]);
@@ -154,19 +118,6 @@ function sideFor(key: 'a' | 'b', label: string, selection: ComparisonSelection, 
     },
     get growth() {
       return selection.batchId && selection.fishTypeId ? growth.value : undefined;
-    },
-    get dates() {
-      return weighingDates(this.growth);
-    },
-    // Defaults to the whole span: first to latest weighing
-    get from() {
-      return selection.fromDate && this.dates.includes(selection.fromDate) ? selection.fromDate : this.dates[0];
-    },
-    get to() {
-      return selection.toDate && this.dates.includes(selection.toDate) ? selection.toDate : this.dates[this.dates.length - 1];
-    },
-    get medal() {
-      return this.from !== this.to ? growthBetween(this.growth, this.from, this.to) : null;
     },
   };
 }
@@ -204,10 +155,35 @@ function curveFor(selection: ComparisonSelection, growth: typeof growthA.data): 
   return xMode.value === 'batchDays' ? batchDaysCurve(growth.value, batch) : cycleProgressCurve(growth.value, batch);
 }
 
+// Line and medal colours per side; a loss is always red
+const sideStyle = {
+  A: { line: '#378ADD', bg: '#E6F1FB', text: '#0C447C', position: 'top' },
+  B: { line: '#1D9E75', bg: '#E1F5EE', text: '#085041', position: 'bottom' },
+} as const;
+const lossStyle = { bg: '#FCEBEB', text: '#791F1F' };
+
 const curves = computed(() => [
-  { name: seriesName('A', a), data: curveFor(a, growthA.data) },
-  { name: seriesName('B', b), data: curveFor(b, growthB.data) },
+  { side: 'A' as const, name: seriesName('A', a), data: curveFor(a, growthA.data) },
+  { side: 'B' as const, name: seriesName('B', b), data: curveFor(b, growthB.data) },
 ].filter(c => c.data.length > 0));
+
+// Each sample point after the first carries a medal with the grams gained since the previous sample point
+function medalData(curve: { side: 'A' | 'B'; data: [number, number][] }) {
+  const style = sideStyle[curve.side];
+  const steps = growthSteps(curve.data);
+  return curve.data.map((point, i) => {
+    const step = steps[i];
+    if (step == null) return { value: point };
+    const colours = step < 0 ? lossStyle : style;
+    return {
+      value: point,
+      label: {
+        show: true, position: style.position, formatter: `${signed(step)} g`, fontSize: 11,
+        color: colours.text, backgroundColor: colours.bg, borderRadius: 10, padding: [3, 8],
+      },
+    };
+  });
+}
 
 // Sides that are chosen but have no usable cycle length, so they cannot be placed on the progress axis
 const missingCycle = computed(() => (['A', 'B'] as const)
@@ -229,10 +205,13 @@ const xAxisName = computed(() => ({
 const chartOption = computed(() => ({
   tooltip: { trigger: 'axis' },
   legend: { top: 0, type: 'scroll' },
-  grid: { left: 55, right: 20, top: 40, bottom: 40 },
+  grid: { left: 55, right: 30, top: 50, bottom: 50 },
   xAxis: { type: 'value', name: xAxisName.value, min: 0 },
   yAxis: { type: 'value', name: 'Average weight (g)' },
-  series: curves.value.map(c => ({ name: c.name, type: 'line', data: c.data, symbol: 'circle', symbolSize: 5 })),
+  series: curves.value.map(c => ({
+    name: c.name, type: 'line', data: medalData(c), symbol: 'circle', symbolSize: 5,
+    color: sideStyle[c.side].line, lineStyle: { color: sideStyle[c.side].line }, itemStyle: { color: sideStyle[c.side].line },
+  })),
 }));
 
 function signed(value: number): string {

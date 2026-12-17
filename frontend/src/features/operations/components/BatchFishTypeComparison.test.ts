@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { mount } from '@vue/test-utils'
 import { ref, unref, type Ref } from 'vue'
 import BatchFishTypeComparison from './BatchFishTypeComparison.vue'
-import { batchDaysCurve, cycleDays, cycleProgressCurve, fishTypeOptionsForBatch, growthBetween, growthCurve, weighingDates } from './growthComparison'
+import { batchDaysCurve, cycleDays, cycleProgressCurve, fishTypeOptionsForBatch, growthCurve, growthSteps } from './growthComparison'
 import type { BatchFishTypeGrowth } from '../api/sampleLogService'
 
 const requests: { batchId: string; fishTypeId: string | undefined }[][] = []
@@ -39,7 +39,7 @@ const select = {
 }
 const stubs = {
   'v-row': { template: '<div><slot /></div>' }, 'v-col': { template: '<div><slot /></div>' },
-  'v-card': { template: '<div><slot /></div>' }, 'v-select': select, 'v-chip': { template: '<div><slot /></div>' }, 'v-btn-toggle': { template: '<div><slot /></div>' }, 'v-btn': { template: '<button><slot /></button>' }, 'v-alert': { template: '<div><slot /></div>' }, VChart: true,
+  'v-card': { template: '<div><slot /></div>' }, 'v-select': select, 'v-btn-toggle': { template: '<div><slot /></div>' }, 'v-btn': { template: '<button><slot /></button>' }, 'v-alert': { template: '<div><slot /></div>' }, VChart: true,
 }
 
 function growth(batchId: string, latest: number, entries = 2): BatchFishTypeGrowth {
@@ -104,28 +104,10 @@ describe('batchDaysCurve', () => {
   })
 })
 
-describe('growthBetween', () => {
-  const g = (...pts: [string, number][]): BatchFishTypeGrowth => ({
-    ...growth('x', 0),
-    points: pts.map(([date, w]) => ({ date, entryCount: 1, sampleCount: 10, meanOfAverages: w, weightedAverage: w, growthGramsPerDay: null })),
-  })
-
-  it('lists distinct weighing dates oldest first', () => {
-    expect(weighingDates(g(['2026-02-01', 5], ['2026-01-01', 1]))).toEqual(['2026-01-01', '2026-02-01'])
-    expect(weighingDates(undefined)).toEqual([])
-  })
-
-  it('gives grams, percent and g/day between two weighings in either order', () => {
-    const data = g(['2026-01-01', 100], ['2026-01-11', 150])
-    const expected = { grams: 50, percent: 50, days: 10, gramsPerDay: 5 }
-    expect(growthBetween(data, '2026-01-01', '2026-01-11')).toEqual(expected)
-    expect(growthBetween(data, '2026-01-11', '2026-01-01')).toEqual(expected)
-  })
-
-  it('reports a loss as negative and is null for an unknown date or a zero start weight', () => {
-    expect(growthBetween(g(['2026-01-01', 200], ['2026-01-03', 180]), '2026-01-01', '2026-01-03')?.grams).toBe(-20)
-    expect(growthBetween(g(['2026-01-01', 200]), '2026-01-01', '2026-02-01')).toBeNull()
-    expect(growthBetween(g(['2026-01-01', 0], ['2026-01-02', 5]), '2026-01-01', '2026-01-02')?.percent).toBeNull()
+describe('growthSteps', () => {
+  it('gives grams gained since the previous point, null for the first', () => {
+    expect(growthSteps([[0, 100], [10, 150], [20, 140]])).toEqual([null, 50, -10])
+    expect(growthSteps([])).toEqual([])
   })
 })
 
@@ -200,10 +182,10 @@ describe('BatchFishTypeComparison', () => {
     sel()[2]!.vm.$emit('update:modelValue', 'closed'); sel()[3]!.vm.$emit('update:modelValue', 'rc')
     ;(wrapper.vm as unknown as { xMode: string }).xMode = 'progress'
     await wrapper.vm.$nextTick()
-    type Opt = { xAxis: { name: string }; series: { name: string; data: number[][] }[] }
+    type Opt = { xAxis: { name: string }; series: { name: string; data: { value: number[] }[] }[] }
     const opt = () => wrapper.findComponent({ name: 'VChart' }).props('option') as Opt
     expect(opt().xAxis.name).toContain('cycle progress')
-    expect(opt().series.map(s => s.data[0]![0])).toEqual([20, 20])
+    expect(opt().series.map(s => s.data[0]!.value[0])).toEqual([20, 20])
     expect(opt().series.map(s => s.name.slice(0, 2))).toEqual(['A:', 'B:'])
     expect(wrapper.find('[data-testid="missing-cycle"]').exists()).toBe(false)
   })
@@ -218,9 +200,9 @@ describe('BatchFishTypeComparison', () => {
     sel()[2]!.vm.$emit('update:modelValue', 'closed'); sel()[3]!.vm.$emit('update:modelValue', 'rc')
     ;(wrapper.vm as unknown as { xMode: string }).xMode = 'days'
     await wrapper.vm.$nextTick()
-    const opt = wrapper.findComponent({ name: 'VChart' }).props('option') as { xAxis: { name: string }; series: { data: number[][] }[] }
+    const opt = wrapper.findComponent({ name: 'VChart' }).props('option') as { xAxis: { name: string }; series: { data: { value: number[] }[] }[] }
     expect(opt.xAxis.name).toBe('Days since first weighing')
-    expect(opt.series.map(s => s.data[0]![0])).toEqual([0, 0])
+    expect(opt.series.map(s => s.data[0]!.value[0])).toEqual([0, 0])
   })
 
   it('defaults to days since batch start, so a batch without a harvest date plots without a warning', async () => {
@@ -261,9 +243,9 @@ describe('BatchFishTypeComparison', () => {
     sel()[2]!.vm.$emit('update:modelValue', 'nodates'); sel()[3]!.vm.$emit('update:modelValue', 'rc')
     ;(wrapper.vm as unknown as { xMode: string }).xMode = 'batchDays'
     await wrapper.vm.$nextTick()
-    const opt = wrapper.findComponent({ name: 'VChart' }).props('option') as { xAxis: { name: string }; series: { data: number[][] }[] }
+    const opt = wrapper.findComponent({ name: 'VChart' }).props('option') as { xAxis: { name: string }; series: { data: { value: number[] }[] }[] }
     expect(opt.xAxis.name).toBe('Days since batch start')
-    expect(opt.series.map(s => s.data[0]![0])).toEqual([10, 40])
+    expect(opt.series.map(s => s.data[0]!.value[0])).toEqual([10, 40])
     expect(wrapper.find('[data-testid="missing-cycle"]').exists()).toBe(false)
   })
 
@@ -282,34 +264,31 @@ describe('BatchFishTypeComparison', () => {
     expect(text).not.toContain('estimated harvest')
   })
 
-  it('shows a growth medal between the first and latest sampling by default, and between chosen ones', async () => {
+  it('puts a medal on every sample point after the first, red for a loss', async () => {
     const pts = (...p: [string, number][]): BatchFishTypeGrowth => ({
       ...growth('x', 300),
       points: p.map(([date, w]) => ({ date, entryCount: 1, sampleCount: 10, meanOfAverages: w, weightedAverage: w, growthGramsPerDay: null })),
     })
-    results.set('active|rc', pts(['2026-01-01', 100], ['2026-01-11', 150], ['2026-01-21', 300]))
+    results.set('active|rc', pts(['2026-01-01', 100], ['2026-01-11', 150], ['2026-01-21', 140]))
+    results.set('closed|rc', pts(['2026-01-01', 10], ['2026-01-11', 40]))
     const wrapper = mount(BatchFishTypeComparison, { global: { stubs } })
     const sel = () => wrapper.findAllComponents(select)
     sel()[0]!.vm.$emit('update:modelValue', 'active'); sel()[1]!.vm.$emit('update:modelValue', 'rc')
+    sel()[2]!.vm.$emit('update:modelValue', 'closed'); sel()[3]!.vm.$emit('update:modelValue', 'rc')
     await wrapper.vm.$nextTick()
-    expect(wrapper.get('[data-testid="medal-a"]').text()).toContain('+200.0 g')
-    expect(wrapper.get('[data-testid="medal-a"]').text()).toContain('20 days')
+    type Label = { show: boolean; formatter: string; position: string; color: string }
+    type Opt = { series: { data: { value: number[]; label?: Label }[] }[] }
+    const { series } = wrapper.findComponent({ name: 'VChart' }).props('option') as Opt
 
-    wrapper.getComponent('[data-testid="to-a"]').vm.$emit('update:modelValue', '2026-01-11')
-    await wrapper.vm.$nextTick()
-    const text = wrapper.get('[data-testid="medal-a"]').text()
-    expect(text).toContain('+50.0 g')
-    expect(text).toContain('+5.0 g/day')
-    expect(wrapper.find('[data-testid="medal-b"]').exists()).toBe(false)
-  })
+    const a = series[0]!.data
+    expect(a[0]!.label).toBeUndefined()
+    expect(a.slice(1).map(d => d.label!.formatter)).toEqual(['+50.0 g', '-10.0 g'])
+    expect(a[1]!.label!.position).toBe('top')
+    expect(a[2]!.label!.color).not.toBe(a[1]!.label!.color)
 
-  it('shows a hint instead of a medal when both samplings are the same', async () => {
-    results.set('active|rc', growth('active', 120))
-    const wrapper = mount(BatchFishTypeComparison, { global: { stubs } })
-    const sel = () => wrapper.findAllComponents(select)
-    sel()[0]!.vm.$emit('update:modelValue', 'active'); sel()[1]!.vm.$emit('update:modelValue', 'rc')
-    await wrapper.vm.$nextTick()
-    expect(wrapper.find('[data-testid="medal-a"]').exists()).toBe(false)
-    expect(wrapper.find('[data-testid="medal-hint-a"]').exists()).toBe(true)
+    const b = series[1]!.data
+    expect(b[0]!.label).toBeUndefined()
+    expect(b[1]!.label!.formatter).toBe('+30.0 g')
+    expect(b[1]!.label!.position).toBe('bottom')
   })
 })
