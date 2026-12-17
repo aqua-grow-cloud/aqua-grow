@@ -1,7 +1,7 @@
 <template>
   <div data-testid="comparison">
     <v-row dense>
-      <v-col v-for="side in sides" :key="side.key" cols="12" md="6">
+      <v-col v-for="side in sides" :key="side.key" cols="12">
         <v-card variant="outlined" class="pa-3">
           <div class="text-overline mb-2">{{ side.label }}</div>
           <v-row dense>
@@ -62,7 +62,7 @@
 
     <div class="d-flex align-center flex-wrap ga-3 mt-4">
       <v-btn-toggle v-model="xMode" mandatory density="compact" variant="outlined" divided data-testid="x-mode">
-        <v-btn value="progress">% of batch cycle</v-btn>
+        <v-btn v-if="progressAvailable" value="progress" data-testid="mode-progress">% of batch cycle</v-btn>
         <v-btn value="batchDays">Days since batch start</v-btn>
         <v-btn value="days">Days since first weighing</v-btn>
       </v-btn-toggle>
@@ -80,7 +80,7 @@
 </template>
 
 <script setup lang="ts">
-import {computed, reactive, ref} from 'vue';
+import {computed, reactive, ref, watch} from 'vue';
 import {use} from 'echarts/core';
 import {CanvasRenderer} from 'echarts/renderers';
 import {LineChart} from 'echarts/charts';
@@ -130,16 +130,22 @@ function seriesName(side: 'A' | 'B', selection: ComparisonSelection): string {
   return `${side}: ${batch} · ${typeNames.value[selection.fishTypeId ?? ''] ?? ''}`;
 }
 
-const xMode = ref<'progress' | 'batchDays' | 'days'>('progress');
+// Batches are open ended: the cycle-progress axis needs an estimated harvest date, so it is only
+// offered when every chosen batch has one. Days since batch start is the default.
+const xMode = ref<'progress' | 'batchDays' | 'days'>('batchDays');
+
+const progressAvailable = computed(() => [a, b].every(sel =>
+  !sel.batchId || cycleDays(batches.value?.find(x => x.id === sel.batchId)) !== null));
+watch(progressAvailable, ok => {
+  if (!ok && xMode.value === 'progress') xMode.value = 'batchDays';
+}, { flush: 'sync' });
 
 const modeHint = computed(() => ({
   progress: 'Progress = days since stocking / planned cycle days (stocking to estimated harvest) x 100.',
   batchDays: 'Days since each batch\'s stocking date; ignores how long each cycle is.',
   days: 'Days from each side\'s first weighing, whatever the stocking date.',
 })[xMode.value]);
-const missingHint = computed(() => xMode.value === 'progress'
-  ? 'set the batch\'s stocking and estimated harvest dates to place it on the cycle axis.'
-  : 'set the batch\'s stocking date to place it on this axis.');
+const missingHint = 'set the batch\'s stocking date to place it on this axis.';
 
 function curveFor(selection: ComparisonSelection, growth: typeof growthA.data): [number, number][] {
   if (!selection.batchId || !selection.fishTypeId) return [];
@@ -157,9 +163,8 @@ const curves = computed(() => [
 const missingCycle = computed(() => (['A', 'B'] as const)
   .filter(side => {
     const sel = side === 'A' ? a : b;
-    if (xMode.value === 'days' || !sel.batchId || !sel.fishTypeId) return false;
-    const batch = batches.value?.find(x => x.id === sel.batchId);
-    return xMode.value === 'progress' ? cycleDays(batch) === null : !batch?.stockingDate;
+    if (xMode.value !== 'batchDays' || !sel.batchId || !sel.fishTypeId) return false;
+    return !batches.value?.find(x => x.id === sel.batchId)?.stockingDate;
   })
   .map(side => `Side ${side}`));
 
