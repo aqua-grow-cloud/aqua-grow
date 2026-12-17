@@ -165,7 +165,7 @@ describe('BatchFishTypeComparison', () => {
     expect(wrapper.find('[data-testid="empty-a"]').exists()).toBe(true)
   })
 
-  it('plots both sides by % of their own cycle by default', async () => {
+  it('plots both sides by % of their own cycle when that mode is chosen', async () => {
     const at = (date: string, w: number): BatchFishTypeGrowth => ({ ...growth('x', w), points: [{ date, entryCount: 1, sampleCount: 10, meanOfAverages: w, weightedAverage: w, growthGramsPerDay: null }] })
     results.set('active|rc', at('2026-01-11', 100)) // day 10 of 50
     results.set('closed|rc', at('2026-02-10', 300)) // day 40 of 200
@@ -173,6 +173,7 @@ describe('BatchFishTypeComparison', () => {
     const sel = () => wrapper.findAllComponents(select)
     sel()[0]!.vm.$emit('update:modelValue', 'active'); sel()[1]!.vm.$emit('update:modelValue', 'rc')
     sel()[2]!.vm.$emit('update:modelValue', 'closed'); sel()[3]!.vm.$emit('update:modelValue', 'rc')
+    ;(wrapper.vm as unknown as { xMode: string }).xMode = 'progress'
     await wrapper.vm.$nextTick()
     type Opt = { xAxis: { name: string }; series: { name: string; data: number[][] }[] }
     const opt = () => wrapper.findComponent({ name: 'VChart' }).props('option') as Opt
@@ -197,16 +198,32 @@ describe('BatchFishTypeComparison', () => {
     expect(opt.series.map(s => s.data[0]![0])).toEqual([0, 0])
   })
 
-  it('warns and omits the curve for a side whose batch has no estimated harvest date', async () => {
-    results.set('nodates|rc', growth('nodates', 100))
-    results.set('active|rc', growth('active', 120))
+  it('defaults to days since batch start, so a batch without a harvest date plots without a warning', async () => {
+    const at = (date: string, w: number): BatchFishTypeGrowth => ({ ...growth('x', w), points: [{ date, entryCount: 1, sampleCount: 10, meanOfAverages: w, weightedAverage: w, growthGramsPerDay: null }] })
+    results.set('active|rc', at('2026-01-11', 100))
+    results.set('nodates|rc', at('2026-02-10', 300))
     const wrapper = mount(BatchFishTypeComparison, { global: { stubs } })
     const sel = () => wrapper.findAllComponents(select)
     sel()[0]!.vm.$emit('update:modelValue', 'active'); sel()[1]!.vm.$emit('update:modelValue', 'rc')
     sel()[2]!.vm.$emit('update:modelValue', 'nodates'); sel()[3]!.vm.$emit('update:modelValue', 'rc')
     await wrapper.vm.$nextTick()
-    expect(wrapper.get('[data-testid="missing-cycle"]').text()).toContain('Side B')
-    expect(wrapper.get('[data-testid="missing-cycle"]').text()).not.toContain('Side A')
+    const opt = wrapper.findComponent({ name: 'VChart' }).props('option') as { xAxis: { name: string }; series: unknown[] }
+    expect(opt.xAxis.name).toBe('Days since batch start')
+    expect(opt.series).toHaveLength(2)
+    expect(wrapper.find('[data-testid="missing-cycle"]').exists()).toBe(false)
+  })
+
+  it('offers the % of cycle option only while every chosen batch has an estimated harvest date', async () => {
+    const wrapper = mount(BatchFishTypeComparison, { global: { stubs } })
+    const sel = () => wrapper.findAllComponents(select)
+    sel()[0]!.vm.$emit('update:modelValue', 'active')
+    await wrapper.vm.$nextTick()
+    expect(wrapper.find('[data-testid="mode-progress"]').exists()).toBe(true)
+    ;(wrapper.vm as unknown as { xMode: string }).xMode = 'progress'
+    sel()[2]!.vm.$emit('update:modelValue', 'nodates')
+    await wrapper.vm.$nextTick()
+    expect(wrapper.find('[data-testid="mode-progress"]').exists()).toBe(false)
+    expect((wrapper.vm as unknown as { xMode: string }).xMode).toBe('batchDays')
   })
 
   it('plots days since batch start when that mode is chosen, and warns only for a missing stocking date', async () => {
