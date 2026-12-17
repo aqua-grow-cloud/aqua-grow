@@ -75,7 +75,7 @@
       {{ missingCycle.join(' and ') }}: {{ missingHint }}
     </v-alert>
 
-    <v-chart v-if="hasCurves" :option="chartOption" autoresize style="height: 380px" class="mt-4"></v-chart>
+    <v-chart v-if="hasCurves" :option="chartOption" autoresize style="height: 440px" class="mt-4"></v-chart>
   </div>
 </template>
 
@@ -91,7 +91,7 @@ import {fishTypeService} from '../../settings/api/fishTypeService';
 import {sampleLogService} from '../api/sampleLogService';
 import {
   type ComparisonSelection, batchDaysCurve, cycleDays, cycleProgressCurve, fishTypeOptionsForBatch, growthCurve,
-  growthSteps,
+  curveDates, formatSampleDate, growthSteps,
 } from './growthComparison';
 
 use([CanvasRenderer, LineChart, GridComponent, TooltipComponent, LegendComponent]);
@@ -148,6 +148,11 @@ const modeHint = computed(() => ({
 })[xMode.value]);
 const missingHint = 'set the batch\'s stocking date to place it on this axis.';
 
+function datesFor(selection: ComparisonSelection, growth: typeof growthA.data): string[] {
+  if (!selection.batchId || !selection.fishTypeId) return [];
+  return curveDates(growth.value, batches.value?.find(x => x.id === selection.batchId), xMode.value);
+}
+
 function curveFor(selection: ComparisonSelection, growth: typeof growthA.data): [number, number][] {
   if (!selection.batchId || !selection.fishTypeId) return [];
   if (xMode.value === 'days') return growthCurve(growth.value);
@@ -163,20 +168,22 @@ const sideStyle = {
 const lossStyle = { bg: '#FCEBEB', text: '#791F1F' };
 
 const curves = computed(() => [
-  { side: 'A' as const, name: seriesName('A', a), data: curveFor(a, growthA.data) },
-  { side: 'B' as const, name: seriesName('B', b), data: curveFor(b, growthB.data) },
+  { side: 'A' as const, name: seriesName('A', a), data: curveFor(a, growthA.data), dates: datesFor(a, growthA.data) },
+  { side: 'B' as const, name: seriesName('B', b), data: curveFor(b, growthB.data), dates: datesFor(b, growthB.data) },
 ].filter(c => c.data.length > 0));
 
 // Each sample point after the first carries a medal with the grams gained since the previous sample point
-function medalData(curve: { side: 'A' | 'B'; data: [number, number][] }) {
+function medalData(curve: { side: 'A' | 'B'; data: [number, number][]; dates: string[] }) {
   const style = sideStyle[curve.side];
   const steps = growthSteps(curve.data);
   return curve.data.map((point, i) => {
     const step = steps[i];
-    if (step == null) return { value: point };
+    const date = curve.dates[i] ?? '';
+    if (step == null) return { value: point, date };
     const colours = step < 0 ? lossStyle : style;
     return {
       value: point,
+      date,
       label: {
         show: true, position: style.position, formatter: `${signed(step)} g`, fontSize: 11,
         color: colours.text, backgroundColor: colours.bg, borderRadius: 10, padding: [3, 8],
@@ -202,17 +209,47 @@ const xAxisName = computed(() => ({
   days: 'Days since first weighing',
 })[xMode.value]);
 
-const chartOption = computed(() => ({
-  tooltip: { trigger: 'axis' },
-  legend: { top: 0, type: 'scroll' },
-  grid: { left: 55, right: 30, top: 50, bottom: 50 },
-  xAxis: { type: 'value', name: xAxisName.value, min: 0 },
-  yAxis: { type: 'value', name: 'Average weight (g)' },
-  series: curves.value.map(c => ({
-    name: c.name, type: 'line', data: medalData(c), symbol: 'circle', symbolSize: 5,
-    color: sideStyle[c.side].line, lineStyle: { color: sideStyle[c.side].line }, itemStyle: { color: sideStyle[c.side].line },
-  })),
-}));
+// One x axis per plotted side, stacked under the plot, each with a tick and a date label at every one of its
+// samples. All axes share one range so the sides stay aligned.
+const dateRowHeight = 22;
+
+const chartOption = computed(() => {
+  const list = curves.value;
+  const xMax = Math.max(...list.flatMap(c => c.data.map(p => p[0])));
+  const withYear = new Set(list.flatMap(c => c.dates.map(d => d.slice(0, 4)))).size > 1;
+  const rotate = list.some(c => c.data.length > 8) ? 45 : 0;
+  const rowHeight = rotate ? dateRowHeight + 22 : dateRowHeight;
+  return {
+    tooltip: {
+      trigger: 'item',
+      formatter: (p: { seriesName: string; value: number[]; data: { date: string } }) =>
+        `${p.seriesName}<br/>${formatSampleDate(p.data.date, true)}: ${fmt(p.value[1])} g`,
+    },
+    legend: { top: 0, type: 'scroll' },
+    grid: { left: 55, right: 30, top: 50, bottom: 40 + list.length * rowHeight },
+    xAxis: list.map((c, i) => {
+      const style = sideStyle[c.side];
+      const positions = c.data.map(p => p[0]);
+      const labels = new Map(positions.map((x, k) => [x, formatSampleDate(c.dates[k] ?? '', withYear)]));
+      return {
+        type: 'value', min: 0, max: Math.ceil(xMax * 1.04), position: 'bottom', offset: i * rowHeight,
+        name: i === 0 ? xAxisName.value : '', nameLocation: 'middle', nameGap: 28 + list.length * rowHeight,
+        axisLine: { show: i === 0 },
+        axisTick: { show: true, customValues: positions, lineStyle: { color: style.line, width: 1.5 } },
+        axisLabel: {
+          customValues: positions, color: style.text, rotate, hideOverlap: false,
+          formatter: (v: number) => labels.get(v) ?? '',
+        },
+        splitLine: { show: false },
+      };
+    }),
+    yAxis: { type: 'value', name: 'Average weight (g)' },
+    series: list.map((c, i) => ({
+      name: c.name, type: 'line', data: medalData(c), xAxisIndex: i, symbol: 'circle', symbolSize: 5,
+      color: sideStyle[c.side].line, lineStyle: { color: sideStyle[c.side].line }, itemStyle: { color: sideStyle[c.side].line },
+    })),
+  };
+});
 
 function signed(value: number): string {
   return (value > 0 ? '+' : '') + value.toFixed(1);
