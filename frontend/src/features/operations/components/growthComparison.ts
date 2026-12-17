@@ -3,6 +3,9 @@ import type {BatchFishTypeGrowth} from '../api/sampleLogService';
 export interface ComparisonSelection {
   batchId?: string;
   fishTypeId?: string;
+  /** Weighing dates (yyyy-mm-dd) bounding the growth medal; default to the first and latest weighing. */
+  fromDate?: string;
+  toDate?: string;
 }
 
 /** Fish types stocked in a batch, as select items. Empty when the batch is unknown. */
@@ -66,4 +69,37 @@ export function batchDaysCurve(growth: BatchFishTypeGrowth | undefined, batch: B
   return points
     .map(p => [Math.round((Date.parse(p.date) - start) / 86_400_000), Math.round(p.weightedAverage * 100) / 100] as [number, number])
     .filter(([days]) => days >= 0);
+}
+
+/** Distinct weighing dates, oldest first. */
+export function weighingDates(growth: BatchFishTypeGrowth | undefined): string[] {
+  return [...new Set((growth?.points ?? []).map(p => p.date))].sort();
+}
+
+export interface GrowthBetween {
+  grams: number;
+  percent: number | null;
+  days: number;
+  gramsPerDay: number | null;
+}
+
+/**
+ * Growth of the weighted average weight from one weighing to another. Null when either date has no weighing.
+ * Dates may be given in either order; the earlier one is the start. Percent is null from a zero weight and
+ * g/day is null when both weighings fall on the same day.
+ */
+export function growthBetween(growth: BatchFishTypeGrowth | undefined, from: string | undefined, to: string | undefined): GrowthBetween | null {
+  const points = growth?.points ?? [];
+  const a = points.find(p => p.date === from);
+  const b = points.find(p => p.date === to);
+  if (!a || !b) return null;
+  const [start, end] = a.date <= b.date ? [a, b] : [b, a];
+  const days = Math.round((Date.parse(end.date) - Date.parse(start.date)) / 86_400_000);
+  const grams = end.weightedAverage - start.weightedAverage;
+  return {
+    grams,
+    percent: start.weightedAverage > 0 ? (grams / start.weightedAverage) * 100 : null,
+    days,
+    gramsPerDay: days > 0 ? grams / days : null,
+  };
 }

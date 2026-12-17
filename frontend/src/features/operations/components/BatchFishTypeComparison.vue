@@ -16,7 +16,7 @@
                 density="compact"
                 hide-details
                 :data-testid="`batch-${side.key}`"
-                @update:model-value="side.selection.fishTypeId = undefined"
+                @update:model-value="side.selection.fishTypeId = undefined; side.selection.fromDate = undefined; side.selection.toDate = undefined"
               ></v-select>
             </v-col>
             <v-col cols="12" sm="6">
@@ -31,6 +31,7 @@
                 hide-details
                 :disabled="!side.selection.batchId"
                 :data-testid="`fish-type-${side.key}`"
+                @update:model-value="side.selection.fromDate = undefined; side.selection.toDate = undefined"
               ></v-select>
             </v-col>
           </v-row>
@@ -55,6 +56,41 @@
               <div class="text-caption text-grey">Samples</div>
               <div class="text-h6">{{ side.growth.entryCount }} <span class="text-caption">in {{ side.growth.weighingCount }} weighings</span></div>
             </div>
+          </div>
+          <div v-if="side.growth && side.growth.entryCount > 0" class="d-flex flex-wrap align-center ga-3 mt-3">
+            <v-select
+              :model-value="side.from"
+              :items="side.dates"
+              label="From sampling"
+              variant="outlined"
+              density="compact"
+              hide-details
+              style="max-width: 170px"
+              :data-testid="`from-${side.key}`"
+              @update:model-value="side.selection.fromDate = $event"
+            ></v-select>
+            <v-select
+              :model-value="side.to"
+              :items="side.dates"
+              label="To sampling"
+              variant="outlined"
+              density="compact"
+              hide-details
+              style="max-width: 170px"
+              :data-testid="`to-${side.key}`"
+              @update:model-value="side.selection.toDate = $event"
+            ></v-select>
+            <v-chip v-if="side.medal" :color="side.medal.grams >= 0 ? 'success' : 'error'" variant="flat" size="large"
+                    prepend-icon="mdi-medal" :data-testid="`medal-${side.key}`">
+              {{ signed(side.medal.grams) }} g
+              <span v-if="side.medal.percent != null" class="ml-1">({{ signed(side.medal.percent) }}%)</span>
+              <span class="ml-2 text-caption">
+                {{ side.medal.days }} days<template v-if="side.medal.gramsPerDay != null"> · {{ signed(side.medal.gramsPerDay) }} g/day</template>
+              </span>
+            </v-chip>
+            <span v-else class="text-caption text-grey" :data-testid="`medal-hint-${side.key}`">
+              Pick two samplings to see growth between them.
+            </span>
           </div>
         </v-card>
       </v-col>
@@ -90,7 +126,8 @@ import {useBatches} from '../../batches/composables/useBatches';
 import {fishTypeService} from '../../settings/api/fishTypeService';
 import {sampleLogService} from '../api/sampleLogService';
 import {
-  type ComparisonSelection, batchDaysCurve, cycleDays, cycleProgressCurve, fishTypeOptionsForBatch, growthCurve,
+  type ComparisonSelection, batchDaysCurve, cycleDays, cycleProgressCurve, fishTypeOptionsForBatch, growthBetween,
+  growthCurve, weighingDates,
 } from './growthComparison';
 
 use([CanvasRenderer, LineChart, GridComponent, TooltipComponent, LegendComponent]);
@@ -117,6 +154,19 @@ function sideFor(key: 'a' | 'b', label: string, selection: ComparisonSelection, 
     },
     get growth() {
       return selection.batchId && selection.fishTypeId ? growth.value : undefined;
+    },
+    get dates() {
+      return weighingDates(this.growth);
+    },
+    // Defaults to the whole span: first to latest weighing
+    get from() {
+      return selection.fromDate && this.dates.includes(selection.fromDate) ? selection.fromDate : this.dates[0];
+    },
+    get to() {
+      return selection.toDate && this.dates.includes(selection.toDate) ? selection.toDate : this.dates[this.dates.length - 1];
+    },
+    get medal() {
+      return this.from !== this.to ? growthBetween(this.growth, this.from, this.to) : null;
     },
   };
 }
@@ -184,6 +234,10 @@ const chartOption = computed(() => ({
   yAxis: { type: 'value', name: 'Average weight (g)' },
   series: curves.value.map(c => ({ name: c.name, type: 'line', data: c.data, symbol: 'circle', symbolSize: 5 })),
 }));
+
+function signed(value: number): string {
+  return (value > 0 ? '+' : '') + value.toFixed(1);
+}
 
 function fmt(value: number | null | undefined): string {
   return value == null ? '-' : value.toFixed(1);
