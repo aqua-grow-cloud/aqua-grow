@@ -72,3 +72,27 @@ export function batchDaysCurve(growth: BatchFishTypeGrowth | undefined, batch: B
 export function growthSteps(curve: [number, number][]): (number | null)[] {
   return curve.map((point, i) => i === 0 ? null : Math.round((point[1] - curve[i - 1]![1]) * 100) / 100);
 }
+
+export type CurveMode = 'progress' | 'batchDays' | 'days';
+
+/**
+ * Weighing date (yyyy-mm-dd) of each point of the curve for the same inputs, in the same order, so
+ * dates[i] labels curve[i]. Applies the same filters as the curve functions.
+ */
+export function curveDates(growth: BatchFishTypeGrowth | undefined, batch: BatchCycle | undefined, mode: CurveMode): string[] {
+  const dates = [...new Set((growth?.points ?? []).map(p => p.date))].sort();
+  if (mode === 'days') return dates;
+  if (!batch?.stockingDate || !Number.isFinite(Date.parse(batch.stockingDate))) return [];
+  if (mode === 'progress' && cycleDays(batch) === null) return [];
+  const start = Date.parse(batch.stockingDate);
+  return dates.filter(d => Math.round((Date.parse(d) - start) / 86_400_000) >= 0);
+}
+
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+/** "02 Sep", or "02 Sep 26" when the labels span more than one year. Fixed names, so it does not vary by locale. */
+export function formatSampleDate(iso: string, withYear: boolean): string {
+  const [year = '', month = '1', day = ''] = iso.slice(0, 10).split('-');
+  const label = `${day} ${MONTHS[Number(month) - 1] ?? ''}`;
+  return withYear ? `${label} ${year.slice(2)}` : label;
+}
