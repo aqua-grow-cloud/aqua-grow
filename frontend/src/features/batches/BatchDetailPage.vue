@@ -124,6 +124,13 @@
         </v-col>
       </v-row>
 
+      <!-- This batch's feed by month and feed type -->
+      <v-row class="mt-4">
+        <v-col cols="12">
+          <BatchMonthlyFeedCard :batch-id="batchId" :events="events || []" :fish-type-names="fishTypeNames" />
+        </v-col>
+      </v-row>
+
       <!-- Event Ledger Table -->
       <v-row class="mt-4">
         <v-col cols="12">
@@ -187,6 +194,7 @@ import {useBatches} from '../batches/composables/useBatches';
 import {useGetFishStockEventsByBatch} from '@/api/manual/hooks';
 import FishStockChart from '../batches/components/FishStockChart.vue';
 import BatchFishTypeGrowthCard from '../batches/components/BatchFishTypeGrowthCard.vue';
+import BatchMonthlyFeedCard from '../batches/components/BatchMonthlyFeedCard.vue';
 import SeedMortalityDialog from '../batches/components/SeedMortalityDialog.vue';
 import {fishTypeService} from '../settings/api/fishTypeService';
 import {FishStockEventType} from '@/api/manual/types';
@@ -209,6 +217,9 @@ const batchFishTypes = computed(() => {
   const ids = [...new Set((batch.value?.fishSeeds || []).map(s => s.fishTypeId).filter((id): id is string => !!id))];
   return ids.map(id => ({ id, name: getFishTypeName(id) }));
 });
+
+const fishTypeNames = computed<Record<string, string>>(() =>
+  Object.fromEntries((fishTypes.value || []).map(t => [t.id as string, t.name || (t.id as string)])));
 
 const headers = [
   { title: 'Date', key: 'date' },

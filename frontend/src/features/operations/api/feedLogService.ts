@@ -2,6 +2,7 @@ import {
     type GetAllFeedLogsQueryResult,
     type LogFeedMutationResult,
     useGetAllFeedLogs,
+    useGetFeedLogsByBatch,
     useLogFeed
 } from '@/api/generated/feed-log-controller/feed-log-controller.ts';
 import {useDeleteFeedLog, useUpdateFeedLog} from '@/api/manual/hooks.ts';
@@ -14,6 +15,10 @@ import type {FeedLog} from '@/api/generated/model';
 export const feedLogService = {
     useGetAll() {
         return useGetAllFeedLogs();
+    },
+
+    useGetByBatch(batchId: string) {
+        return useGetFeedLogsByBatch(batchId);
     },
 
     useLog() {
