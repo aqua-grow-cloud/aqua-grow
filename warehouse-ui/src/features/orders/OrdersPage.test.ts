@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { OrderStatus, PurchaseOrder, StockItem, Supplier } from '@/api/types'
 import { useNotifyStore } from '@/stores/useNotifyStore'
 import { type Answer, fakeWarehouse, NO_ANSWER, refusal } from '@/test/fakeWarehouse'
-import { deferred, find, last, mountPage, typeInto } from '@/test/mountPage'
+import { deferred, dialogInput, find, last, mountPage, typeInto } from '@/test/mountPage'
 import OrdersPage from './OrdersPage.vue'
 
 const BASE = '/api/operator/orders'
@@ -86,6 +86,54 @@ describe('OrdersPage', () => {
     expect(JSON.parse(sent[0]!.body!)).toEqual({
       supplierId: 'sup1', feedType: 'Grower 3mm', quantity: 1000, pricePerKg: 1.2, notes: null,
     })
+  })
+
+  it('brings an unanswered order back after Cancel, so reopening cannot place it twice', async () => {
+    const answers: Answer[] = [NO_ANSWER, { body: order('n', 'PENDING') }]
+    serve({ [`POST ${BASE}`]: () => answers.shift()! })
+    wrapper = await mountPage(OrdersPage)
+
+    find('[data-test="place-order"]')!.click()
+    await flushPromises()
+    last(wrapper.findAllComponents({ name: 'VSelect' })).vm.$emit('update:modelValue', 'sup1')
+    last(wrapper.findAllComponents({ name: 'VCombobox' })).vm.$emit('update:modelValue', 'Grower 3mm')
+    await flushPromises()
+    await typeInto('Quantity (kg)', '1000')
+    await typeInto('Price per kg', '1.20')
+    find('[data-test="confirm-order"]')!.click()
+    await flushPromises()
+    find('[data-test="dismiss-order"]')!.click()
+    await flushPromises()
+
+    find('[data-test="place-order"]')!.click()
+    await flushPromises()
+    expect(find('[data-test="confirm-order"]')!.textContent).toContain('Retry')
+    expect((dialogInput('Quantity (kg)') as HTMLInputElement).value).toBe('1000')
+    find('[data-test="confirm-order"]')!.click()
+    await flushPromises()
+
+    const sent = warehouse!.to('POST', BASE)
+    expect(sent).toHaveLength(2)
+    expect(sent[1]!.headers['Idempotency-Key']).toBe(sent[0]!.headers['Idempotency-Key'])
+    expect(sent[1]!.body).toBe(sent[0]!.body)
+  })
+
+  it('shows statuses in sentence case', async () => {
+    serve()
+    wrapper = await mountPage(OrdersPage)
+
+    expect(find('[data-test="actions-p"]')!.closest('tr')!.textContent).toContain('Pending')
+    expect(find('[data-test="actions-p"]')!.closest('tr')!.textContent).toContain('Unpaid')
+    expect(document.body.textContent).not.toMatch(/PENDING|UNPAID/)
+  })
+
+  it('shows None where an order has no step left', async () => {
+    serve()
+    wrapper = await mountPage(OrdersPage)
+
+    expect(find('[data-test="actions-r"]')!.textContent!.trim()).toBe('None')
+    expect(find('[data-test="actions-x"]')!.textContent!.trim()).toBe('None')
+    expect(find('[data-test="actions-p"]')!.textContent!.trim()).not.toBe('None')
   })
 
   it('receives with a key, and repeats the key when the first try got no answer', async () => {

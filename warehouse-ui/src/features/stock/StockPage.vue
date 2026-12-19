@@ -10,77 +10,54 @@
     <v-alert v-if="loadError" type="error" variant="tonal" class="mb-4">{{ loadError }}</v-alert>
     <v-progress-linear v-if="stockLoading" indeterminate color="primary" class="mb-4" />
 
-    <v-row>
-      <v-col v-if="!stockLoading && items.length === 0" cols="12">
-        <v-card variant="outlined" class="rounded-lg pa-6 text-center text-grey">
-          No stock yet. Receive an order to add a feed type.
-        </v-card>
-      </v-col>
-      <v-col v-for="item in items" :key="item.id" cols="12" md="6" lg="4">
-        <v-card :data-test="`stock-${item.id}`" variant="outlined" class="rounded-lg h-100">
-          <v-card-title class="d-flex align-center">
-            <span>{{ item.feedType }}</span>
-            <v-spacer />
-            <v-chip v-if="isLow(item)" color="warning" size="small" label>Low stock</v-chip>
-          </v-card-title>
-          <v-card-text>
-            <div class="text-h6 mb-1">{{ formatKg(item.onHandKg) }} kg on hand</div>
-            <v-progress-linear
-              :model-value="reservedShare(item)"
-              color="primary"
-              bg-color="grey-lighten-2"
-              height="10"
-              rounded
-              class="mb-1"
-            />
-            <div class="d-flex text-caption mb-3">
-              <span>{{ formatKg(reservedOf(item)) }} kg reserved</span>
-              <v-spacer />
-              <span>{{ formatKg(unreservedOf(item)) }} kg unreserved</span>
-            </div>
+    <v-card v-if="!stockLoading && items.length === 0" variant="outlined" class="rounded-lg pa-6 text-center text-grey">
+      No stock yet. Receive an order to add a feed type.
+    </v-card>
+    <v-card v-else variant="outlined" class="rounded-lg pa-4">
+      <div
+        v-for="(item, index) in items"
+        :key="item.id"
+        :data-test="`stock-${item.id}`"
+        :class="{ 'mt-6': index > 0 }"
+      >
+        <div class="d-flex align-center flex-wrap ga-2">
+          <span class="text-subtitle-1 font-weight-medium">{{ item.feedType }}</span>
+          <span class="text-body-2 text-grey-darken-1">{{ formatKg(item.onHandKg) }} kg in stock</span>
+          <v-chip v-if="isLow(item)" color="warning" size="small" label>Low</v-chip>
+          <v-spacer />
+          <v-btn :data-test="`reserve-${item.id}`" size="small" variant="outlined" @click="openReserve(item)">
+            Edit reservations
+          </v-btn>
+          <v-btn :data-test="`adjust-${item.id}`" size="small" variant="text" color="primary" @click="openAdjust(item)">
+            Adjust
+          </v-btn>
+          <v-btn :data-test="`settings-${item.id}`" size="small" variant="text" color="primary" @click="openSettings(item)">
+            Price
+          </v-btn>
+          <v-btn size="small" variant="text" @click="historyFeedType = item.feedType">History</v-btn>
+        </div>
 
-            <div v-for="reservation in reservationsOf(item)" :key="reservation.companyId" class="mb-2">
-              <div class="d-flex text-body-2">
-                <span>{{ reservation.companyName || reservation.companyId }}</span>
-                <v-spacer />
-                <span>{{ formatKg(reservation.reservedKg) }} kg</span>
-              </div>
-              <v-progress-linear
-                :model-value="share(reservation.reservedKg, item.onHandKg)"
-                color="secondary"
-                bg-color="grey-lighten-3"
-                height="4"
-                rounded
-              />
-            </div>
-
-            <div class="text-caption text-grey-darken-1 mt-3">
-              Selling price: {{ item.sellingPrice === null ? 'not set (draws are refused)' : formatMoney(item.sellingPrice) + ' per kg' }}
-              · Low below: {{ item.threshold === null ? 'not set' : formatKg(item.threshold) + ' kg' }}
-            </div>
-          </v-card-text>
-          <v-card-actions>
-            <v-btn :data-test="`adjust-${item.id}`" size="small" variant="text" color="primary" @click="openAdjust(item)">
-              Adjust
-            </v-btn>
-            <v-btn :data-test="`reserve-${item.id}`" size="small" variant="text" color="primary" @click="openReserve(item)">
-              Reserve
-            </v-btn>
-            <v-btn
-              :data-test="`settings-${item.id}`"
-              size="small"
-              variant="text"
-              color="primary"
-              @click="openSettings(item)"
-            >
-              Price
-            </v-btn>
-            <v-spacer />
-            <v-btn size="small" variant="text" @click="historyFeedType = item.feedType">History</v-btn>
-          </v-card-actions>
-        </v-card>
-      </v-col>
-    </v-row>
+        <!-- One stacked bar: a segment per company's reservation, then the shared (unreserved) rest -->
+        <div data-test="bar" class="stock-bar my-1" role="img" :aria-label="legend(item)">
+          <div
+            v-for="segment in segmentsOf(item)"
+            :key="segment.key"
+            :style="{ width: `${segment.width}%`, background: segment.color }"
+          />
+        </div>
+        <div data-test="legend" class="text-caption text-grey-darken-1">
+          <template v-for="(segment, position) in segmentsOf(item)" :key="segment.key">
+            <span v-if="position > 0"> · </span>
+            <span class="text-no-wrap"><span class="swatch" :style="{ background: segment.color }" />{{ segment.label }} {{ formatKg(segment.kg) }} kg</span>
+          </template>
+        </div>
+        <div class="text-caption text-grey mt-1">
+          Selling price: {{ item.sellingPrice === null ? 'not set, so draws are refused' : `${formatMoney(item.sellingPrice)} per kg` }}
+          <span class="mx-1">·</span>
+          Low below: {{ item.threshold === null ? 'not set' : `${formatKg(item.threshold)} kg` }}
+        </div>
+      </div>
+    </v-card>
 
     <div class="d-flex align-center mt-8 mb-2">
       <h2 class="text-h6">History</h2>
@@ -115,7 +92,7 @@
           <tr v-for="movement in movements" :key="movement.id">
             <td class="text-no-wrap">{{ formatDateTime(movement.createdAt) }}</td>
             <td>{{ movement.feedType }}</td>
-            <td><v-chip :color="movementColor(movement.type)" size="x-small" label>{{ movement.type }}</v-chip></td>
+            <td><v-chip :color="movementColor(movement.type)" size="x-small" label>{{ sentenceCase(movement.type) }}</v-chip></td>
             <td class="text-right" :class="movement.deltaKg < 0 ? 'text-error' : 'text-success'">
               {{ movement.deltaKg > 0 ? '+' : '' }}{{ formatKg(movement.deltaKg) }}
             </td>
@@ -156,7 +133,9 @@
         </v-card-text>
         <v-card-actions>
           <v-spacer />
-          <v-btn variant="text" :disabled="adjustWrite.pending.value" @click="adjustDialog = false">Cancel</v-btn>
+          <v-btn data-test="dismiss-adjust" variant="text" :disabled="adjustWrite.pending.value" @click="adjustDialog = false">
+            Cancel
+          </v-btn>
           <v-btn
             data-test="confirm-adjust"
             color="primary"
@@ -214,7 +193,7 @@
 
     <v-dialog v-model="reserveDialog" max-width="480">
       <v-card v-if="selected">
-        <v-card-title>Reserve {{ selected.feedType }}</v-card-title>
+        <v-card-title>Edit reservations: {{ selected.feedType }}</v-card-title>
         <v-card-text>
           <p class="text-body-2 mb-4">
             {{ formatKg(unreservedOf(selected)) }} kg unreserved. Zero releases the company's reservation.
@@ -259,8 +238,8 @@
 import { computed, ref, watch } from 'vue'
 
 import { errorMessage } from '@/api/client'
-import { formatDateTime, formatKg, formatMoney, parseNumber } from '@/api/format'
-import type { MovementType, StockItem } from '@/api/types'
+import { formatDateTime, formatKg, formatMoney, parseNumber, sentenceCase } from '@/api/format'
+import type { MovementType, StockAdjustmentRequest, StockItem } from '@/api/types'
 import PageHeader from '@/components/PageHeader.vue'
 import { useApiAction } from '@/composables/useApiAction'
 import { useIdempotentWrite } from '@/composables/useIdempotentWrite'
@@ -311,12 +290,46 @@ function unreservedOf(item: StockItem): number {
   return Math.round((item.onHandKg - reservedOf(item)) * 1000) / 1000
 }
 
-function share(part: number, whole: number): number {
-  return whole > 0 ? Math.min(100, (part / whole) * 100) : 0
+/** Company colours, kept per company across feed types; the shared rest is grey. */
+const COMPANY_COLORS = ['#534AB7', '#AFA9EC', '#0F6E56', '#5DCAA5', '#993C1D', '#F0997B', '#185FA5', '#85B7EB']
+const SHARED_COLOR = '#E2E8F0'
+
+const colorOf = computed(() => {
+  const ids = [...new Set((reservationData.value ?? []).map((reservation) => reservation.companyId))].sort()
+  return new Map(ids.map((id, index) => [id, COMPANY_COLORS[index % COMPANY_COLORS.length]!]))
+})
+
+interface Segment {
+  key: string
+  label: string
+  kg: number
+  width: number
+  color: string
 }
 
-function reservedShare(item: StockItem): number {
-  return share(reservedOf(item), item.onHandKg)
+function percent(part: number, whole: number): number {
+  return whole > 0 ? Math.round(Math.max(0, part / whole) * 100000) / 1000 : 0
+}
+
+function segmentsOf(item: StockItem): Segment[] {
+  const companies = reservationsOf(item)
+    .filter((reservation) => reservation.reservedKg > 0)
+    .map((reservation) => ({
+      key: reservation.companyId,
+      label: reservation.companyName || reservation.companyId,
+      kg: reservation.reservedKg,
+      width: percent(reservation.reservedKg, item.onHandKg),
+      color: colorOf.value.get(reservation.companyId) ?? COMPANY_COLORS[0]!,
+    }))
+  const shared = Math.max(0, unreservedOf(item))
+  return [
+    ...companies,
+    { key: 'shared', label: 'Shared', kg: shared, width: percent(shared, item.onHandKg), color: SHARED_COLOR },
+  ]
+}
+
+function legend(item: StockItem): string {
+  return segmentsOf(item).map((segment) => `${segment.label} ${formatKg(segment.kg)} kg`).join(', ')
 }
 
 function isLow(item: StockItem): boolean {
@@ -349,8 +362,10 @@ const canAdjust = computed(() => (parseNumber(adjustForm.value.deltaKg) ?? 0) !=
 
 function openAdjust(item: StockItem) {
   selected.value = item
-  adjustForm.value = { deltaKg: '', reason: '' }
-  adjustWrite.begin()
+  adjustWrite.begin(item.id)
+  // An adjustment that may have been saved comes back as it was sent, to retry
+  const frozen = adjustWrite.frozenRequest() as StockAdjustmentRequest | null
+  adjustForm.value = frozen ? { deltaKg: frozen.deltaKg, reason: frozen.reason } : { deltaKg: '', reason: '' }
   adjustDialog.value = true
 }
 
@@ -440,3 +455,21 @@ async function reserve() {
   }
 }
 </script>
+
+<style scoped>
+.stock-bar {
+  display: flex;
+  height: 22px;
+  border-radius: 6px;
+  overflow: hidden;
+  background: #E2E8F0;
+}
+.swatch {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: 2px;
+  margin-right: 4px;
+  vertical-align: -1px;
+}
+</style>

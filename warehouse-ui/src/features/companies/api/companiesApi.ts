@@ -5,8 +5,8 @@ import type { Company, EnrolCompanyRequest } from '@/api/types'
 
 const BASE = '/api/operator/companies'
 
-// Enrolling, switching on and suspending state the company's new status, so a repeat changes nothing: the
-// warehouse takes no Idempotency-Key for them.
+// The warehouse takes no Idempotency-Key for these. Switching on and suspending set a status, so a repeat leaves
+// it as it is; a repeated enrolment is refused as already enrolled. The screen sends each once per click.
 
 export async function listCompanies(): Promise<Company[]> {
   const { data } = await client.get<Company[]>(BASE)

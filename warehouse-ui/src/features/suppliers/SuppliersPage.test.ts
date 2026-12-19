@@ -3,8 +3,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import type { Supplier } from '@/api/types'
 import { useNotifyStore } from '@/stores/useNotifyStore'
-import { type Answer, fakeWarehouse, refusal } from '@/test/fakeWarehouse'
-import { deferred, find, mountPage, typeInto } from '@/test/mountPage'
+import { type Answer, fakeWarehouse, NO_ANSWER, refusal } from '@/test/fakeWarehouse'
+import { deferred, dialogInput, find, mountPage, typeInto } from '@/test/mountPage'
 import SuppliersPage from './SuppliersPage.vue'
 
 const BASE = '/api/operator/suppliers'
@@ -58,6 +58,32 @@ describe('SuppliersPage', () => {
     expect(JSON.parse(sent[0]!.body!)).toMatchObject({
       name: 'Pond Pellets', whatsappNumber: '+27 82 111 1111', phone: null, feedTypes: [],
     })
+  })
+
+  it('brings an unanswered new supplier back after Cancel, so reopening cannot add it twice', async () => {
+    const answers: Answer[] = [NO_ANSWER, { body: { ...SUPPLIER, id: 'sup2', name: 'Pond Pellets' } }]
+    serve({ [`POST ${BASE}`]: () => answers.shift()! })
+    wrapper = await mountPage(SuppliersPage)
+
+    find('[data-test="add-supplier"]')!.click()
+    await flushPromises()
+    await typeInto('Supplier name', 'Pond Pellets')
+    find('[data-test="save-supplier"]')!.click()
+    await flushPromises()
+    find('[data-test="dismiss-supplier"]')!.click()
+    await flushPromises()
+
+    find('[data-test="add-supplier"]')!.click()
+    await flushPromises()
+    expect(find('[data-test="save-supplier"]')!.textContent).toContain('Retry')
+    expect((dialogInput('Supplier name') as HTMLInputElement).value).toBe('Pond Pellets')
+    find('[data-test="save-supplier"]')!.click()
+    await flushPromises()
+
+    const sent = warehouse!.to('POST', BASE)
+    expect(sent).toHaveLength(2)
+    expect(sent[1]!.headers['Idempotency-Key']).toBe(sent[0]!.headers['Idempotency-Key'])
+    expect(sent[1]!.body).toBe(sent[0]!.body)
   })
 
   it('edits a supplier in place, without a key', async () => {

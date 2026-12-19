@@ -2,7 +2,7 @@ import { type VueWrapper } from '@vue/test-utils'
 import { afterEach, describe, expect, it } from 'vitest'
 import { createMemoryHistory, createRouter } from 'vue-router'
 
-import { keycloak } from '@/plugins/keycloak'
+import { authState, keycloak } from '@/plugins/keycloak'
 import { mountPage } from '@/test/mountPage'
 import App from './App.vue'
 
@@ -20,6 +20,7 @@ let wrapper: VueWrapper | undefined
 afterEach(() => {
   wrapper?.unmount()
   keycloak.tokenParsed = { realm_access: { roles: ['warehouse-admin'] } }
+  authState.failed = false
 })
 
 describe('App', () => {
@@ -39,5 +40,15 @@ describe('App', () => {
     for (const screen of ['Usage', 'Access requests', 'Stock', 'Orders', 'Suppliers', 'Companies']) {
       expect(document.body.textContent).toContain(screen)
     }
+  })
+
+  it('says the sign-in failed when Keycloak could not start, not that access is refused', async () => {
+    authState.failed = true
+    keycloak.tokenParsed = undefined
+    wrapper = await mountPage(App, [await router()])
+
+    expect(document.body.textContent).toContain('Sign-in failed')
+    expect(document.body.textContent).not.toContain("You don't have access to the warehouse.")
+    expect(document.body.querySelector('[data-test="page"]')).toBeNull()
   })
 })

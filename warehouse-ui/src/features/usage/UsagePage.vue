@@ -1,6 +1,6 @@
 <template>
   <v-container fluid>
-    <PageHeader title="Feed usage" />
+    <PageHeader title="Feed used by company" />
 
     <v-row dense class="mb-2">
       <v-col cols="12" sm="4" md="3">
@@ -20,7 +20,11 @@
         <v-text-field v-model="to" label="To" type="month" variant="outlined" density="compact" hide-details />
       </v-col>
     </v-row>
-    <p class="text-caption text-grey mb-4">Net kg by feeding date: feed issued less feed returned.</p>
+    <p class="text-caption text-grey mb-4">
+      <span data-test="unit">{{ unit }}</span>. Net kg by feeding date: feed issued less feed returned.
+    </p>
+
+    <v-alert v-if="rangeError" type="warning" variant="tonal" class="mb-4">{{ rangeError }}</v-alert>
 
     <v-alert v-if="loadError" type="error" variant="tonal" class="mb-4">{{ loadError }}</v-alert>
 
@@ -30,7 +34,7 @@
         <thead>
           <tr>
             <th>Company</th>
-            <th v-for="month in months" :key="month" class="text-right">{{ formatMonth(month) }}</th>
+            <th v-for="month in months" :key="month" class="text-right">{{ monthHeader(month) }}</th>
             <th class="text-right font-weight-bold">Total</th>
           </tr>
         </thead>
@@ -81,7 +85,7 @@
 import { computed, ref } from 'vue'
 
 import { errorMessage } from '@/api/client'
-import { formatKg, formatMonth } from '@/api/format'
+import { formatKg } from '@/api/format'
 import PageHeader from '@/components/PageHeader.vue'
 import { useStock } from '@/features/stock/api/stockApi'
 import { useUsage, type UsageQuery } from './api/usageApi'
@@ -100,9 +104,26 @@ const feedTypeOptions = computed(() => [
 ])
 
 const query = computed<UsageQuery>(() => ({ from: from.value, to: to.value, feedType: feedType.value }))
-const { data, isLoading, error } = useUsage(query)
+const rangeError = computed(() => {
+  if (!from.value || !to.value) {
+    return 'Choose the first and last month.'
+  }
+  return from.value > to.value ? 'From must not be after To.' : null
+})
+const { data, isLoading, error } = useUsage(query, computed(() => rangeError.value === null))
 
-const months = computed(() => (from.value && to.value ? monthsBetween(from.value, to.value) : []))
+const months = computed(() => (rangeError.value === null ? monthsBetween(from.value, to.value) : []))
+const thisMonth = currentMonth()
+const years = computed(() => [...new Set(months.value.map((month) => month.slice(0, 4)))])
+const unit = computed(() => (years.value.length === 1 ? `kg, ${years.value[0]}` : 'kg'))
+
+/** 'Sep', or 'Sep 2025' when the months span years; this month is 'Dec to date'. */
+function monthHeader(month: string): string {
+  const [year, monthNumber] = month.split('-').map(Number) as [number, number]
+  const date = new Date(year, monthNumber - 1, 1)
+  const name = date.toLocaleDateString('en', years.value.length === 1 ? { month: 'short' } : { month: 'short', year: 'numeric' })
+  return month === thisMonth ? `${name} to date` : name
+}
 const pivot = computed(() => pivotUsage(data.value ?? [], months.value))
 const loadError = computed(() => (error.value ? errorMessage(error.value) : null))
 

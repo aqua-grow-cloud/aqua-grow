@@ -47,6 +47,17 @@
       </v-main>
     </template>
 
+    <v-main v-else-if="authState.failed">
+      <v-container class="fill-height justify-center">
+        <v-card variant="outlined" class="pa-8 text-center" max-width="480">
+          <v-icon size="48" color="error" class="mb-4">mdi-alert-circle-outline</v-icon>
+          <div class="text-h6 mb-2">Sign-in failed</div>
+          <p class="text-body-2 text-grey-darken-1 mb-6">The sign-in service could not be reached. Try again.</p>
+          <v-btn variant="outlined" @click="retrySignIn">Try again</v-btn>
+        </v-card>
+      </v-container>
+    </v-main>
+
     <v-main v-else>
       <v-container class="fill-height justify-center">
         <v-card variant="outlined" class="pa-8 text-center" max-width="480">
@@ -75,14 +86,14 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 
-import { keycloak } from '@/plugins/keycloak'
+import { authState, keycloak } from '@/plugins/keycloak'
 import { hasWarehouseAdmin } from '@/plugins/roles'
 import { useNotifyStore } from '@/stores/useNotifyStore'
 
 const notifyStore = useNotifyStore()
 const drawer = ref(true)
 
-const isOperator = computed(() => hasWarehouseAdmin(keycloak.tokenParsed))
+const isOperator = computed(() => !authState.failed && hasWarehouseAdmin(keycloak.tokenParsed))
 const userName = computed(() => {
   const name = keycloak.tokenParsed?.preferred_username
   return typeof name === 'string' ? name : ''
@@ -96,6 +107,10 @@ const screens = [
   { title: 'Suppliers', icon: 'mdi-truck-outline', to: '/suppliers' },
   { title: 'Companies', icon: 'mdi-domain', to: '/companies' },
 ]
+
+function retrySignIn() {
+  window.location.reload()
+}
 
 function logout() {
   // Never the current URL: after login it carries the callback fragment, which Keycloak refuses as a redirect

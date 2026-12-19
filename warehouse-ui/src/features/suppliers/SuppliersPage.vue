@@ -77,7 +77,7 @@
       <v-card>
         <v-card-title>{{ editingId ? 'Edit supplier' : 'New supplier' }}</v-card-title>
         <v-card-text>
-          <v-alert v-if="createWrite.frozen.value" type="warning" variant="tonal" density="compact" class="mb-4">
+          <v-alert v-if="locked" type="warning" variant="tonal" density="compact" class="mb-4">
             The warehouse did not answer, so the supplier may have been added. Retry sends the same request and cannot
             add it twice.
           </v-alert>
@@ -136,7 +136,7 @@
         </v-card-text>
         <v-card-actions>
           <v-spacer />
-          <v-btn variant="text" :disabled="saving" @click="dialog = false">Cancel</v-btn>
+          <v-btn data-test="dismiss-supplier" variant="text" :disabled="saving" @click="dialog = false">Cancel</v-btn>
           <v-btn
             data-test="save-supplier"
             color="primary"
@@ -186,7 +186,7 @@ const createWrite = useIdempotentWrite()
 const updateAction = useApiAction(updateSupplier, { successMessage: 'Supplier saved' })
 const deleteAction = useApiAction(deleteSupplier, { successMessage: 'Supplier deleted' })
 const saving = computed(() => createWrite.pending.value || updateAction.pending.value)
-const locked = computed(() => createWrite.frozen.value)
+const locked = computed(() => editingId.value === null && createWrite.frozen.value)
 
 function blankToNull(value: string): string | null {
   return value.trim() ? value.trim() : null
@@ -207,10 +207,24 @@ function request(): SupplierRequest {
 
 function openCreate() {
   editingId.value = null
-  form.value = {
-    name: '', phone: '', whatsappNumber: '', email: '', address: '', externalId: null, feedTypes: [], orderTemplate: '',
-  }
-  createWrite.begin()
+  createWrite.begin('new-supplier')
+  // A supplier that may have been added comes back as it was sent, to retry
+  const frozen = createWrite.frozenRequest() as SupplierRequest | null
+  form.value = frozen
+    ? {
+        name: frozen.name,
+        phone: frozen.phone ?? '',
+        whatsappNumber: frozen.whatsappNumber ?? '',
+        email: frozen.email ?? '',
+        address: frozen.address ?? '',
+        externalId: frozen.externalId,
+        feedTypes: [...frozen.feedTypes],
+        orderTemplate: frozen.orderTemplate ?? '',
+      }
+    : {
+        name: '', phone: '', whatsappNumber: '', email: '', address: '', externalId: null, feedTypes: [],
+        orderTemplate: '',
+      }
   dialog.value = true
 }
 

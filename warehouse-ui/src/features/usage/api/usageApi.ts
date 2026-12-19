@@ -18,9 +18,11 @@ export async function getUsage(query: UsageQuery): Promise<UsageRow[]> {
   return data
 }
 
-export function useUsage(query: Ref<UsageQuery>) {
+/** Sends nothing while {@code enabled} is false, such as for a range the warehouse would refuse. */
+export function useUsage(query: Ref<UsageQuery>, enabled: Ref<boolean>) {
   return useQuery({
     queryKey: computed(() => ['usage', query.value]),
     queryFn: () => getUsage(query.value),
+    enabled,
   })
 }

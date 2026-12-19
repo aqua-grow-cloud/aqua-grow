@@ -52,24 +52,30 @@ afterEach(() => {
 })
 
 describe('StockPage', () => {
-  it('shows stock on hand, what is reserved for each company, and what is left', async () => {
+  it('shows one stacked bar per feed type: a segment per company reservation and the shared rest', async () => {
     serve()
     wrapper = await mountPage(StockPage)
 
-    const grower = find('[data-test="stock-s1"]')!.textContent!
-    expect(grower).toContain('500 kg on hand')
-    expect(grower).toContain('150 kg reserved')
-    expect(grower).toContain('350 kg unreserved')
-    expect(grower).toContain('Green Ponds')
-    expect(grower).toContain('100 kg')
-    expect(find('[data-test="stock-s2"]')!.textContent).toContain('Low stock')
+    const grower = find('[data-test="stock-s1"]')!
+    expect(grower.textContent).toContain('Grower 3mm')
+    expect(grower.textContent).toContain('500 kg in stock')
+    expect(grower.textContent).toContain('Edit reservations')
+    const segments = [...grower.querySelectorAll<HTMLElement>('[data-test="bar"] > div')]
+    expect(segments.map((segment) => segment.style.width)).toEqual(['20%', '10%', '70%'])
+    expect(segments[0]!.style.background).not.toBe(segments[1]!.style.background)
+    expect(grower.querySelector('[data-test="legend"]')!.textContent!.replace(/\s+/g, ' ').trim())
+      .toBe('Green Ponds 100 kg · Blue Lake 50 kg · Shared 350 kg')
+
+    const starter = find('[data-test="stock-s2"]')!
+    expect(starter.textContent).toContain('Low')
+    expect(starter.querySelector('[data-test="legend"]')!.textContent!.trim()).toBe('Shared 40 kg')
   })
 
   it('shows the history of stock changes', async () => {
     serve()
     wrapper = await mountPage(StockPage)
 
-    expect(find('[data-test="history"]')!.textContent).toContain('ISSUE')
+    expect(find('[data-test="history"]')!.textContent).toContain('Issue')
     expect(find('[data-test="history"]')!.textContent).toContain('issue-1')
   })
 
@@ -104,6 +110,37 @@ describe('StockPage', () => {
     await flushPromises()
     expect(warehouse!.to('POST', '/api/operator/stock/adjustments')[2]!.headers['Idempotency-Key'])
       .not.toBe(sent[0]!.headers['Idempotency-Key'])
+  })
+
+  it('brings an unanswered adjustment back after Cancel, so reopening cannot make it twice', async () => {
+    const answers: Answer[] = [NO_ANSWER, { body: { ...STOCK[0], onHandKg: 520 } }]
+    serve({ 'POST /api/operator/stock/adjustments': () => answers.shift()! })
+    wrapper = await mountPage(StockPage)
+
+    await openAdjust('s1')
+    await typeInto('Change (kg)', '20')
+    await typeInto('Reason', 'Recount')
+    find('[data-test="confirm-adjust"]')!.click()
+    await flushPromises()
+    find('[data-test="dismiss-adjust"]')!.click()
+    await flushPromises()
+
+    await openAdjust('s2')
+    expect(find('[data-test="confirm-adjust"]')!.textContent).toContain('Save')
+    find('[data-test="dismiss-adjust"]')!.click()
+    await flushPromises()
+
+    await openAdjust('s1')
+    expect(find('[data-test="confirm-adjust"]')!.textContent).toContain('Retry')
+    expect((dialogInput('Change (kg)') as HTMLInputElement).value).toBe('20')
+    expect((dialogInput('Reason') as HTMLInputElement).value).toBe('Recount')
+    find('[data-test="confirm-adjust"]')!.click()
+    await flushPromises()
+
+    const sent = warehouse!.to('POST', '/api/operator/stock/adjustments')
+    expect(sent).toHaveLength(2)
+    expect(sent[1]!.headers['Idempotency-Key']).toBe(sent[0]!.headers['Idempotency-Key'])
+    expect(sent[1]!.body).toBe(sent[0]!.body)
   })
 
   it("shows the warehouse's refusal of an adjustment", async () => {

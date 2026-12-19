@@ -10,6 +10,7 @@ vi.mock('@/plugins/keycloak', () => ({
     login: vi.fn(),
     logout: vi.fn(),
   },
+  authState: { failed: false },
   default: { install: vi.fn() },
 }))
 

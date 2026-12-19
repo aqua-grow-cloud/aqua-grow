@@ -16,49 +16,34 @@
       <v-table density="comfortable">
         <thead>
           <tr>
-            <th>Company</th>
-            <th>Batch</th>
-            <th>Asked for</th>
-            <th>Granted</th>
+            <th>Company, batch</th>
+            <th>Feed</th>
+            <th class="text-right">Max per day</th>
+            <th class="text-right">Valid until</th>
             <th>Status</th>
-            <th class="text-right">Actions</th>
+            <th>Action</th>
           </tr>
         </thead>
         <tbody>
           <tr v-if="!isLoading && rows.length === 0">
             <td colspan="6" class="text-center text-grey py-6">No requests</td>
           </tr>
-          <tr v-for="item in rows" :key="item.id">
+          <!-- Pending rows show what was asked; decided rows what was granted -->
+          <tr v-for="item in rows" :key="item.id" :data-test="`row-${item.id}`">
             <td>
-              <div class="font-weight-medium">{{ item.companyName || item.companyId }}</div>
-              <div class="text-caption text-grey">{{ item.companyId }}</div>
-            </td>
-            <td>
-              <div>{{ item.batchName }}</div>
+              <div class="font-weight-medium">{{ item.companyName || item.companyId }}, {{ item.batchName }}</div>
               <div class="text-caption text-grey">{{ item.pondNames.join(', ') }}</div>
             </td>
+            <td>{{ shown(item).feedTypes.join(', ') }}</td>
+            <td class="text-right">{{ formatKg(shown(item).maxKgPerDay) }} kg</td>
+            <td class="text-right text-no-wrap">{{ formatDay(shown(item).validTo) }}</td>
             <td>
-              <div>{{ item.requestedFeedTypes.join(', ') }}</div>
-              <div class="text-caption">
-                {{ formatKg(item.expectedKgPerDay) }} kg/day, {{ item.requestedFrom }} to {{ item.requestedTo }}
-              </div>
-            </td>
-            <td>
-              <template v-if="item.maxKgPerDay !== null">
-                <div>{{ item.feedTypes.join(', ') }}</div>
-                <div class="text-caption">
-                  up to {{ formatKg(item.maxKgPerDay) }} kg/day, {{ item.validFrom }} to {{ item.validTo }}
-                </div>
-              </template>
-              <span v-else class="text-grey">-</span>
-            </td>
-            <td>
-              <v-chip :color="statusColor(item)" size="small" label>{{ statusLabel(item) }}</v-chip>
-              <div v-if="item.status === 'APPROVED'" class="text-caption text-grey mt-1">
+              <v-chip data-test="status" :color="statusColor(item)" size="small" label>{{ statusLabel(item) }}</v-chip>
+              <div v-if="item.status === 'APPROVED' && !item.expired" class="text-caption text-grey mt-1">
                 {{ item.tokenIssued ? 'Collected by Aqua Grow' : 'Not yet collected' }}
               </div>
             </td>
-            <td class="text-right text-no-wrap">
+            <td :data-test="`actions-${item.id}`" class="text-no-wrap">
               <template v-if="item.status === 'PENDING'">
                 <v-btn
                   :data-test="`approve-${item.id}`"
@@ -73,17 +58,18 @@
                 </v-btn>
                 <v-btn
                   :data-test="`reject-${item.id}`"
+                  icon="mdi-close"
+                  aria-label="Reject"
+                  title="Reject"
                   size="small"
                   color="error"
                   variant="outlined"
                   :disabled="busy"
                   @click="reject(item)"
-                >
-                  Reject
-                </v-btn>
+                />
               </template>
               <v-btn
-                v-if="item.status === 'APPROVED' && !item.expired"
+                v-else-if="item.status === 'APPROVED' && !item.expired"
                 :data-test="`revoke-${item.id}`"
                 size="small"
                 color="error"
@@ -93,6 +79,7 @@
               >
                 Revoke
               </v-btn>
+              <span v-else class="text-grey">None</span>
             </td>
           </tr>
         </tbody>
@@ -201,8 +188,32 @@ const canApprove = computed(() => form.value.feedTypes.length > 0
   && (parseNumber(form.value.maxKgPerDay) ?? 0) > 0
   && Boolean(form.value.validFrom) && Boolean(form.value.validTo))
 
+const STATUS_LABELS: Record<Access['status'], string> = {
+  PENDING: 'Pending',
+  APPROVED: 'Approved',
+  REJECTED: 'Rejected',
+  REVOKED: 'Revoked',
+  CLOSED: 'Closed',
+}
+
 function statusLabel(item: Access): string {
-  return item.status === 'APPROVED' && item.expired ? 'EXPIRED' : item.status
+  return item.status === 'APPROVED' && item.expired ? 'Expired' : STATUS_LABELS[item.status]
+}
+
+/** What a row shows: the request while pending or refused, the grant once approved. */
+function shown(item: Access) {
+  return item.maxKgPerDay === null
+    ? { feedTypes: item.requestedFeedTypes, maxKgPerDay: item.expectedKgPerDay, validTo: item.requestedTo }
+    : { feedTypes: item.feedTypes, maxKgPerDay: item.maxKgPerDay, validTo: item.validTo }
+}
+
+/** A 'YYYY-MM-DD' date as '28 Feb 2027'. */
+function formatDay(date: string | null): string {
+  if (!date) {
+    return '-'
+  }
+  const [year, month, day] = date.split('-').map(Number) as [number, number, number]
+  return new Date(year, month - 1, day).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })
 }
 
 function statusColor(item: Access): string {

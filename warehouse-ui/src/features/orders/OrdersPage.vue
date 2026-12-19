@@ -57,11 +57,11 @@
             <td class="text-right">{{ formatKg(item.quantity) }}</td>
             <td class="text-right">{{ formatMoney(item.pricePerKg) }}</td>
             <td>{{ supplierName(item.supplierId) }}</td>
-            <td><v-chip :color="statusColor(item.status)" size="small" label>{{ item.status }}</v-chip></td>
+            <td><v-chip :color="statusColor(item.status)" size="small" label>{{ sentenceCase(item.status) }}</v-chip></td>
             <td style="min-width: 130px">
               <v-select
                 :model-value="item.paymentStatus"
-                :items="PAYMENT_STATUSES"
+                :items="PAYMENT_OPTIONS"
                 density="compact"
                 variant="plain"
                 hide-details
@@ -70,12 +70,13 @@
               >
                 <template #selection="{ item: selected }">
                   <span :class="`text-caption font-weight-bold text-${paymentColor(selected.value)}`">
-                    {{ selected.value }}
+                    {{ sentenceCase(selected.value) }}
                   </span>
                 </template>
               </v-select>
             </td>
-            <td class="text-right text-no-wrap">
+            <td :data-test="`actions-${item.id}`" class="text-right text-no-wrap">
+              <span v-if="item.status === 'RECEIVED' || item.status === 'CANCELLED'" class="text-grey">None</span>
               <template v-if="item.status === 'PENDING'">
                 <v-btn icon size="small" variant="text" color="success" title="WhatsApp message" @click="showMessage(item)">
                   <v-icon>mdi-whatsapp</v-icon>
@@ -182,7 +183,9 @@
         </v-card-text>
         <v-card-actions>
           <v-spacer />
-          <v-btn variant="text" :disabled="createWrite.pending.value" @click="createDialog = false">Cancel</v-btn>
+          <v-btn data-test="dismiss-order" variant="text" :disabled="createWrite.pending.value" @click="createDialog = false">
+            Cancel
+          </v-btn>
           <v-btn
             data-test="confirm-order"
             color="primary"
@@ -205,8 +208,8 @@
 import { computed, ref } from 'vue'
 
 import { errorMessage } from '@/api/client'
-import { formatDateTime, formatKg, formatMoney, parseNumber } from '@/api/format'
-import type { PaymentStatus, PurchaseOrder } from '@/api/types'
+import { formatDateTime, formatKg, formatMoney, parseNumber, sentenceCase } from '@/api/format'
+import type { PaymentStatus, PurchaseOrder, PurchaseOrderRequest } from '@/api/types'
 import PageHeader from '@/components/PageHeader.vue'
 import { useApiAction } from '@/composables/useApiAction'
 import { useIdempotentWrite } from '@/composables/useIdempotentWrite'
@@ -224,7 +227,8 @@ import {
 } from './api/ordersApi'
 import OrderMessageDialog from './components/OrderMessageDialog.vue'
 
-const PAYMENT_STATUSES: PaymentStatus[] = ['UNPAID', 'PAID', 'PARTIAL']
+const PAYMENT_OPTIONS = (['UNPAID', 'PAID', 'PARTIAL'] as PaymentStatus[])
+  .map((status) => ({ title: sentenceCase(status), value: status }))
 
 const notifyStore = useNotifyStore()
 
@@ -281,14 +285,24 @@ const canCreate = computed(() => Boolean(form.value.supplierId) && Boolean(form.
   && (parseNumber(form.value.quantity) ?? 0) > 0 && (parseNumber(form.value.pricePerKg) ?? -1) >= 0)
 
 function openCreate() {
-  form.value = {
-    supplierId: suppliers.value.length === 1 ? suppliers.value[0]!.id : null,
-    feedType: null,
-    quantity: '',
-    pricePerKg: '',
-    notes: '',
-  }
-  createWrite.begin()
+  createWrite.begin('new-order')
+  // An order that may have been placed comes back as it was sent, to retry
+  const frozen = createWrite.frozenRequest() as PurchaseOrderRequest | null
+  form.value = frozen
+    ? {
+        supplierId: frozen.supplierId,
+        feedType: frozen.feedType,
+        quantity: frozen.quantity,
+        pricePerKg: frozen.pricePerKg,
+        notes: frozen.notes ?? '',
+      }
+    : {
+        supplierId: suppliers.value.length === 1 ? suppliers.value[0]!.id : null,
+        feedType: null,
+        quantity: '',
+        pricePerKg: '',
+        notes: '',
+      }
   createDialog.value = true
 }
 

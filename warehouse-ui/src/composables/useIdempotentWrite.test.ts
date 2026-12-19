@@ -86,4 +86,48 @@ describe('useIdempotentWrite', () => {
     await expect(second).resolves.toBeUndefined()
     expect(request).toHaveBeenCalledTimes(1)
   })
+
+  it('keeps a frozen write when its dialog is closed and opened again, so Retry cannot make it twice', async () => {
+    const write = useIdempotentWrite()
+    write.begin('item-a')
+    const request = vi.fn().mockRejectedValueOnce(networkFailure()).mockResolvedValueOnce('done')
+    await expect(write.send({ deltaKg: 80 }, request)).rejects.toThrow()
+
+    write.begin('item-a')
+
+    expect(write.frozen.value).toBe(true)
+    expect(write.frozenRequest()).toEqual({ deltaKg: 80 })
+    await write.send({ deltaKg: 1 }, request)
+    expect(request.mock.calls[1]).toEqual(request.mock.calls[0])
+  })
+
+  it('keeps each item its own frozen write while another is opened', async () => {
+    const write = useIdempotentWrite()
+    write.begin('item-a')
+    const request = vi.fn().mockRejectedValueOnce(networkFailure()).mockResolvedValue('done')
+    await expect(write.send({ deltaKg: 80 }, request)).rejects.toThrow()
+    const keyA = write.key.value
+
+    write.begin('item-b')
+    expect(write.frozen.value).toBe(false)
+    expect(write.frozenRequest()).toBeNull()
+    expect(write.key.value).not.toBe(keyA)
+    await write.send({ deltaKg: 5 }, request)
+
+    write.begin('item-a')
+    expect(write.frozen.value).toBe(true)
+    expect(write.key.value).toBe(keyA)
+  })
+
+  it('makes a new key for an item once its write has gone through', async () => {
+    const write = useIdempotentWrite()
+    write.begin('item-a')
+    await write.send({ deltaKg: 80 }, vi.fn().mockResolvedValue('done'))
+    const first = write.key.value
+
+    write.begin('item-a')
+
+    expect(write.key.value).not.toBe(first)
+    expect(write.frozen.value).toBe(false)
+  })
 })

@@ -74,4 +74,27 @@ describe('UsagePage', () => {
     expect(last(warehouse.to('GET', '/api/operator/usage')).params)
       .toEqual({ from: '2026-01', to: '2026-12', feedType: 'Starter 1mm' })
   })
+
+  it('heads the months with their names, this one as "to date", and the year once', async () => {
+    wrapper = await mountPage(UsagePage)
+
+    const headers = [...document.body.querySelectorAll('thead th')].map((th) => th.textContent!.trim())
+    expect(headers[0]).toBe('Company')
+    expect(headers[1]).toBe('Jan')
+    expect(headers[12]).toBe('Dec to date')
+    expect(headers[13]).toBe('Total')
+    expect(find('[data-test="unit"]')!.textContent).toContain('kg, 2026')
+  })
+
+  it('sends nothing and says why when From is after To', async () => {
+    wrapper = await mountPage(UsagePage)
+    const before = warehouse.to('GET', '/api/operator/usage').length
+
+    const from = wrapper.findAllComponents({ name: 'VTextField' }).find((field) => field.props('label') === 'From')
+    from!.vm.$emit('update:modelValue', '2027-03')
+    await flushPromises()
+
+    expect(warehouse.to('GET', '/api/operator/usage')).toHaveLength(before)
+    expect(document.body.textContent).toContain('From must not be after To')
+  })
 })

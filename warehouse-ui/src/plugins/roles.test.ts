@@ -21,4 +21,19 @@ describe('hasWarehouseAdmin', () => {
     expect(hasWarehouseAdmin({ realm_access: { roles: ['admin'] } })).toBe(false)
     expect(hasWarehouseAdmin(undefined)).toBe(false)
   })
+
+  it("refuses the warehouse's own system login, as the backend does, even with warehouse-admin", () => {
+    expect(hasWarehouseAdmin({ realm_access: { roles: ['warehouse-admin', 'warehouse-system'] } })).toBe(false)
+    expect(hasWarehouseAdmin({
+      realm_access: { roles: ['warehouse-admin'] },
+      resource_access: { 'aqua-grow-warehouse': { roles: ['warehouse-system'] } },
+    })).toBe(false)
+  })
+
+  it("ignores warehouse-system from another client, as the backend does", () => {
+    expect(hasWarehouseAdmin({
+      realm_access: { roles: ['warehouse-admin'] },
+      resource_access: { 'some-customer': { roles: ['warehouse-system'] } },
+    })).toBe(true)
+  })
 })

@@ -87,6 +87,29 @@ describe('AccessPage', () => {
     }
   })
 
+  it('lays rows out as agreed: sentence-case status, a labelled reject icon, None where there is no action',
+    async () => {
+      serve()
+      wrapper = await mountPage(AccessPage)
+
+      const chips = [...document.body.querySelectorAll('[data-test="status"]')].map((chip) => chip.textContent!.trim())
+      expect(chips).toEqual(['Pending', 'Approved', 'Expired', 'Revoked', 'Rejected'])
+      expect(find('[data-test="reject-p"]')!.getAttribute('aria-label')).toBe('Reject')
+      expect(find('[data-test="reject-p"]')!.querySelector('.mdi-close')).not.toBeNull()
+      for (const id of ['x', 'r', 'j']) {
+        expect(find(`[data-test="actions-${id}"]`)!.textContent!.trim()).toBe('None')
+      }
+    })
+
+  it('shows what was asked while pending, and what was granted once approved', async () => {
+    serve({}, [access('p', 'PENDING'), access('a', 'APPROVED')])
+    wrapper = await mountPage(AccessPage)
+
+    expect(find('[data-test="row-p"]')!.textContent).toContain('120 kg')
+    expect(find('[data-test="row-a"]')!.textContent).toContain('100 kg')
+    expect(find('[data-test="row-a"]')!.textContent).toContain('Farm a, Batch a')
+  })
+
   it('never shows a feed token', async () => {
     serve({}, [access('a', 'APPROVED', { tokenIssued: true })])
     wrapper = await mountPage(AccessPage)
