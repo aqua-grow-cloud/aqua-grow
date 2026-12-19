@@ -28,7 +28,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 class OperatorScopeTest {
 
     @TestConfiguration
-    @EntityScan(basePackages = {"com.aquagrow.warehouse.model", "com.aquagrow.testfixtures.tenancy"})
+    @EntityScan(basePackages = {"com.aquagrow.warehouse", "com.aquagrow.testfixtures.tenancy"})
     static class Fixtures {
     }
 
