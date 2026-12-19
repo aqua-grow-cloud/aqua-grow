@@ -18,7 +18,9 @@ import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilde
 import org.springframework.test.web.servlet.request.RequestPostProcessor;
 
 import java.math.BigDecimal;
+import java.util.UUID;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -50,6 +52,7 @@ class OperatorStockApiTest {
 
     @AfterEach
     void clear() {
+        jdbc.update("delete from warehouse.idempotency_keys");
         jdbc.update("delete from warehouse.company_prices");
         jdbc.update("delete from warehouse.stock_movements");
         jdbc.update("delete from warehouse.stock_items");
@@ -65,10 +68,25 @@ class OperatorStockApiTest {
         return request.with(operator()).contentType(MediaType.APPLICATION_JSON).content(body);
     }
 
+    private static MockHttpServletRequestBuilder adjustment(String key, String body) {
+        return json(post("/api/operator/stock/adjustments"), body).header("Idempotency-Key", key);
+    }
+
+    private static MockHttpServletRequestBuilder adjustment(String body) {
+        return adjustment(UUID.randomUUID().toString(), body);
+    }
+
+    private BigDecimal onHand() {
+        return jdbc.queryForObject("select on_hand_kg from warehouse.stock_items", BigDecimal.class);
+    }
+
+    private int movementCount() {
+        return jdbc.queryForObject("select count(*) from warehouse.stock_movements", Integer.class);
+    }
+
     @Test
     void theOperatorListsStockAdjustsItAndReadsItsHistory() throws Exception {
-        mvc.perform(json(post("/api/operator/stock/adjustments"),
-                        "{\"feedType\":\"grower 3mm\",\"deltaKg\":-2.5,\"reason\":\"spoiled\"}"))
+        mvc.perform(adjustment("{\"feedType\":\"grower 3mm\",\"deltaKg\":-2.5,\"reason\":\"spoiled\"}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.onHandKg").value(97.5));
 
@@ -92,9 +110,47 @@ class OperatorStockApiTest {
 
     @Test
     void anAdjustmentWithoutAReasonIsRefused() throws Exception {
-        mvc.perform(json(post("/api/operator/stock/adjustments"),
-                        "{\"feedType\":\"Grower 3mm\",\"deltaKg\":-1,\"reason\":\" \"}"))
+        mvc.perform(adjustment("{\"feedType\":\"Grower 3mm\",\"deltaKg\":-1,\"reason\":\" \"}"))
                 .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void anAdjustmentWithoutAnIdempotencyKeyIsRefused() throws Exception {
+        String body = "{\"feedType\":\"Grower 3mm\",\"deltaKg\":-1,\"reason\":\"spoiled\"}";
+
+        mvc.perform(json(post("/api/operator/stock/adjustments"), body)).andExpect(status().isBadRequest());
+        mvc.perform(adjustment(" ", body)).andExpect(status().isBadRequest());
+
+        assertThat(onHand()).isEqualByComparingTo("100");
+    }
+
+    @Test
+    void aRepeatedAdjustmentIsMadeOnceAndAnswersAsTheFirst() throws Exception {
+        String body = "{\"feedType\":\"Grower 3mm\",\"deltaKg\":-2.5,\"reason\":\"spoiled\"}";
+        String first = mvc.perform(adjustment("k1", body)).andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+
+        String again = mvc.perform(adjustment("k1", body)).andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+
+        assertThat(again).isEqualTo(first);
+        assertThat(onHand()).isEqualByComparingTo("97.5");
+        assertThat(movementCount()).isEqualTo(2);
+        mvc.perform(adjustment("k1", "{\"feedType\":\"Grower 3mm\",\"deltaKg\":-3,\"reason\":\"spoiled\"}"))
+                .andExpect(status().isUnprocessableContent());
+        assertThat(onHand()).isEqualByComparingTo("97.5");
+    }
+
+    @Test
+    void aRefusedAdjustmentLeavesItsKeyFree() throws Exception {
+        mvc.perform(adjustment("k1", "{\"feedType\":\"Grower 3mm\",\"deltaKg\":-500,\"reason\":\"spoiled\"}"))
+                .andExpect(status().isBadRequest());
+
+        mvc.perform(adjustment("k1", "{\"feedType\":\"Grower 3mm\",\"deltaKg\":-5,\"reason\":\"spoiled\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.onHandKg").value(95));
+        assertThat(jdbc.queryForList("select tenant_id from warehouse.idempotency_keys", String.class))
+                .containsExactly("operator");
     }
 
     @Test

@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<databaseChangeLog
+        xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+        xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog
+        http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-latest.xsd">
+
+    <changeSet id="warehouse-05-idempotency" author="aquagrow">
+        <createTable schemaName="warehouse" tableName="idempotency_keys">
+            <column name="id" type="varchar(36)">
+                <constraints nullable="false" primaryKey="true" primaryKeyName="pk_idempotency_keys"/>
+            </column>
+            <column name="tenant_id" type="varchar(255)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="idem_key" type="varchar(255)">
+                <constraints nullable="false"/>
+            </column>
+            <!-- SHA-256 of the request, in hex. None on a key cancelled before it was used. -->
+            <column name="request_hash" type="varchar(64)"/>
+            <column name="response" type="text"/>
+            <column name="burned" type="boolean">
+                <constraints nullable="false"/>
+            </column>
+            <column name="created_at" type="timestamp with time zone">
+                <constraints nullable="false"/>
+            </column>
+        </createTable>
+        <addUniqueConstraint schemaName="warehouse" tableName="idempotency_keys"
+                             columnNames="tenant_id, idem_key" constraintName="uq_idempotency_keys_tenant_key"/>
+        <createIndex schemaName="warehouse" tableName="idempotency_keys" indexName="ix_idempotency_keys_created_at">
+            <column name="created_at"/>
+        </createIndex>
+        <rollback>
+            <dropTable schemaName="warehouse" tableName="idempotency_keys"/>
+        </rollback>
+    </changeSet>
+
+</databaseChangeLog>

@@ -1,6 +1,7 @@
 package com.aquagrow.warehouse.exception;
 
 import com.aquagrow.warehouse.dto.ErrorResponse;
+import com.aquagrow.warehouse.idempotency.IdempotencyConflictException;
 import com.aquagrow.warehouse.security.TenantIsolationException;
 import jakarta.persistence.OptimisticLockException;
 import lombok.extern.slf4j.Slf4j;
@@ -88,6 +89,15 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
 
         ErrorResponse errorResponse = ErrorResponse.businessError(ex.getMessage());
         return new ResponseEntity<>(errorResponse, HttpStatus.BAD_REQUEST);
+    }
+
+    /** A key used for another request: 422; a cancelled key: 409. */
+    @ExceptionHandler(IdempotencyConflictException.class)
+    public ResponseEntity<ErrorResponse> handleIdempotencyConflict(
+            IdempotencyConflictException ex, WebRequest request) {
+        HttpStatus status = ex.getReason() == IdempotencyConflictException.Reason.OTHER_REQUEST
+                ? HttpStatus.UNPROCESSABLE_CONTENT : HttpStatus.CONFLICT;
+        return new ResponseEntity<>(ErrorResponse.businessError(ex.getMessage()), status);
     }
 
     @ExceptionHandler(IllegalArgumentException.class)
