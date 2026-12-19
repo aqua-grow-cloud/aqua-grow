@@ -31,6 +31,7 @@ jobs:
               - 'api/**'
               - 'mcp/**'
               - 'resource-monitor/**'
+              - 'warehouse/**'
               - 'build-logic/**'
               - 'gradle/**'
               - 'build.gradle'
@@ -51,7 +52,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        service: [api, mcp, resource-monitor]
+        service: [api, mcp, resource-monitor, warehouse]
     runs-on: ${{ vars.SELF_HOSTED == 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","aqua-grow-mac"]') || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v4
@@ -109,6 +110,7 @@ jobs:
           - { service: api, port: 8080 }
           - { service: mcp, port: 8090 }
           - { service: resource-monitor, port: 8091 }
+          - { service: warehouse, port: 8092 }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
