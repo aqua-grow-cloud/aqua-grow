@@ -4,6 +4,7 @@ import com.aquagrow.api.dto.FeedAccessOverview;
 import com.aquagrow.api.dto.FeedAccessRequest;
 import com.aquagrow.api.dto.FeedAccessView;
 import com.aquagrow.api.exception.BusinessException;
+import com.aquagrow.api.exception.WarehouseRefusalException;
 import com.aquagrow.api.exception.WarehouseUnavailableException;
 import com.aquagrow.api.model.Batch;
 import com.aquagrow.api.model.CultivationType;
@@ -184,7 +185,7 @@ class FeedAccessServiceTest {
         assertThatThrownBy(() -> service.request("k-1", request(batchId)))
                 .isInstanceOf(WarehouseUnavailableException.class);
         when(warehouse.requestAccess(eq("k-2"), anyString()))
-                .thenThrow(new BusinessException("This batch already has an open request for feed"));
+                .thenThrow(new WarehouseRefusalException(400, "This batch already has an open request for feed"));
         FeedAccessRequest other = new FeedAccessRequest(batchId, List.of("Starter"), new BigDecimal("50"),
                 LocalDate.of(2026, 12, 20), LocalDate.of(2027, 3, 1));
 
@@ -223,12 +224,81 @@ class FeedAccessServiceTest {
         assertThatThrownBy(() -> service.request("k-1", request(batchId)))
                 .isInstanceOf(WarehouseUnavailableException.class);
         when(warehouse.requestAccess(eq("k-1"), anyString()))
-                .thenThrow(new BusinessException("Your company is suspended from the warehouse"));
+                .thenThrow(new WarehouseRefusalException(400, "Your company is suspended from the warehouse"));
         when(warehouse.myAccesses()).thenReturn(List.of());
 
         service.overview(null);
 
         assertThat(links.findAll()).isEmpty();
+    }
+
+    @Test
+    void aReplayAnsweredWithoutADecisionKeepsTheOnlyCopyOfTheRequest() {
+        loseTheFirstAnswer();
+        assertThatThrownBy(() -> service.request("k-1", request(batchId)))
+                .isInstanceOf(WarehouseUnavailableException.class);
+        String body = links.findAll().getFirst().getRequestBody();
+
+        for (BusinessException undecided : List.of(
+                new WarehouseRefusalException(401, "Unauthorized"),
+                new WarehouseRefusalException(403, "This action is not allowed"),
+                new WarehouseRefusalException(404, "Not found"),
+                new WarehouseRefusalException(408, "Timeout"),
+                new WarehouseRefusalException(409, "This clashes with another change. Refresh and try again."),
+                new WarehouseRefusalException(429, "Too many requests"),
+                new BusinessException("Sign in to use the feed warehouse"))) {
+            when(warehouse.requestAccess(eq("k-1"), anyString())).thenThrow(undecided);
+
+            assertThatThrownBy(() -> service.tokenFor(batchId)).isSameAs(undecided);
+            service.overview(null);
+
+            assertThat(links.findAll()).as(undecided.getMessage()).singleElement().satisfies(link -> {
+                assertThat(link.getRequestKey()).isEqualTo("k-1");
+                assertThat(link.getRequestBody()).isEqualTo(body);
+                assertThat(link.getAccessId()).isNull();
+            });
+        }
+    }
+
+    @Test
+    void aKeyTheWarehouseKnowsForAnotherRequestIsDropped() {
+        loseTheFirstAnswer();
+        assertThatThrownBy(() -> service.request("k-1", request(batchId)))
+                .isInstanceOf(WarehouseUnavailableException.class);
+        when(warehouse.requestAccess(eq("k-1"), anyString()))
+                .thenThrow(new WarehouseRefusalException(422, "This Idempotency-Key was used for another request"));
+        when(warehouse.myAccesses()).thenReturn(List.of());
+
+        service.overview(null);
+
+        assertThat(links.findAll()).isEmpty();
+    }
+
+    @Test
+    void aRequestAnsweredWithoutADecisionIsKept() {
+        when(warehouse.requestAccess(eq("k-1"), anyString()))
+                .thenThrow(new WarehouseRefusalException(429, "Too many requests"));
+
+        assertThatThrownBy(() -> service.request("k-1", request(batchId))).hasMessage("Too many requests");
+
+        assertThat(links.findAll()).singleElement()
+                .satisfies(link -> assertThat(link.getRequestKey()).isEqualTo("k-1"));
+    }
+
+    @Test
+    void anAnswerForALinkRemovedMeanwhileIsStillKept() {
+        when(warehouse.requestAccess(eq("k-1"), anyString())).thenAnswer(call -> {
+            jdbcTemplate.update("DELETE FROM feed_access_links");
+            return access("a-k-1", "PENDING", batchId, TENANT);
+        });
+
+        FeedAccessView view = service.request("k-1", request(batchId));
+
+        assertThat(view.id()).isEqualTo("a-k-1");
+        assertThat(links.findAll()).singleElement().satisfies(link -> {
+            assertThat(link.getAccessId()).isEqualTo("a-k-1");
+            assertThat(link.getRequestKey()).isEqualTo("k-1");
+        });
     }
 
     @Test
@@ -307,7 +377,7 @@ class FeedAccessServiceTest {
     @Test
     void aRefusedRequestIsNotKept() {
         when(warehouse.requestAccess(anyString(), anyString()))
-                .thenThrow(new BusinessException("This batch already has an open request for feed"));
+                .thenThrow(new WarehouseRefusalException(400, "This batch already has an open request for feed"));
 
         assertThatThrownBy(() -> service.request("k-1", request(batchId)))
                 .hasMessage("This batch already has an open request for feed");

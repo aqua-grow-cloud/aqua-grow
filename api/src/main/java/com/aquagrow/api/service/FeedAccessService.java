@@ -4,6 +4,7 @@ import com.aquagrow.api.dto.FeedAccessOverview;
 import com.aquagrow.api.dto.FeedAccessRequest;
 import com.aquagrow.api.dto.FeedAccessView;
 import com.aquagrow.api.exception.BusinessException;
+import com.aquagrow.api.exception.WarehouseRefusalException;
 import com.aquagrow.api.exception.WarehouseUnavailableException;
 import com.aquagrow.api.model.Batch;
 import com.aquagrow.api.model.FeedAccessLink;
@@ -104,8 +105,14 @@ public class FeedAccessService {
         List<WarehouseApi.Availability> availability;
         List<WarehouseApi.Access> accesses;
         try {
-            // Requests whose answer was lost are asked again, so that they show and can be drawn on
-            replayUnanswered(tenantId, null, null);
+            // Requests whose answer was lost are asked again, so that they show and can be drawn on. One that gets
+            // no decision now stays for the next time; the overview is still shown.
+            try {
+                replayUnanswered(tenantId, null, null);
+            } catch (BusinessException notNow) {
+                log.info("Lost requests for feed of account {} could not be asked again yet: {}", tenantId,
+                        notNow.getMessage());
+            }
             availability = status.mayRequest() ? warehouse.availability() : List.of();
             accesses = warehouse.myAccesses().stream()
                     .filter(access -> tenantId.equals(access.accountId()))
@@ -159,21 +166,39 @@ public class FeedAccessService {
         WarehouseApi.Access access;
         try {
             access = warehouse.requestAccess(idempotencyKey, link.getRequestBody());
-        } catch (WarehouseUnavailableException e) {
-            throw e;
-        } catch (BusinessException refused) {
-            dropUnanswered(linkId);
+        } catch (WarehouseRefusalException refused) {
+            if (refused.isDecision()) {
+                dropUnanswered(linkId);
+            }
             throw refused;
         }
-        return view(access, answered(linkId, access));
+        return view(access, answered(link, access));
     }
 
-    private FeedAccessLink answered(String linkId, WarehouseApi.Access access) {
-        return tx.execute(status -> {
-            FeedAccessLink stored = links.findById(linkId).orElseThrow();
-            stored.setAccessId(access.id());
-            return links.save(stored);
-        });
+    /**
+     * Stores the warehouse's id for a request. If the link went meanwhile (a replay saw a refusal the warehouse
+     * has since overcome), it is stored again: the warehouse has the request, so api must keep its key and bytes.
+     */
+    private FeedAccessLink answered(FeedAccessLink link, WarehouseApi.Access access) {
+        try {
+            return tx.execute(status -> store(link, access));
+        } catch (DataIntegrityViolationException storedAtOnce) {
+            return tx.execute(status -> store(link, access));
+        }
+    }
+
+    private FeedAccessLink store(FeedAccessLink link, WarehouseApi.Access access) {
+        FeedAccessLink stored = links.findByTenantIdAndRequestKey(link.getTenantId(), link.getRequestKey())
+                .orElseGet(() -> FeedAccessLink.builder()
+                        .tenantId(link.getTenantId())
+                        .companyId(link.getCompanyId())
+                        .batchId(link.getBatchId())
+                        .requestKey(link.getRequestKey())
+                        .requestBody(link.getRequestBody())
+                        .createdAt(link.getCreatedAt())
+                        .build());
+        stored.setAccessId(access.id());
+        return links.saveAndFlush(stored);
     }
 
     private record Replayed(FeedAccessLink link, WarehouseApi.Access access) {
@@ -181,11 +206,13 @@ public class FeedAccessService {
 
     /**
      * Sends again, under api's own key and with the very same bytes, each request whose answer never arrived, and
-     * stores the warehouse's id for it. A refusal drops the request, as the warehouse does not keep it either.
+     * stores the warehouse's id for it. Only a {@linkplain WarehouseRefusalException#isDecision() decision} drops it,
+     * as the warehouse does not keep refused requests either; any other answer keeps the only copy of key and bytes.
      *
      * @param batchId only this batch's, or every batch's if null
      * @param skipKey a key the caller is about to send itself
-     * @throws WarehouseUnavailableException if the warehouse cannot be reached
+     * @throws BusinessException the first answer that is not a decision: the warehouse cannot be reached, or turned
+     *                           the caller away (401, 403, 409, 429, no signed-in user)
      */
     private List<Replayed> replayUnanswered(String tenantId, String batchId, String skipKey) {
         List<FeedAccessLink> unanswered = batchId == null
@@ -199,15 +226,16 @@ public class FeedAccessService {
             WarehouseApi.Access access;
             try {
                 access = warehouse.requestAccess(link.getRequestKey(), link.getRequestBody());
-            } catch (WarehouseUnavailableException e) {
-                throw e;
-            } catch (BusinessException refused) {
+            } catch (WarehouseRefusalException refused) {
+                if (!refused.isDecision()) {
+                    throw refused;
+                }
                 log.info("A lost request for feed of batch {} was refused when asked again: {}", link.getBatchId(),
                         refused.getMessage());
                 dropUnanswered(link.getId());
                 continue;
             }
-            replayed.add(new Replayed(answered(link.getId(), access), access));
+            replayed.add(new Replayed(answered(link, access), access));
         }
         return replayed;
     }

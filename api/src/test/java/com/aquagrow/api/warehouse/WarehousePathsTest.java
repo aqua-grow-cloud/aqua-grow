@@ -9,7 +9,10 @@ import com.aquagrow.api.security.TenantContext;
 import com.aquagrow.api.service.PondService;
 import com.aquagrow.api.support.PostgresContainerConfig;
 import com.zaxxer.hikari.HikariDataSource;
+import jakarta.persistence.EntityManager;
 import jakarta.persistence.EntityManagerFactory;
+import jakarta.persistence.PersistenceContext;
+import org.hibernate.Session;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.slf4j.LoggerFactory;
@@ -34,6 +37,7 @@ import java.util.concurrent.CopyOnWriteArrayList;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.when;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -65,6 +69,7 @@ class WarehousePathsTest {
     @Autowired private JdbcTemplate jdbcTemplate;
     @Autowired private BatchRepository batchRepository;
     @Autowired private PondRepository pondRepository;
+    @PersistenceContext private EntityManager entityManager;
     @MockitoBean private WarehouseClient warehouse;
     @MockitoBean private PondService pondService;
 
@@ -119,10 +124,18 @@ class WarehousePathsTest {
     }
 
     @Test
-    void otherPathsKeepTheOpenSession() throws Exception {
+    void otherPathsKeepTheOpenSessionAndTheTenantFilter() throws Exception {
+        List<Object> filters = new CopyOnWriteArrayList<>();
+        doAnswer(call -> {
+            filters.add(String.valueOf(entityManager.unwrap(Session.class).getEnabledFilter("tenantFilter")
+                    .getParameterValue("tenantId")));
+            return observe(List.of());
+        }).when(pondService).getAllPonds();
+
         mockMvc.perform(signedIn(get("/api/ponds"))).andExpect(status().isOk());
 
         assertThat(sessionDuringCalls).containsExactly(true);
+        assertThat(filters).containsExactly(TENANT);
     }
 
     @Test

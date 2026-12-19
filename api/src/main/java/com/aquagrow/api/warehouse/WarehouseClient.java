@@ -1,6 +1,7 @@
 package com.aquagrow.api.warehouse;
 
 import com.aquagrow.api.exception.BusinessException;
+import com.aquagrow.api.exception.WarehouseRefusalException;
 import com.aquagrow.api.exception.WarehouseUnavailableException;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import lombok.extern.slf4j.Slf4j;
@@ -35,7 +36,7 @@ import java.util.function.Supplier;
  * The api's calls to the feed warehouse, one method per warehouse endpoint. Company calls forward the signed-in
  * user's bearer token; {@code system} calls use the api's own client-credentials login and name the company.
  * <p>
- * A refusal (4xx) becomes a {@link BusinessException} carrying the warehouse's message. No answer, a 5xx or an
+ * A refusal (4xx) becomes a {@link WarehouseRefusalException} carrying the warehouse's message and status. No answer, a 5xx or an
  * answer that cannot be read becomes a {@link WarehouseUnavailableException}. Tokens are never logged.
  */
 @Slf4j
@@ -220,7 +221,7 @@ public class WarehouseClient {
             throw new WarehouseUnavailableException();
         }
         String message = messageOf(StreamUtils.copyToString(response.getBody(), StandardCharsets.UTF_8));
-        throw new BusinessException(message != null ? message
+        throw new WarehouseRefusalException(status.value(), message != null ? message
                 : "The feed warehouse refused the request (" + status.value() + ")");
     }
 

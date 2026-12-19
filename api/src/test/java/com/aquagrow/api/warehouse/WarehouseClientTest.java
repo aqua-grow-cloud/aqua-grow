@@ -1,6 +1,7 @@
 package com.aquagrow.api.warehouse;
 
 import com.aquagrow.api.exception.BusinessException;
+import com.aquagrow.api.exception.WarehouseRefusalException;
 import com.aquagrow.api.exception.WarehouseUnavailableException;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -95,8 +96,24 @@ class WarehouseClientTest {
                         .body("{\"message\":\"This access is not approved yet\",\"type\":\"BUSINESS_ERROR\"}"));
 
         assertThatThrownBy(() -> client.collectToken("a1"))
-                .isExactlyInstanceOf(BusinessException.class)
+                .isInstanceOfSatisfying(WarehouseRefusalException.class, refusal -> {
+                    assertThat(refusal.getStatus()).isEqualTo(400);
+                    assertThat(refusal.isDecision()).isTrue();
+                })
                 .hasMessage("This access is not approved yet");
+    }
+
+    @Test
+    void onlyARejectedRequestIsADecision() {
+        server.expect(requestTo(BASE + "/api/me")).andRespond(withStatus(HttpStatus.CONFLICT)
+                .contentType(MediaType.APPLICATION_JSON).body("{\"message\":\"This clashes with another change\"}"));
+        server.expect(requestTo(BASE + "/api/me")).andRespond(withStatus(HttpStatus.UNPROCESSABLE_CONTENT)
+                .contentType(MediaType.APPLICATION_JSON).body("{\"message\":\"Used for another request\"}"));
+
+        assertThatThrownBy(() -> client.me()).isInstanceOfSatisfying(WarehouseRefusalException.class,
+                refusal -> assertThat(refusal.isDecision()).isFalse());
+        assertThatThrownBy(() -> client.me()).isInstanceOfSatisfying(WarehouseRefusalException.class,
+                refusal -> assertThat(refusal.isDecision()).isTrue());
     }
 
     @Test
