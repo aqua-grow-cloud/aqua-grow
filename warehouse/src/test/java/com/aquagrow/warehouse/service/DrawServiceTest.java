@@ -529,6 +529,69 @@ class DrawServiceTest {
     }
 
     @Test
+    void aCancelTakesFromUnreservedStockWhatALoweredReservationNoLongerHolds() {
+        receive("Starter", 50);
+        price("Starter", "3.00");
+        DrawResult first = keyedDraw(C1, "k-1", request(access1, "Grower", line(TODAY, 80))); // 60 reserved + 20
+        String replaced = first.issues().get(0).issueId();
+        keyedDraw(C1, "k-2", new DrawRequest(access1.getId(), "Starter", List.of(line(TODAY, 40)), List.of(replaced)));
+        assertThat(reservation("c1")).isEqualByComparingTo(kg(60));
+        as(OPERATOR, () -> reservations.setReservation("c1", "Grower", kg(30)));
+
+        cancel("c1", "k-2");
+
+        // 30 from what is left of the reservation, 50 from unreserved stock
+        assertThat(onHand("Grower")).isEqualByComparingTo(kg(20));
+        assertThat(reservation("c1")).isEqualByComparingTo(kg(0));
+        assertThat(onHand("Starter")).isEqualByComparingTo(kg(50));
+        assertThat(jdbc.queryForObject("select from_reserved_kg from warehouse.feed_issues where id = ?",
+                BigDecimal.class, replaced)).isEqualByComparingTo(kg(30));
+        // A later return refills the reservation only with what came from it
+        returnKg(C1, replaced, kg(80));
+        assertThat(reservation("c1")).isEqualByComparingTo(kg(30));
+        assertThat(onHand("Grower")).isEqualByComparingTo(kg(100));
+    }
+
+    @Test
+    void aCancelTakesFromTheReservationWhatUnreservedStockCannotCover() {
+        DrawResult first = keyedDraw(C1, "k-1", request(access1, "Grower", line(TODAY, 80))); // 60 reserved + 20
+        String replaced = first.issues().get(0).issueId();
+        receive("Starter", 50);
+        price("Starter", "3.00");
+        keyedDraw(C1, "k-2", new DrawRequest(access1.getId(), "Starter", List.of(line(TODAY, 10)), List.of(replaced)));
+        // The operator now holds 90 for c1 and corrects stock down to 90: nothing is unreserved
+        as(OPERATOR, () -> reservations.setReservation("c1", "Grower", kg(90)));
+        as(OPERATOR, () -> stock.adjust("Grower", kg(-10), "count"));
+
+        cancel("c1", "k-2");
+
+        // All 80 from the reservation, which the issue now records
+        assertThat(onHand("Grower")).isEqualByComparingTo(kg(10));
+        assertThat(reservation("c1")).isEqualByComparingTo(kg(10));
+        assertThat(jdbc.queryForObject("select from_reserved_kg from warehouse.feed_issues where id = ?",
+                BigDecimal.class, replaced)).isEqualByComparingTo(kg(80));
+        returnKg(C1, replaced, kg(80));
+        assertThat(reservation("c1")).isEqualByComparingTo(kg(90));
+    }
+
+    @Test
+    void aCancelIsRefusedWhenALaterDrawReplacedItsIssues() {
+        receive("Grower", 200);
+        DrawResult first = keyedDraw(C1, "k-1", request(access1, "Grower", line(TODAY, 80)));
+        DrawResult second = keyedDraw(C1, "k-2", new DrawRequest(access1.getId(), "Grower",
+                List.of(line(TODAY, 90)), List.of(first.issues().get(0).issueId())));
+        keyedDraw(C1, "k-3", new DrawRequest(access1.getId(), "Grower", List.of(line(TODAY, 100)),
+                List.of(second.issues().get(0).issueId())));
+
+        assertThatThrownBy(() -> cancel("c1", "k-2")).hasMessageContaining("since been replaced by another draw");
+
+        assertThat(jdbc.queryForObject("select burned from warehouse.idempotency_keys where idem_key = 'k-2'",
+                Boolean.class)).isFalse();
+        assertThat(netKg(access1, TODAY)).isEqualByComparingTo(kg(100));
+        assertThat(onHand("Grower")).isEqualByComparingTo(kg(200));
+    }
+
+    @Test
     void onlyTheSystemCancelsAndOnlyDrawKeys() {
         keyedReturnAs(C1, "r-1", drawAs(C1, kg(10)).issues().get(0).issueId(), kg(1));
 

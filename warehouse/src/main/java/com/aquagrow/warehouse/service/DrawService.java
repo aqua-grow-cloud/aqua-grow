@@ -14,6 +14,7 @@ import com.aquagrow.warehouse.model.FeedIssue;
 import com.aquagrow.warehouse.model.MovementType;
 import com.aquagrow.warehouse.model.StockItem;
 import com.aquagrow.warehouse.repository.FeedIssueRepository;
+import com.aquagrow.warehouse.repository.StockItemRepository;
 import com.aquagrow.warehouse.security.Caller;
 import com.aquagrow.warehouse.security.CallerContext;
 import com.aquagrow.warehouse.security.OperatorScope;
@@ -27,6 +28,7 @@ import java.math.BigDecimal;
 import java.time.Clock;
 import java.time.LocalDate;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
@@ -72,6 +74,7 @@ public class DrawService {
     private static final int MAX_REPLACED = 100;
 
     private final FeedIssueRepository issues;
+    private final StockItemRepository items;
     private final AccessService accessService;
     private final CompanyService companies;
     private final StockService stock;
@@ -125,15 +128,16 @@ public class DrawService {
         String companyId = access.getTenantId();
         String drawId = UUID.randomUUID().toString();
         return OperatorScope.call(() -> {
-            Map<String, StockItem> locked = lockItems(Stream.concat(Stream.of(feedType),
-                    replaced.stream().map(FeedIssue::getFeedType)));
+            String itemId = stock.requireByFeedType(feedType).getId();
+            Map<String, StockItem> locked = lockItems(Stream.concat(Stream.of(itemId),
+                    replaced.stream().map(FeedIssue::getStockItemId)));
             for (FeedIssue issue : replaced) {
                 BigDecimal kg = issue.remainingKg();
-                giveBack(issue, kg, locked.get(key(issue.getFeedType())));
+                giveBack(issue, kg, locked.get(issue.getStockItemId()));
                 issue.setReplacedByDrawId(drawId);
                 issue.setReplacedKg(kg);
             }
-            StockItem item = locked.get(key(feedType));
+            StockItem item = locked.get(itemId);
             BigDecimal price = stock.priceFor(companyId, item.getFeedType());
             if (price == null) {
                 throw new BusinessException(item.getFeedType() + " has no price yet, so it cannot be drawn");
@@ -217,20 +221,25 @@ public class DrawService {
         for (DrawResult.Issued issued : result.issues()) {
             FeedIssue issue = issues.findById(issued.issueId()).orElseThrow();
             entityManager.refresh(issue);
+            if (issue.getReplacedByDrawId() != null) {
+                // Restoring what this draw replaced would issue that feed twice, beside the later draw's
+                throw new BusinessException("Issue " + issue.getId()
+                        + " of this draw has since been replaced by another draw; cancel that draw first");
+            }
             made.add(issue);
         }
         List<FeedIssue> replaced = issues.findByReplacedByDrawIdOrderById(first.getDrawId());
         replaced.forEach(entityManager::refresh);
         Map<String, StockItem> locked = lockItems(Stream.concat(made.stream(), replaced.stream())
-                .map(FeedIssue::getFeedType));
+                .map(FeedIssue::getStockItemId));
         for (FeedIssue issue : made) {
             BigDecimal kg = issue.remainingKg();
             if (kg.signum() > 0) {
-                giveBack(issue, kg, locked.get(key(issue.getFeedType())));
+                giveBack(issue, kg, locked.get(issue.getStockItemId()));
             }
         }
         for (FeedIssue issue : replaced) {
-            restore(issue, locked.get(key(issue.getFeedType())));
+            restore(issue, locked.get(issue.getStockItemId()));
         }
         log.info("Draw {} of company {} undone: {} issues returned, {} restored", first.getDrawId(), companyId,
                 made.size(), replaced.size());
@@ -244,18 +253,22 @@ public class DrawService {
             throw new BusinessException("Only " + plain(issue.remainingKg()) + " kg of this issue can be returned");
         }
         return OperatorScope.call(() -> {
-            giveBack(issue, kg, stock.lockByFeedType(issue.getFeedType()));
+            giveBack(issue, kg, stock.lockById(issue.getStockItemId()));
             log.info("Returned {} kg of issue {} of company {}", kg, issue.getId(), issue.getTenantId());
             return new ReturnResult(issue.getId(), kg, issue.remainingKg());
         });
     }
 
-    /** Locks the stock items of these feed types in {@code feedKey} order, so that no two callers deadlock. */
-    private Map<String, StockItem> lockItems(Stream<String> feedTypes) {
-        Map<String, String> byKey = new TreeMap<>();
-        feedTypes.forEach(feedType -> byKey.putIfAbsent(key(feedType), feedType));
-        Map<String, StockItem> locked = new TreeMap<>();
-        byKey.forEach((key, feedType) -> locked.put(key, stock.lockByFeedType(feedType)));
+    /**
+     * Locks these stock items in {@code feedKey} order, so that no two callers deadlock.
+     *
+     * @return the locked items by id
+     */
+    private Map<String, StockItem> lockItems(Stream<String> itemIds) {
+        Map<String, String> idsByKey = new TreeMap<>();
+        itemIds.distinct().forEach(id -> idsByKey.put(items.findById(id).orElseThrow().getFeedKey(), id));
+        Map<String, StockItem> locked = new HashMap<>();
+        idsByKey.values().forEach(id -> locked.put(id, stock.lockById(id)));
         return locked;
     }
 
@@ -291,21 +304,34 @@ public class DrawService {
         reservations.change(issue.getTenantId(), item, toReserved);
     }
 
-    /** Takes back what a replacing draw returned of an issue, from where that return put it. */
+    /**
+     * Takes back what a replacing draw returned of an issue: from where that return put it, as far as it can.
+     *
+     * The operator may have changed the company's reservation since. What it no longer holds comes from unreserved
+     * stock, and what unreserved stock cannot cover comes from the reservation. The issue then records the part
+     * actually taken from the reservation, so that a later return refills the reservation only with that.
+     */
     private void restore(FeedIssue issue, StockItem item) {
         BigDecimal kg = issue.getReplacedKg();
         BigDecimal returnedBefore = issue.getReturnedKg().subtract(kg);
-        BigDecimal toReserved = issue.reservedPartOfReturn(returnedBefore, kg);
-        if (reservations.reservedFor(issue.getTenantId(), item).compareTo(toReserved) < 0
-                || reservations.unreserved(item).compareTo(kg.subtract(toReserved)) < 0) {
+        BigDecimal wasReserved = issue.reservedPartOfReturn(returnedBefore, kg);
+        BigDecimal reserved = reservations.reservedFor(issue.getTenantId(), item);
+        BigDecimal unreserved = reservations.unreserved(item);
+        if (reserved.add(unreserved).compareTo(kg) < 0) {
             throw new BusinessException("Not enough " + item.getFeedType()
                     + " in stock to restore the feed this draw replaced");
         }
+        BigDecimal fromReserved = wasReserved.min(reserved);
+        BigDecimal shortOfShared = kg.subtract(fromReserved).subtract(unreserved);
+        if (shortOfShared.signum() > 0) {
+            fromReserved = fromReserved.add(shortOfShared);
+        }
+        issue.setFromReservedKg(issue.getFromReservedKg().add(fromReserved.subtract(wasReserved)));
         issue.setReturnedKg(returnedBefore);
         issue.setReplacedByDrawId(null);
         issue.setReplacedKg(null);
         stock.move(item, kg.negate(), MovementType.ISSUE, issue.getId());
-        reservations.change(issue.getTenantId(), item, toReserved.negate());
+        reservations.change(issue.getTenantId(), item, fromReserved.negate());
     }
 
     /** All draws under the access for each feeding date, net of returns, with these lines added. */

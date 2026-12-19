@@ -62,6 +62,20 @@ public class StockService {
         return lock(feedKey(feedType)).orElseThrow(() -> unknownFeedType(feedType));
     }
 
+    /** As {@link #lockByFeedType}, for the item an issue or reservation names. */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public StockItem lockById(String itemId) {
+        StockItem item = requireItem(itemId);
+        entityManager.refresh(item, LockModeType.PESSIMISTIC_WRITE);
+        return item;
+    }
+
+    /** The stock of a feed type, not locked. */
+    @Transactional(readOnly = true)
+    public StockItem requireByFeedType(String feedType) {
+        return items.findByFeedKey(feedKey(feedType)).orElseThrow(() -> unknownFeedType(feedType));
+    }
+
     public StockItem receive(String feedType, BigDecimal kg, String orderId) {
         requireDecimal(kg, 14, 3, "The weight received");
         if (kg.signum() <= 0) {
