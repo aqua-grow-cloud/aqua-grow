@@ -8,5 +8,6 @@
     <!-- Liquibase's default schema is public, which belongs to the api. Every change to a table, index or
          constraint in these changesets must say schemaName="warehouse". -->
     <include file="db/changelog/changesets/01-schema.xml"/>
+    <include file="db/changelog/changesets/02-companies.xml"/>
 
 </databaseChangeLog>
