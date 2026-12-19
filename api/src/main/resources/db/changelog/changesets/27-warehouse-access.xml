@@ -1,0 +1,77 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<databaseChangeLog
+        xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+        xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog
+        http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-latest.xsd">
+
+    <changeSet id="27-warehouse-access" author="aquagrow">
+        <comment>A batch's requests for feed from the warehouse, with the feed token kept server-side, and each
+            account's last known warehouse status.</comment>
+
+        <createTable tableName="feed_access_links">
+            <column name="id" type="VARCHAR(36)">
+                <constraints primaryKey="true" nullable="false"/>
+            </column>
+            <column name="tenant_id" type="VARCHAR(255)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="company_id" type="VARCHAR(255)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="batch_id" type="VARCHAR(255)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="request_key" type="VARCHAR(255)">
+                <constraints nullable="false"/>
+            </column>
+            <!-- The exact bytes sent, so that a retry under the same key sends them again -->
+            <column name="request_body" type="TEXT">
+                <constraints nullable="false"/>
+            </column>
+            <column name="access_id" type="VARCHAR(255)"/>
+            <!-- Never serialized or logged -->
+            <column name="feed_token" type="VARCHAR(512)"/>
+            <column name="token_claim" type="VARCHAR(36)"/>
+            <column name="token_claimed_until" type="TIMESTAMP WITH TIME ZONE"/>
+            <column name="close_requested_at" type="TIMESTAMP WITH TIME ZONE"/>
+            <column name="closed_at" type="TIMESTAMP WITH TIME ZONE"/>
+            <column name="created_at" type="TIMESTAMP WITH TIME ZONE">
+                <constraints nullable="false"/>
+            </column>
+        </createTable>
+
+        <addUniqueConstraint tableName="feed_access_links" columnNames="tenant_id, request_key"
+                             constraintName="uq_feed_access_links_tenant_key"/>
+
+        <createIndex indexName="idx_feed_access_links_tenant_batch" tableName="feed_access_links">
+            <column name="tenant_id"/>
+            <column name="batch_id"/>
+        </createIndex>
+
+        <createIndex indexName="idx_feed_access_links_close_requested" tableName="feed_access_links">
+            <column name="close_requested_at"/>
+        </createIndex>
+
+        <createTable tableName="feed_company_statuses">
+            <column name="id" type="VARCHAR(36)">
+                <constraints primaryKey="true" nullable="false"/>
+            </column>
+            <column name="tenant_id" type="VARCHAR(255)">
+                <constraints nullable="false" unique="true" uniqueConstraintName="uq_feed_company_statuses_tenant"/>
+            </column>
+            <column name="company_id" type="VARCHAR(255)">
+                <constraints nullable="false"/>
+            </column>
+            <!-- The warehouse's last answer: NOT_ENROLLED, ENROLLED, ACTIVE or SUSPENDED; null if never answered -->
+            <column name="status" type="VARCHAR(32)"/>
+            <column name="reachable" type="BOOLEAN">
+                <constraints nullable="false"/>
+            </column>
+            <column name="checked_at" type="TIMESTAMP WITH TIME ZONE">
+                <constraints nullable="false"/>
+            </column>
+        </createTable>
+    </changeSet>
+
+</databaseChangeLog>
