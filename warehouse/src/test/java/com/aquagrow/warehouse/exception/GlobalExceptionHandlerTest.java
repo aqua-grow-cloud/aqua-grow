@@ -2,12 +2,16 @@ package com.aquagrow.warehouse.exception;
 
 import com.aquagrow.warehouse.config.SecurityConfig;
 import com.aquagrow.warehouse.security.TenantIsolationException;
+import jakarta.persistence.OptimisticLockException;
+import org.hibernate.exception.ConstraintViolationException;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
 import org.springframework.context.annotation.Import;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
+import org.springframework.orm.ObjectOptimisticLockingFailureException;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.authorization.AuthorizationDecision;
 import org.springframework.security.authorization.AuthorizationDeniedException;
@@ -21,7 +25,11 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.server.ResponseStatusException;
 
+import java.sql.SQLException;
 import java.util.Map;
+
+import static org.hamcrest.Matchers.containsString;
+import static org.hamcrest.Matchers.not;
 
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -46,6 +54,27 @@ class GlobalExceptionHandlerTest {
         @GetMapping("/api/errors/conflict")
         void conflict() {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "Already approved");
+        }
+
+        @GetMapping("/api/errors/duplicate")
+        void duplicate() {
+            throw new DataIntegrityViolationException("secret detail");
+        }
+
+        @GetMapping("/api/errors/stale")
+        void stale() {
+            throw new ObjectOptimisticLockingFailureException(Object.class, "secret detail");
+        }
+
+        // What a flush by hand throws, which no Spring proxy translates
+        @GetMapping("/api/errors/stale-flush")
+        void staleFlush() {
+            throw new OptimisticLockException("secret detail");
+        }
+
+        @GetMapping("/api/errors/duplicate-flush")
+        void duplicateFlush() {
+            throw new ConstraintViolationException("secret detail", new SQLException("secret detail"), "uq");
         }
 
         @GetMapping("/api/errors/denied")
@@ -112,6 +141,15 @@ class GlobalExceptionHandlerTest {
         expect(get("/api/errors/conflict"), 409, "BUSINESS_ERROR");
         mvc.perform(get("/api/errors/conflict").with(jwt().jwt(j -> j.claim("tenant_id", "c1"))))
                 .andExpect(jsonPath("$.message").value("Already approved"));
+    }
+
+    @Test
+    void aClashWithAnotherChangeIsAConflictAndRevealsNothing() throws Exception {
+        for (String path : new String[] {"duplicate", "stale", "stale-flush", "duplicate-flush"}) {
+            expect(get("/api/errors/" + path), 409, "BUSINESS_ERROR");
+            mvc.perform(get("/api/errors/" + path).with(jwt().jwt(j -> j.claim("tenant_id", "c1"))))
+                    .andExpect(jsonPath("$.message").value(not(containsString("secret"))));
+        }
     }
 
     @Test

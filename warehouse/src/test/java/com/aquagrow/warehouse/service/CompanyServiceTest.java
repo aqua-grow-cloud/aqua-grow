@@ -149,4 +149,17 @@ class CompanyServiceTest {
         assertThatThrownBy(() -> service.switchOn("c1")).isInstanceOf(TenantIsolationException.class);
         assertThat(storedStatus("c1")).isEqualTo("ENROLLED");
     }
+
+    @Test
+    void enrollingASuspendedCompanyAgainReturnsItToEnrolledUnderItsNewName() {
+        enrol("c1");
+        asOperator(() -> service.suspend("c1"));
+
+        Company company = asOperator(() -> service.enrol(" c1 ", " New Name "));
+
+        assertThat(company.getStatus()).isEqualTo(CompanyStatus.ENROLLED);
+        assertThat(storedStatus("c1")).isEqualTo("ENROLLED");
+        assertThat(jdbc.queryForObject("select name from warehouse.companies where tenant_id = 'c1'", String.class))
+                .isEqualTo("New Name");
+    }
 }

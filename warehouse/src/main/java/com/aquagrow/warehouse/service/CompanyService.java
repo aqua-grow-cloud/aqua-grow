@@ -27,17 +27,20 @@ public class CompanyService {
 
     private final CompanyRepository companyRepository;
 
+    /** Enrols a company. One that was suspended comes back as enrolled, under the name given now. */
     public Company enrol(String companyId, String name) {
         String id = companyId.trim();
-        if (companyRepository.existsById(id)) {
+        Company company = companyRepository.findById(id).orElse(null);
+        if (company == null) {
+            company = Company.builder().tenantId(id).build();
+        } else if (company.getStatus() != CompanyStatus.SUSPENDED) {
             throw new BusinessException("This company is already enrolled");
         }
         log.info("Enrolling company {}", id);
-        return companyRepository.save(Company.builder()
-                .tenantId(id)
-                .name(name.trim())
-                .status(CompanyStatus.ENROLLED)
-                .build());
+        company.setName(name.trim());
+        company.setStatus(CompanyStatus.ENROLLED);
+        // Flushed so that a conflicting enrolment fails here, not after the caller has the result
+        return companyRepository.saveAndFlush(company);
     }
 
     public Company switchOn(String companyId) {

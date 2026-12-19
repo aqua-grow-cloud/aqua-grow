@@ -2,7 +2,11 @@ package com.aquagrow.warehouse.exception;
 
 import com.aquagrow.warehouse.dto.ErrorResponse;
 import com.aquagrow.warehouse.security.TenantIsolationException;
+import jakarta.persistence.OptimisticLockException;
 import lombok.extern.slf4j.Slf4j;
+import org.hibernate.exception.ConstraintViolationException;
+import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.HttpStatusCode;
@@ -92,6 +96,18 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
 
         ErrorResponse errorResponse = ErrorResponse.businessError(ex.getMessage());
         return new ResponseEntity<>(errorResponse, HttpStatus.BAD_REQUEST);
+    }
+
+    /**
+     * Another change got there first: a duplicate row or a stale version. The Hibernate and JPA types are what a
+     * flush by hand throws, which Spring does not translate.
+     */
+    @ExceptionHandler({DataIntegrityViolationException.class, ConstraintViolationException.class,
+            OptimisticLockingFailureException.class, OptimisticLockException.class})
+    public ResponseEntity<ErrorResponse> handleConflict(Exception ex, WebRequest request) {
+        log.warn("Conflicting change refused", ex);
+        return new ResponseEntity<>(ErrorResponse.businessError(
+                "This clashes with another change. Refresh and try again."), HttpStatus.CONFLICT);
     }
 
     @ExceptionHandler(TenantIsolationException.class)
