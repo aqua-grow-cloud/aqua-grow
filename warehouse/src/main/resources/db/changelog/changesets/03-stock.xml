@@ -1,0 +1,101 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<databaseChangeLog
+        xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+        xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog
+        http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-latest.xsd">
+
+    <changeSet id="warehouse-03-stock" author="aquagrow">
+        <createTable schemaName="warehouse" tableName="stock_items">
+            <column name="id" type="varchar(36)">
+                <constraints nullable="false" primaryKey="true" primaryKeyName="pk_stock_items"/>
+            </column>
+            <column name="tenant_id" type="varchar(255)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="feed_type" type="varchar(255)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="feed_key" type="varchar(255)">
+                <constraints nullable="false" unique="true" uniqueConstraintName="uq_stock_items_feed_key"/>
+            </column>
+            <column name="on_hand_kg" type="numeric(14,3)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="selling_price" type="numeric(12,2)"/>
+            <column name="threshold" type="numeric(14,3)"/>
+            <column name="version" type="bigint">
+                <constraints nullable="false"/>
+            </column>
+        </createTable>
+        <sql>ALTER TABLE warehouse.stock_items
+            ADD CONSTRAINT ck_stock_items_on_hand CHECK (on_hand_kg &gt;= 0)</sql>
+        <createTable schemaName="warehouse" tableName="stock_movements">
+            <column name="id" type="varchar(36)">
+                <constraints nullable="false" primaryKey="true" primaryKeyName="pk_stock_movements"/>
+            </column>
+            <column name="tenant_id" type="varchar(255)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="stock_item_id" type="varchar(36)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="feed_type" type="varchar(255)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="delta_kg" type="numeric(14,3)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="balance_kg" type="numeric(14,3)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="type" type="varchar(20)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="reference" type="varchar(500)"/>
+            <column name="created_at" type="timestamp with time zone">
+                <constraints nullable="false"/>
+            </column>
+        </createTable>
+        <addForeignKeyConstraint constraintName="fk_stock_movements_item"
+                                 baseTableSchemaName="warehouse" baseTableName="stock_movements" baseColumnNames="stock_item_id"
+                                 referencedTableSchemaName="warehouse" referencedTableName="stock_items"
+                                 referencedColumnNames="id"/>
+        <createIndex schemaName="warehouse" tableName="stock_movements" indexName="ix_stock_movements_item_created">
+            <column name="stock_item_id"/>
+            <column name="created_at"/>
+        </createIndex>
+        <createTable schemaName="warehouse" tableName="company_prices">
+            <column name="id" type="varchar(36)">
+                <constraints nullable="false" primaryKey="true" primaryKeyName="pk_company_prices"/>
+            </column>
+            <column name="tenant_id" type="varchar(255)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="company_id" type="varchar(255)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="stock_item_id" type="varchar(36)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="price_per_kg" type="numeric(12,2)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="version" type="bigint">
+                <constraints nullable="false"/>
+            </column>
+        </createTable>
+        <addForeignKeyConstraint constraintName="fk_company_prices_item"
+                                 baseTableSchemaName="warehouse" baseTableName="company_prices" baseColumnNames="stock_item_id"
+                                 referencedTableSchemaName="warehouse" referencedTableName="stock_items"
+                                 referencedColumnNames="id"/>
+        <addUniqueConstraint schemaName="warehouse" tableName="company_prices" columnNames="company_id, stock_item_id"
+                             constraintName="uq_company_prices_company_item"/>
+        <rollback>
+            <dropTable schemaName="warehouse" tableName="company_prices"/>
+            <dropTable schemaName="warehouse" tableName="stock_movements"/>
+            <dropTable schemaName="warehouse" tableName="stock_items"/>
+        </rollback>
+    </changeSet>
+
+</databaseChangeLog>

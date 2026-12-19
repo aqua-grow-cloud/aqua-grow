@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<databaseChangeLog
+        xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+        xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog
+        http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-latest.xsd">
+
+    <!-- Liquibase's default schema is public, which belongs to the api. Every change to a table, index or
+         constraint in these changesets must say schemaName="warehouse". -->
+    <include file="db/changelog/changesets/01-schema.xml"/>
+    <include file="db/changelog/changesets/02-companies.xml"/>
+    <include file="db/changelog/changesets/03-stock.xml"/>
+    <include file="db/changelog/changesets/04-procurement.xml"/>
+
+</databaseChangeLog>

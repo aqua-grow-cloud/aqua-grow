@@ -4,4 +4,4 @@ pluginManagement {
 
 rootProject.name = 'aqua-grow'
 
-include 'api', 'mcp', 'resource-monitor'
+include 'api', 'mcp', 'resource-monitor', 'warehouse'
