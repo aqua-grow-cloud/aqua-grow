@@ -273,7 +273,7 @@ function paymentColor(status: string): string {
 // --- Place order ---
 
 const createDialog = ref(false)
-const createWrite = useIdempotentWrite()
+const createWrite = useIdempotentWrite('orders.create')
 const form = ref({
   supplierId: null as string | null,
   feedType: null as string | null,

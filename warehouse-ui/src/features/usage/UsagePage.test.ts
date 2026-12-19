@@ -96,5 +96,6 @@ describe('UsagePage', () => {
 
     expect(warehouse.to('GET', '/api/operator/usage')).toHaveLength(before)
     expect(document.body.textContent).toContain('From must not be after To')
+    expect(document.body.textContent).not.toContain('No feed issued')
   })
 })

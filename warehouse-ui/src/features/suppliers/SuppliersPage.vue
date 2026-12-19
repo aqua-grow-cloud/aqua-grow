@@ -182,7 +182,7 @@ const form = ref({
 })
 
 // Adding takes an Idempotency-Key, made when the dialog opens; editing states the whole supplier and takes none
-const createWrite = useIdempotentWrite()
+const createWrite = useIdempotentWrite('suppliers.create')
 const updateAction = useApiAction(updateSupplier, { successMessage: 'Supplier saved' })
 const deleteAction = useApiAction(deleteSupplier, { successMessage: 'Supplier deleted' })
 const saving = computed(() => createWrite.pending.value || updateAction.pending.value)

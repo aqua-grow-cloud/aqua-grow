@@ -356,7 +356,7 @@ const selected = ref<StockItem | null>(null)
 
 const adjustDialog = ref(false)
 const adjustForm = ref({ deltaKg: '' as string | number, reason: '' })
-const adjustWrite = useIdempotentWrite()
+const adjustWrite = useIdempotentWrite('stock.adjust')
 const canAdjust = computed(() => (parseNumber(adjustForm.value.deltaKg) ?? 0) !== 0
   && adjustForm.value.reason.trim().length > 0)
 

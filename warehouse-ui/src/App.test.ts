@@ -51,4 +51,14 @@ describe('App', () => {
     expect(document.body.textContent).not.toContain("You don't have access to the warehouse.")
     expect(document.body.querySelector('[data-test="page"]')).toBeNull()
   })
+
+  it('forgets unanswered writes on sign-out', async () => {
+    sessionStorage.setItem('warehouse-ui.write.stock.adjust.s1', JSON.stringify({ key: 'k', body: '{}' }))
+    wrapper = await mountPage(App, [await router()])
+
+    document.body.querySelector<HTMLElement>('[data-test="sign-out"]')!.click()
+
+    expect(sessionStorage.getItem('warehouse-ui.write.stock.adjust.s1')).toBeNull()
+    expect(keycloak.logout).toHaveBeenCalled()
+  })
 })

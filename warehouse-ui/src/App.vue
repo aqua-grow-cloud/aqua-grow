@@ -31,7 +31,7 @@
           <v-list-item class="pa-4">
             <v-list-item-title class="text-body-2 text-white">{{ userName }}</v-list-item-title>
             <template #append>
-              <v-btn icon="mdi-logout" variant="text" size="small" color="grey" title="Sign out" @click="logout" />
+              <v-btn data-test="sign-out" icon="mdi-logout" variant="text" size="small" color="grey" title="Sign out" aria-label="Sign out" @click="logout" />
             </template>
           </v-list-item>
         </template>
@@ -86,6 +86,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 
+import { clearFrozenWrites } from '@/composables/useIdempotentWrite'
 import { authState, keycloak } from '@/plugins/keycloak'
 import { hasWarehouseAdmin } from '@/plugins/roles'
 import { useNotifyStore } from '@/stores/useNotifyStore'
@@ -113,6 +114,8 @@ function retrySignIn() {
 }
 
 function logout() {
+  // Unanswered writes are this user's: the next user starts clean
+  clearFrozenWrites()
   // Never the current URL: after login it carries the callback fragment, which Keycloak refuses as a redirect
   keycloak.logout({ redirectUri: `${window.location.origin}/` })
 }

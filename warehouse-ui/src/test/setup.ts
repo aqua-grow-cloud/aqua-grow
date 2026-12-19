@@ -1,4 +1,4 @@
-import { vi } from 'vitest'
+import { beforeEach, vi } from 'vitest'
 
 // Keycloak is never started in tests
 vi.mock('@/plugins/keycloak', () => ({
@@ -29,3 +29,8 @@ if (!('visualViewport' in globalThis)) {
   })
   Object.defineProperty(globalThis, 'visualViewport', { value: viewport, configurable: true })
 }
+
+// Frozen writes are kept in session storage; each test starts with a new session
+beforeEach(() => {
+  sessionStorage.clear()
+})

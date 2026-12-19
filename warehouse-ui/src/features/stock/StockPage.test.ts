@@ -143,6 +143,30 @@ describe('StockPage', () => {
     expect(sent[1]!.body).toBe(sent[0]!.body)
   })
 
+  it('brings an unanswered adjustment back after leaving the screen and coming back', async () => {
+    const answers: Answer[] = [NO_ANSWER, { body: { ...STOCK[0], onHandKg: 520 } }]
+    serve({ 'POST /api/operator/stock/adjustments': () => answers.shift()! })
+    wrapper = await mountPage(StockPage)
+    await openAdjust('s1')
+    await typeInto('Change (kg)', '20')
+    await typeInto('Reason', 'Recount')
+    find('[data-test="confirm-adjust"]')!.click()
+    await flushPromises()
+
+    wrapper.unmount()
+    wrapper = await mountPage(StockPage)
+    await openAdjust('s1')
+
+    expect(find('[data-test="confirm-adjust"]')!.textContent).toContain('Retry')
+    expect((dialogInput('Reason') as HTMLInputElement).value).toBe('Recount')
+    find('[data-test="confirm-adjust"]')!.click()
+    await flushPromises()
+    const sent = warehouse!.to('POST', '/api/operator/stock/adjustments')
+    expect(sent).toHaveLength(2)
+    expect(sent[1]!.headers['Idempotency-Key']).toBe(sent[0]!.headers['Idempotency-Key'])
+    expect(sent[1]!.body).toBe(sent[0]!.body)
+  })
+
   it("shows the warehouse's refusal of an adjustment", async () => {
     serve({
       'POST /api/operator/stock/adjustments': () =>

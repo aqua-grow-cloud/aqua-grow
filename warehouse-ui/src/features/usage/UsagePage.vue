@@ -39,7 +39,7 @@
           </tr>
         </thead>
         <tbody>
-          <tr v-if="!isLoading && pivot.companies.length === 0">
+          <tr v-if="!isLoading && !rangeError && pivot.companies.length === 0">
             <td :colspan="months.length + 2" class="text-center text-grey py-6">No feed issued in these months</td>
           </tr>
           <template v-for="company in pivot.companies" :key="company.companyId">
