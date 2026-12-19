@@ -174,6 +174,8 @@ public class BatchService {
 
                     // Update pond assignment
                     updatePondBatchId(seed.getPondId(), savedBatch.getId());
+                    // A new active seed reopens a finished batch
+                    events.publishEvent(new BatchSeedsChangedEvent(savedBatch));
 
                     log.info("Added fish seed to batch: {}, pond: {}", batchId, seed.getPondId());
                     return savedBatch;

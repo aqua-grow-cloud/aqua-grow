@@ -52,6 +52,7 @@ public class WarehouseClient {
             };
     private static final JsonMapper JSON = JsonMapper.builder().build();
     private static final Duration TOKEN_MARGIN = Duration.ofSeconds(30);
+    private static final java.util.function.Predicate<HttpStatusCode> UNAUTHORIZED = status -> status.value() == 401;
 
     private final WarehouseProperties properties;
     private final RestClient rest;
@@ -164,7 +165,7 @@ public class WarehouseClient {
                 .header(HttpHeaders.AUTHORIZATION, systemBearer())
                 .contentType(MediaType.APPLICATION_JSON)
                 .body(new WarehouseApi.CancelDrawRequest(companyId, idempotencyKey))
-                .retrieve().body(WarehouseApi.DrawResult.class));
+                .retrieve().onStatus(UNAUTHORIZED, this::dropSystemToken).body(WarehouseApi.DrawResult.class));
     }
 
     /** As the company's own return, under the same key. */
@@ -175,7 +176,7 @@ public class WarehouseClient {
                 .header("Idempotency-Key", idempotencyKey)
                 .contentType(MediaType.APPLICATION_JSON)
                 .body(new WarehouseApi.SystemReturnRequest(companyId, kg))
-                .retrieve().body(WarehouseApi.ReturnResult.class));
+                .retrieve().onStatus(UNAUTHORIZED, this::dropSystemToken).body(WarehouseApi.ReturnResult.class));
     }
 
     /** Closes a company's access when its batch has finished. Repeatable. */
@@ -184,7 +185,7 @@ public class WarehouseClient {
                 .header(HttpHeaders.AUTHORIZATION, systemBearer())
                 .contentType(MediaType.APPLICATION_JSON)
                 .body(new WarehouseApi.SystemCloseRequest(companyId))
-                .retrieve().body(WarehouseApi.Access.class));
+                .retrieve().onStatus(UNAUTHORIZED, this::dropSystemToken).body(WarehouseApi.Access.class));
     }
 
     // ---- Plumbing ----
@@ -275,6 +276,16 @@ public class WarehouseClient {
             }
             return "Bearer " + systemToken;
         }
+    }
+
+    /** The warehouse no longer accepts the api's token: forget it, so that the next call signs in again. */
+    private void dropSystemToken(org.springframework.http.HttpRequest request, ClientHttpResponse response) {
+        synchronized (systemLoginLock) {
+            systemToken = null;
+            systemTokenExpiresAt = Instant.MIN;
+        }
+        log.warn("The feed warehouse refused the api's own login; it will sign in again");
+        throw new WarehouseUnavailableException();
     }
 
     record TokenGrant(@JsonProperty("access_token") String accessToken, @JsonProperty("expires_in") long expiresIn) {

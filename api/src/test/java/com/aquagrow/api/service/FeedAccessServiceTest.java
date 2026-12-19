@@ -38,7 +38,11 @@ import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import tools.jackson.databind.json.JsonMapper;
 
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
+
 import java.math.BigDecimal;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.ArrayList;
@@ -65,7 +69,7 @@ import static org.mockito.Mockito.when;
 /** Access to warehouse feed, checked against a real database with the warehouse mocked. */
 @PostgresTest
 @Import({FeedAccessService.class, CompanyFeedStatusService.class, FeedAccessCloseJob.class, HarvestService.class,
-        FishStockBalanceService.class, FeedAccessServiceTest.Config.class})
+        BatchService.class, FishStockBalanceService.class, FeedAccessServiceTest.Config.class})
 @TestPropertySource(properties = "warehouse.url=http://warehouse.test")
 class FeedAccessServiceTest {
 
@@ -88,6 +92,8 @@ class FeedAccessServiceTest {
     @Autowired private FishTypeRepository fishTypeRepository;
     @Autowired private FishStockBalanceRepository balanceRepository;
     @Autowired private JdbcTemplate jdbcTemplate;
+    @Autowired private BatchService batchService;
+    @Autowired private PlatformTransactionManager transactionManager;
     @MockitoBean private WarehouseClient warehouse;
 
     private String northId;
@@ -101,6 +107,8 @@ class FeedAccessServiceTest {
         jdbcTemplate.execute("TRUNCATE feed_access_links, feed_company_statuses, harvest_logs, fish_stock_events, "
                 + "fish_stock_balances, fish_seeds, batches, ponds, fish_types CASCADE");
         properties.setUrl("http://warehouse.test");
+        properties.setConnectTimeout(Duration.ofSeconds(3));
+        properties.setReadTimeout(Duration.ofSeconds(10));
         signIn(TENANT, COMPANY);
         northId = pond("North");
         southId = pond("South");
@@ -151,6 +159,139 @@ class FeedAccessServiceTest {
         verify(warehouse, times(2)).requestAccess(eq("k-1"), bodies.capture());
         assertThat(bodies.getAllValues().get(1)).isEqualTo(bodies.getAllValues().get(0)).contains("Batch 7");
         assertThat(links.findAll()).hasSize(1);
+    }
+
+    @Test
+    void aLostAnswerIsReplayedWithTheApisOwnKeyWhenTheBrowserSendsANewOne() {
+        loseTheFirstAnswer();
+        assertThatThrownBy(() -> service.request("k-1", request(batchId)))
+                .isInstanceOf(WarehouseUnavailableException.class);
+
+        FeedAccessView view = service.request("k-2", request(batchId));
+
+        assertThat(view.id()).isEqualTo("a-k-1");
+        ArgumentCaptor<String> bodies = ArgumentCaptor.forClass(String.class);
+        verify(warehouse, times(2)).requestAccess(eq("k-1"), bodies.capture());
+        assertThat(bodies.getAllValues().get(1)).isEqualTo(bodies.getAllValues().get(0));
+        verify(warehouse, never()).requestAccess(eq("k-2"), anyString());
+        assertThat(links.findAll()).singleElement()
+                .satisfies(link -> assertThat(link.getAccessId()).isEqualTo("a-k-1"));
+    }
+
+    @Test
+    void aLostAnswerDoesNotStrandADifferentNewRequest() {
+        loseTheFirstAnswer();
+        assertThatThrownBy(() -> service.request("k-1", request(batchId)))
+                .isInstanceOf(WarehouseUnavailableException.class);
+        when(warehouse.requestAccess(eq("k-2"), anyString()))
+                .thenThrow(new BusinessException("This batch already has an open request for feed"));
+        FeedAccessRequest other = new FeedAccessRequest(batchId, List.of("Starter"), new BigDecimal("50"),
+                LocalDate.of(2026, 12, 20), LocalDate.of(2027, 3, 1));
+
+        // The warehouse decides about the new request, and the replayed one is known to api again
+        assertThatThrownBy(() -> service.request("k-2", other))
+                .hasMessage("This batch already has an open request for feed");
+        assertThat(links.findAll()).singleElement()
+                .satisfies(link -> assertThat(link.getAccessId()).isEqualTo("a-k-1"));
+    }
+
+    @Test
+    void theOverviewReplaysALostAnswer() {
+        loseTheFirstAnswer();
+        assertThatThrownBy(() -> service.request("k-1", request(batchId)))
+                .isInstanceOf(WarehouseUnavailableException.class);
+        when(warehouse.myAccesses()).thenReturn(List.of(access("a-k-1", "PENDING", batchId, TENANT)));
+
+        assertThat(service.overview(null).accesses()).extracting(FeedAccessView::id).containsExactly("a-k-1");
+
+        assertThat(links.findAll().getFirst().getAccessId()).isEqualTo("a-k-1");
+    }
+
+    @Test
+    void theTokenIsCollectedAfterReplayingALostAnswer() {
+        loseTheFirstAnswer();
+        assertThatThrownBy(() -> service.request("k-1", request(batchId)))
+                .isInstanceOf(WarehouseUnavailableException.class);
+        when(warehouse.collectToken("a-k-1")).thenReturn("tok-1");
+
+        assertThat(service.tokenFor(batchId)).isEqualTo("tok-1");
+    }
+
+    @Test
+    void aReplayTheWarehouseRefusesIsDropped() {
+        loseTheFirstAnswer();
+        assertThatThrownBy(() -> service.request("k-1", request(batchId)))
+                .isInstanceOf(WarehouseUnavailableException.class);
+        when(warehouse.requestAccess(eq("k-1"), anyString()))
+                .thenThrow(new BusinessException("Your company is suspended from the warehouse"));
+        when(warehouse.myAccesses()).thenReturn(List.of());
+
+        service.overview(null);
+
+        assertThat(links.findAll()).isEmpty();
+    }
+
+    @Test
+    void theTokenIsNotFetchedInsideATransaction() {
+        service.request("k-1", request(batchId));
+
+        assertThatThrownBy(() -> new TransactionTemplate(transactionManager)
+                .executeWithoutResult(status -> service.tokenFor(batchId)))
+                .isInstanceOf(IllegalStateException.class);
+        verify(warehouse, never()).collectToken(anyString());
+    }
+
+    @Test
+    void waitingForAnotherCallersTokenIsBounded() {
+        service.request("k-1", request(batchId));
+        properties.setConnectTimeout(Duration.ofMillis(100));
+        properties.setReadTimeout(Duration.ofMillis(200));
+        holdTheClaimElsewhere();
+
+        long started = System.nanoTime();
+        assertThatThrownBy(() -> service.tokenFor(batchId)).isInstanceOf(BusinessException.class)
+                .hasMessageContaining("still being collected");
+
+        assertThat(Duration.ofNanos(System.nanoTime() - started)).isLessThan(Duration.ofSeconds(5));
+        verify(warehouse, never()).collectToken(anyString());
+    }
+
+    @Test
+    void waitingStopsWhenTheAccessIsClosed() throws Exception {
+        service.request("k-1", request(batchId));
+        holdTheClaimElsewhere();
+        ExecutorService pool = Executors.newSingleThreadExecutor();
+        try {
+            long started = System.nanoTime();
+            Future<String> waiting = pool.submit(() -> {
+                signIn(TENANT, COMPANY);
+                try {
+                    return service.tokenFor(batchId);
+                } finally {
+                    TenantContext.clear();
+                }
+            });
+            Thread.sleep(500);
+            jdbcTemplate.update("UPDATE feed_access_links SET closed_at = now()");
+
+            assertThatThrownBy(() -> waiting.get(10, TimeUnit.SECONDS)).hasCauseInstanceOf(BusinessException.class)
+                    .hasMessageContaining("closed");
+            assertThat(Duration.ofNanos(System.nanoTime() - started)).isLessThan(Duration.ofSeconds(3));
+        } finally {
+            pool.shutdownNow();
+        }
+    }
+
+    @Test
+    void aNewSeedTakesBackTheCloseMark() {
+        service.request("k-1", request(batchId));
+        finalHarvest(southId, tilapiaId);
+        finalHarvest(northId, catfishId);
+        assertThat(links.findAll().getFirst().getCloseRequestedAt()).isNotNull();
+
+        batchService.addFishSeed(batchId, seed(northId, tilapiaId));
+
+        assertThat(links.findAll().getFirst().getCloseRequestedAt()).isNull();
     }
 
     @Test
@@ -397,6 +538,22 @@ class FeedAccessServiceTest {
         verify(warehouse).systemCloseAccess(COMPANY, "a-k-1");
         verify(warehouse).systemCloseAccess("tenant-2", "a-theirs");
         assertThat(TenantContext.getTenantId()).isNull();
+    }
+
+    private void loseTheFirstAnswer() {
+        AtomicInteger calls = new AtomicInteger();
+        when(warehouse.requestAccess(eq("k-1"), anyString())).thenAnswer(call -> {
+            if (calls.getAndIncrement() == 0) {
+                // The warehouse made the request, but its answer never arrived
+                throw new WarehouseUnavailableException();
+            }
+            return access("a-k-1", "PENDING", batchId, TENANT);
+        });
+    }
+
+    private void holdTheClaimElsewhere() {
+        jdbcTemplate.update("UPDATE feed_access_links SET token_claim = 'someone-else', "
+                + "token_claimed_until = now() + interval '1 hour'");
     }
 
     private String finalHarvest(String pondId, String fishTypeId) {

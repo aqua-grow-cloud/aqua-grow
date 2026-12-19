@@ -21,6 +21,11 @@ public interface FeedAccessLinkRepository extends JpaRepository<FeedAccessLink, 
 
     Optional<FeedAccessLink> findByTenantIdAndRequestKey(String tenantId, String requestKey);
 
+    /** Requests sent whose answer never arrived, oldest first. */
+    List<FeedAccessLink> findByTenantIdAndAccessIdIsNullOrderByCreatedAt(String tenantId);
+
+    List<FeedAccessLink> findByTenantIdAndBatchIdAndAccessIdIsNullOrderByCreatedAt(String tenantId, String batchId);
+
     List<FeedAccessLink> findByTenantIdAndAccessIdIn(String tenantId, List<String> accessIds);
 
     List<FeedAccessLink> findByTenantIdAndBatchIdAndClosedAtIsNull(String tenantId, String batchId);
@@ -34,9 +39,19 @@ public interface FeedAccessLinkRepository extends JpaRepository<FeedAccessLink, 
             + "AND l.accessId IS NOT NULL ORDER BY l.closeRequestedAt")
     List<FeedAccessLink> findDueForClosing();
 
+    /** Whether a token has been stored, and whether the access is closing or closed. */
+    interface TokenState {
+        String getFeedToken();
+
+        Instant getCloseRequestedAt();
+
+        Instant getClosedAt();
+    }
+
     /** Read straight from the database, past anything the persistence context holds. */
-    @Query("SELECT l.feedToken FROM FeedAccessLink l WHERE l.id = :id")
-    Optional<String> findTokenById(@Param("id") String id);
+    @Query("SELECT l.feedToken AS feedToken, l.closeRequestedAt AS closeRequestedAt, l.closedAt AS closedAt "
+            + "FROM FeedAccessLink l WHERE l.id = :id")
+    Optional<TokenState> findTokenState(@Param("id") String id);
 
     /**
      * Makes the caller the one who collects the token, unless there is a token already or another caller's claim

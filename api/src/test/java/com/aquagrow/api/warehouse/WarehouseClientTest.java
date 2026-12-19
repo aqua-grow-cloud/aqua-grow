@@ -166,6 +166,27 @@ class WarehouseClientTest {
     }
 
     @Test
+    void aRefusedSystemTokenIsDroppedAndFetchedAgain() {
+        server.expect(requestTo(TOKEN_URI))
+                .andRespond(withSuccess("{\"access_token\":\"old-jwt\",\"expires_in\":300}",
+                        MediaType.APPLICATION_JSON));
+        server.expect(requestTo(BASE + "/api/system/access/a1/close"))
+                .andExpect(header("Authorization", "Bearer old-jwt"))
+                .andRespond(withStatus(HttpStatus.UNAUTHORIZED));
+        server.expect(requestTo(TOKEN_URI))
+                .andRespond(withSuccess("{\"access_token\":\"new-jwt\",\"expires_in\":300}",
+                        MediaType.APPLICATION_JSON));
+        server.expect(requestTo(BASE + "/api/system/access/a1/close"))
+                .andExpect(header("Authorization", "Bearer new-jwt"))
+                .andRespond(withSuccess(accessJson("a1", "CLOSED"), MediaType.APPLICATION_JSON));
+
+        assertThatThrownBy(() -> client.systemCloseAccess("c1", "a1"))
+                .isInstanceOf(WarehouseUnavailableException.class);
+        assertThat(client.systemCloseAccess("c1", "a1").status()).isEqualTo("CLOSED");
+        server.verify();
+    }
+
+    @Test
     void aFailedSystemLoginIsReportedAsUnavailable() {
         server.expect(requestTo(TOKEN_URI)).andRespond(withStatus(HttpStatus.UNAUTHORIZED)
                 .contentType(MediaType.APPLICATION_JSON).body("{\"error\":\"invalid_client\"}"));

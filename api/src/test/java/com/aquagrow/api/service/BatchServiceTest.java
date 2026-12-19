@@ -408,6 +408,8 @@ class BatchServiceTest {
         assertThat(newSeed.getTenantId()).isEqualTo(TEST_TENANT_ID);
         assertThat(newSeed.getStatus()).isEqualTo("Active");
         verify(fishStockEventRepository).save(any(FishStockEvent.class));
+        // A new active seed reopens a finished batch, so its warehouse access must not be closed
+        verify(events).publishEvent(any(BatchSeedsChangedEvent.class));
     }
 
     // ========== UPDATE STATUS TESTS ==========

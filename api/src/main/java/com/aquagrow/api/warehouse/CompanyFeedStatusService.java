@@ -3,6 +3,7 @@ package com.aquagrow.api.warehouse;
 import com.aquagrow.api.exception.BusinessException;
 import com.aquagrow.api.repository.FeedCompanyStatusRepository;
 import com.aquagrow.api.security.TenantContext;
+import jakarta.persistence.EntityManagerFactory;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -16,7 +17,8 @@ import java.util.UUID;
  * for {@code warehouse.status-cache-ttl}; when it cannot be reached the last answer stands, and an account it has
  * never answered for is not switched on. A failed check is not repeated until the cache time has passed either.
  * <p>
- * Not transactional: the warehouse is asked with no database transaction open. Call it outside one.
+ * Not transactional: the warehouse is asked with no database transaction open. Call it outside one, from a path
+ * listed in {@link WarehousePaths}; it refuses otherwise.
  */
 @Service
 @RequiredArgsConstructor
@@ -31,6 +33,7 @@ public class CompanyFeedStatusService {
     private final FeedCompanyStatusRepository statuses;
     private final WarehouseClient warehouse;
     private final WarehouseProperties properties;
+    private final EntityManagerFactory entityManagerFactory;
 
     /**
      * @param status    the last known status, or null if the warehouse has never answered for this account
@@ -60,6 +63,7 @@ public class CompanyFeedStatusService {
         if (!properties.isConfigured() || tenantId == null) {
             return Status.UNKNOWN;
         }
+        WarehouseCalls.requireNoOpenSession(entityManagerFactory);
         Instant now = Instant.now();
         Optional<FeedCompanyStatusRepository.Snapshot> cached = statuses.findSnapshot(tenantId);
         if (cached.isPresent() && cached.get().getCheckedAt().plus(properties.getStatusCacheTtl()).isAfter(now)) {

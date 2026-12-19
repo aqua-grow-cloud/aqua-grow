@@ -16,7 +16,9 @@ import com.aquagrow.api.security.TenantContext;
 import com.aquagrow.api.warehouse.CompanyFeedStatusService;
 import com.aquagrow.api.warehouse.WarehouseApi;
 import com.aquagrow.api.warehouse.WarehouseClient;
+import com.aquagrow.api.warehouse.WarehouseCalls;
 import com.aquagrow.api.warehouse.WarehouseProperties;
+import jakarta.persistence.EntityManagerFactory;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.context.event.EventListener;
 import org.springframework.dao.DataIntegrityViolationException;
@@ -28,6 +30,7 @@ import tools.jackson.databind.json.JsonMapper;
 
 import java.time.Duration;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -49,6 +52,7 @@ public class FeedAccessService {
     private static final Set<String> FINISHED_SEED = Set.of("harvested", "completed");
     private static final JsonMapper JSON = JsonMapper.builder().build();
     private static final Duration TOKEN_POLL = Duration.ofMillis(200);
+    private static final Duration TOKEN_WAIT_MARGIN = Duration.ofSeconds(2);
 
     private final FeedAccessLinkRepository links;
     private final BatchRepository batches;
@@ -57,10 +61,12 @@ public class FeedAccessService {
     private final WarehouseProperties properties;
     private final CompanyFeedStatusService companyStatus;
     private final TransactionTemplate tx;
+    private final EntityManagerFactory entityManagerFactory;
 
     public FeedAccessService(FeedAccessLinkRepository links, BatchRepository batches, PondRepository ponds,
                              WarehouseClient warehouse, WarehouseProperties properties,
-                             CompanyFeedStatusService companyStatus, PlatformTransactionManager transactionManager) {
+                             CompanyFeedStatusService companyStatus, PlatformTransactionManager transactionManager,
+                             EntityManagerFactory entityManagerFactory) {
         this.links = links;
         this.batches = batches;
         this.ponds = ponds;
@@ -68,13 +74,12 @@ public class FeedAccessService {
         this.properties = properties;
         this.companyStatus = companyStatus;
         this.tx = new TransactionTemplate(transactionManager);
+        this.entityManagerFactory = entityManagerFactory;
     }
 
     /** Whether every seed of the batch is harvested or completed. A batch without seeds has not finished. */
     public static boolean isFinished(Batch batch) {
-        List<FishSeed> seeds = batch.getFishSeeds();
-        return seeds != null && !seeds.isEmpty() && seeds.stream()
-                .allMatch(seed -> seed.getStatus() != null && FINISHED_SEED.contains(seed.getStatus().toLowerCase()));
+        return "Completed".equals(batch.getStatus());
     }
 
     // ---- Reading ----
@@ -88,6 +93,7 @@ public class FeedAccessService {
         if (!properties.isConfigured()) {
             return new FeedAccessOverview(false, false, null, false, false, List.of(), List.of());
         }
+        WarehouseCalls.requireNoOpenSession(entityManagerFactory);
         String tenantId = requireTenant();
         CompanyFeedStatusService.Status status = companyStatus.current();
         boolean enrolled = status.status() != null && !CompanyFeedStatusService.NOT_ENROLLED.equals(status.status());
@@ -98,6 +104,8 @@ public class FeedAccessService {
         List<WarehouseApi.Availability> availability;
         List<WarehouseApi.Access> accesses;
         try {
+            // Requests whose answer was lost are asked again, so that they show and can be drawn on
+            replayUnanswered(tenantId, null, null);
             availability = status.mayRequest() ? warehouse.availability() : List.of();
             accesses = warehouse.myAccesses().stream()
                     .filter(access -> tenantId.equals(access.accountId()))
@@ -129,7 +137,16 @@ public class FeedAccessService {
         if (!StringUtils.hasText(idempotencyKey) || idempotencyKey.length() > 255) {
             throw new BusinessException("An Idempotency-Key header of up to 255 characters is needed");
         }
+        WarehouseCalls.requireNoOpenSession(entityManagerFactory);
         String tenantId = requireTenant();
+        // A request of this batch whose answer was lost, asked again under api's own key. If it asked for the same,
+        // it is the answer: the browser just did not get it the first time.
+        for (Replayed replayed : replayUnanswered(tenantId, request.batchId(), idempotencyKey)) {
+            if (sameRequest(JSON.readValue(replayed.link().getRequestBody(), WarehouseApi.AccessRequest.class),
+                    request)) {
+                return view(replayed.access(), replayed.link());
+            }
+        }
         FeedAccessLink link;
         try {
             link = tx.execute(status -> prepare(tenantId, idempotencyKey, request));
@@ -145,17 +162,60 @@ public class FeedAccessService {
         } catch (WarehouseUnavailableException e) {
             throw e;
         } catch (BusinessException refused) {
-            tx.executeWithoutResult(status -> links.findById(linkId)
-                    .filter(stored -> stored.getAccessId() == null)
-                    .ifPresent(links::delete));
+            dropUnanswered(linkId);
             throw refused;
         }
-        FeedAccessLink answered = tx.execute(status -> {
+        return view(access, answered(linkId, access));
+    }
+
+    private FeedAccessLink answered(String linkId, WarehouseApi.Access access) {
+        return tx.execute(status -> {
             FeedAccessLink stored = links.findById(linkId).orElseThrow();
             stored.setAccessId(access.id());
             return links.save(stored);
         });
-        return view(access, answered);
+    }
+
+    private record Replayed(FeedAccessLink link, WarehouseApi.Access access) {
+    }
+
+    /**
+     * Sends again, under api's own key and with the very same bytes, each request whose answer never arrived, and
+     * stores the warehouse's id for it. A refusal drops the request, as the warehouse does not keep it either.
+     *
+     * @param batchId only this batch's, or every batch's if null
+     * @param skipKey a key the caller is about to send itself
+     * @throws WarehouseUnavailableException if the warehouse cannot be reached
+     */
+    private List<Replayed> replayUnanswered(String tenantId, String batchId, String skipKey) {
+        List<FeedAccessLink> unanswered = batchId == null
+                ? links.findByTenantIdAndAccessIdIsNullOrderByCreatedAt(tenantId)
+                : links.findByTenantIdAndBatchIdAndAccessIdIsNullOrderByCreatedAt(tenantId, batchId);
+        List<Replayed> replayed = new ArrayList<>();
+        for (FeedAccessLink link : unanswered) {
+            if (link.getRequestKey().equals(skipKey)) {
+                continue;
+            }
+            WarehouseApi.Access access;
+            try {
+                access = warehouse.requestAccess(link.getRequestKey(), link.getRequestBody());
+            } catch (WarehouseUnavailableException e) {
+                throw e;
+            } catch (BusinessException refused) {
+                log.info("A lost request for feed of batch {} was refused when asked again: {}", link.getBatchId(),
+                        refused.getMessage());
+                dropUnanswered(link.getId());
+                continue;
+            }
+            replayed.add(new Replayed(answered(link.getId(), access), access));
+        }
+        return replayed;
+    }
+
+    private void dropUnanswered(String linkId) {
+        tx.executeWithoutResult(status -> links.findById(linkId)
+                .filter(stored -> stored.getAccessId() == null)
+                .ifPresent(links::delete));
     }
 
     private FeedAccessLink prepare(String tenantId, String key, FeedAccessRequest request) {
@@ -224,26 +284,30 @@ public class FeedAccessService {
         if (!properties.isConfigured()) {
             throw new BusinessException("The feed warehouse is not in use");
         }
+        WarehouseCalls.requireNoOpenSession(entityManagerFactory);
         String tenantId = requireTenant();
+        replayUnanswered(tenantId, batchId, null);
         FeedAccessLink link = links.findFirstByTenantIdAndBatchIdAndAccessIdIsNotNullOrderByCreatedAtDesc(
                         tenantId, batchId)
                 .orElseThrow(() -> new BusinessException("This batch has no access to warehouse feed. "
                         + "Request feed access first."));
-        if (link.getCloseRequestedAt() != null || link.getClosedAt() != null) {
-            throw new BusinessException("This batch's access to warehouse feed is closed");
-        }
         String linkId = link.getId();
         Duration callTime = properties.getConnectTimeout().plus(properties.getReadTimeout());
-        Instant giveUpAt = Instant.now().plus(callTime).plus(callTime);
+        // Whoever holds the claim is done within one call, so waiting longer than that cannot help
+        Instant giveUpAt = Instant.now().plus(callTime).plus(TOKEN_WAIT_MARGIN);
         while (true) {
-            String token = links.findTokenById(linkId).orElse(null);
-            if (token != null) {
-                return token;
+            FeedAccessLinkRepository.TokenState state = links.findTokenState(linkId)
+                    .orElseThrow(() -> new BusinessException("This batch has no access to warehouse feed"));
+            if (state.getCloseRequestedAt() != null || state.getClosedAt() != null) {
+                throw new BusinessException("This batch's access to warehouse feed is closed");
+            }
+            if (state.getFeedToken() != null) {
+                return state.getFeedToken();
             }
             Instant now = Instant.now();
             String claim = UUID.randomUUID().toString();
             // Longer than the call can take, so that the claim cannot run out while the call is still going
-            if (links.claimToken(linkId, claim, now, now.plus(callTime).plusSeconds(5)) == 1) {
+            if (links.claimToken(linkId, claim, now, now.plus(callTime).plus(TOKEN_WAIT_MARGIN)) == 1) {
                 String collected;
                 try {
                     collected = warehouse.collectToken(link.getAccessId());
@@ -255,11 +319,11 @@ public class FeedAccessService {
                     log.info("A feed token was collected for access {} of batch {}", link.getAccessId(), batchId);
                     return collected;
                 }
-            } else if (now.isAfter(giveUpAt)) {
-                throw new BusinessException("The feed token is still being collected. Try again.");
-            } else {
-                pause();
             }
+            if (Instant.now().isAfter(giveUpAt)) {
+                throw new BusinessException("The feed token is still being collected. Try again.");
+            }
+            pause();
         }
     }
 
@@ -310,6 +374,7 @@ public class FeedAccessService {
         if (!properties.isConfigured()) {
             return 0;
         }
+        WarehouseCalls.requireNoOpenSession(entityManagerFactory);
         String outer = TenantContext.getTenantId();
         String outerParent = TenantContext.getParentTenantId();
         TenantContext.clear();
