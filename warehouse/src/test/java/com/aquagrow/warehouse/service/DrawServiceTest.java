@@ -553,6 +553,25 @@ class DrawServiceTest {
     }
 
     @Test
+    void aRestoredIssueThatWasPartlyReturnedRefillsOnlyWhatTheRestoreTookFromTheReservation() {
+        receive("Starter", 50);
+        price("Starter", "3.00");
+        DrawResult first = keyedDraw(C1, "k-1", request(access1, "Grower", line(TODAY, 80))); // 60 reserved + 20
+        String replaced = first.issues().get(0).issueId();
+        returnKg(C1, replaced, kg(30));                    // 20 to shared, 10 to the reservation
+        keyedDraw(C1, "k-2", new DrawRequest(access1.getId(), "Starter", List.of(line(TODAY, 10)), List.of(replaced)));
+        as(OPERATOR, () -> reservations.setReservation("c1", "Grower", kg(0)));
+
+        cancel("c1", "k-2");                              // all 50 from unreserved stock
+
+        assertThat(reservation("c1")).isEqualByComparingTo(kg(0));
+        assertThat(onHand("Grower")).isEqualByComparingTo(kg(50));
+        returnKg(C1, replaced, kg(50));
+        assertThat(reservation("c1")).isEqualByComparingTo(kg(0));
+        assertThat(onHand("Grower")).isEqualByComparingTo(kg(100));
+    }
+
+    @Test
     void aCancelTakesFromTheReservationWhatUnreservedStockCannotCover() {
         DrawResult first = keyedDraw(C1, "k-1", request(access1, "Grower", line(TODAY, 80))); // 60 reserved + 20
         String replaced = first.issues().get(0).issueId();

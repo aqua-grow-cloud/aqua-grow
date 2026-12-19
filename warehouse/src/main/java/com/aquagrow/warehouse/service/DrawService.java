@@ -326,7 +326,9 @@ public class DrawService {
         if (shortOfShared.signum() > 0) {
             fromReserved = fromReserved.add(shortOfShared);
         }
-        issue.setFromReservedKg(issue.getFromReservedKg().add(fromReserved.subtract(wasReserved)));
+        // What remains of the issue is exactly the kg restored now, so its reserved part is what was taken now.
+        // Earlier returns then count as shared, which keeps later returns from refilling the reservation with more.
+        issue.setFromReservedKg(fromReserved);
         issue.setReturnedKg(returnedBefore);
         issue.setReplacedByDrawId(null);
         issue.setReplacedKg(null);
