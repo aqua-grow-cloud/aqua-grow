@@ -1,0 +1,416 @@
+<template>
+  <v-container fluid>
+    <PageHeader title="Feed orders">
+      <template #actions>
+        <v-btn
+          variant="outlined"
+          color="secondary"
+          prepend-icon="mdi-export"
+          size="small"
+          class="mr-2"
+          @click="exportUnpaidSummary"
+        >
+          Send unpaid summary
+        </v-btn>
+        <v-btn
+          data-test="place-order"
+          color="primary"
+          variant="flat"
+          prepend-icon="mdi-plus"
+          size="small"
+          class="text-capitalize font-weight-bold"
+          @click="openCreate"
+        >
+          Place order
+        </v-btn>
+      </template>
+    </PageHeader>
+
+    <v-alert v-if="loadError" type="error" variant="tonal" class="mb-4">{{ loadError }}</v-alert>
+
+    <v-card variant="outlined" class="rounded-lg mt-4">
+      <v-progress-linear v-if="isLoading" indeterminate color="primary" />
+      <v-table density="comfortable">
+        <thead>
+          <tr>
+            <th>Order date</th>
+            <th>Confirmed</th>
+            <th>Received</th>
+            <th>Feed type</th>
+            <th class="text-right">kg</th>
+            <th class="text-right">Price per kg</th>
+            <th>Supplier</th>
+            <th>Status</th>
+            <th>Payment</th>
+            <th class="text-right">Actions</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr v-if="!isLoading && orders.length === 0">
+            <td colspan="10" class="text-center text-grey py-6">No orders</td>
+          </tr>
+          <tr v-for="item in orders" :key="item.id">
+            <td class="text-no-wrap">{{ formatDateTime(item.orderDate) }}</td>
+            <td class="text-no-wrap">{{ formatDateTime(item.confirmationDate) }}</td>
+            <td class="text-no-wrap">{{ formatDateTime(item.receivedDate) }}</td>
+            <td>{{ item.feedType }}</td>
+            <td class="text-right">{{ formatKg(item.quantity) }}</td>
+            <td class="text-right">{{ formatMoney(item.pricePerKg) }}</td>
+            <td>{{ supplierName(item.supplierId) }}</td>
+            <td><v-chip :color="statusColor(item.status)" size="small" label>{{ item.status }}</v-chip></td>
+            <td style="min-width: 130px">
+              <v-select
+                :model-value="item.paymentStatus"
+                :items="PAYMENT_STATUSES"
+                density="compact"
+                variant="plain"
+                hide-details
+                :disabled="paymentAction.pending.value"
+                @update:model-value="(status: PaymentStatus) => setPayment(item, status)"
+              >
+                <template #selection="{ item: selected }">
+                  <span :class="`text-caption font-weight-bold text-${paymentColor(selected.value)}`">
+                    {{ selected.value }}
+                  </span>
+                </template>
+              </v-select>
+            </td>
+            <td class="text-right text-no-wrap">
+              <template v-if="item.status === 'PENDING'">
+                <v-btn icon size="small" variant="text" color="success" title="WhatsApp message" @click="showMessage(item)">
+                  <v-icon>mdi-whatsapp</v-icon>
+                </v-btn>
+                <v-btn
+                  :data-test="`confirm-${item.id}`"
+                  icon
+                  size="small"
+                  variant="text"
+                  color="primary"
+                  title="Confirm order"
+                  :disabled="confirmAction.pending.value"
+                  @click="confirmOrder(item)"
+                >
+                  <v-icon>mdi-check-circle-outline</v-icon>
+                </v-btn>
+              </template>
+              <v-btn
+                v-if="item.status === 'CONFIRMED'"
+                :data-test="`receive-${item.id}`"
+                icon
+                size="small"
+                variant="text"
+                color="indigo"
+                title="Mark received (adds to stock)"
+                :loading="receiving.has(item.id)"
+                :disabled="receiving.has(item.id)"
+                @click="receive(item)"
+              >
+                <v-icon>mdi-package-variant-closed</v-icon>
+              </v-btn>
+              <v-btn
+                v-if="item.status === 'PENDING' || item.status === 'CONFIRMED'"
+                :data-test="`cancel-${item.id}`"
+                icon
+                size="small"
+                variant="text"
+                color="error"
+                title="Cancel order"
+                :disabled="cancelAction.pending.value"
+                @click="cancel(item)"
+              >
+                <v-icon>mdi-close</v-icon>
+              </v-btn>
+            </td>
+          </tr>
+        </tbody>
+      </v-table>
+    </v-card>
+
+    <!-- Placing an order takes an Idempotency-Key, made when the dialog opens -->
+    <v-dialog v-model="createDialog" max-width="500" :persistent="createWrite.pending.value">
+      <v-card>
+        <v-card-title>Place order</v-card-title>
+        <v-card-text>
+          <v-alert v-if="createWrite.frozen.value" type="warning" variant="tonal" density="compact" class="mb-4">
+            The warehouse did not answer, so the order may have been placed. Retry sends the same request and cannot
+            place it twice.
+          </v-alert>
+          <v-select
+            v-model="form.supplierId"
+            :items="suppliers"
+            item-title="name"
+            item-value="id"
+            label="Supplier"
+            :disabled="createWrite.frozen.value"
+            variant="outlined"
+            density="compact"
+          />
+          <v-combobox
+            v-model="form.feedType"
+            :items="feedTypes"
+            label="Feed type"
+            :disabled="createWrite.frozen.value"
+            variant="outlined"
+            density="compact"
+          />
+          <v-text-field
+            v-model="form.quantity"
+            label="Quantity (kg)"
+            type="number"
+            min="0"
+            :disabled="createWrite.frozen.value"
+            variant="outlined"
+            density="compact"
+          />
+          <v-text-field
+            v-model="form.pricePerKg"
+            label="Price per kg"
+            type="number"
+            min="0"
+            :disabled="createWrite.frozen.value"
+            variant="outlined"
+            density="compact"
+          />
+          <v-textarea
+            v-model="form.notes"
+            label="Notes"
+            rows="2"
+            :disabled="createWrite.frozen.value"
+            variant="outlined"
+            density="compact"
+          />
+        </v-card-text>
+        <v-card-actions>
+          <v-spacer />
+          <v-btn variant="text" :disabled="createWrite.pending.value" @click="createDialog = false">Cancel</v-btn>
+          <v-btn
+            data-test="confirm-order"
+            color="primary"
+            variant="flat"
+            :loading="createWrite.pending.value"
+            :disabled="createWrite.pending.value || (!createWrite.frozen.value && !canCreate)"
+            @click="submitOrder"
+          >
+            {{ createWrite.frozen.value ? 'Retry' : 'Place order' }}
+          </v-btn>
+        </v-card-actions>
+      </v-card>
+    </v-dialog>
+
+    <OrderMessageDialog v-model="messageDialog" :order-id="messageOrderId" />
+  </v-container>
+</template>
+
+<script setup lang="ts">
+import { computed, ref } from 'vue'
+
+import { errorMessage } from '@/api/client'
+import { formatDateTime, formatKg, formatMoney, parseNumber } from '@/api/format'
+import type { PaymentStatus, PurchaseOrder } from '@/api/types'
+import PageHeader from '@/components/PageHeader.vue'
+import { useApiAction } from '@/composables/useApiAction'
+import { useIdempotentWrite } from '@/composables/useIdempotentWrite'
+import { useStock } from '@/features/stock/api/stockApi'
+import { useSuppliers } from '@/features/suppliers/api/suppliersApi'
+import { useNotifyStore } from '@/stores/useNotifyStore'
+import {
+  cancelOrder,
+  confirmOrder as confirmOrderRequest,
+  createOrder,
+  receiveOrder,
+  updatePayment,
+  useOrders,
+  useRefreshOrders,
+} from './api/ordersApi'
+import OrderMessageDialog from './components/OrderMessageDialog.vue'
+
+const PAYMENT_STATUSES: PaymentStatus[] = ['UNPAID', 'PAID', 'PARTIAL']
+
+const notifyStore = useNotifyStore()
+
+const { data: orderData, isLoading, error } = useOrders()
+const { data: supplierData } = useSuppliers()
+const { data: stock } = useStock()
+const refresh = useRefreshOrders()
+
+const orders = computed(() => [...(orderData.value ?? [])]
+  .sort((a, b) => b.orderDate.localeCompare(a.orderDate)))
+const suppliers = computed(() => supplierData.value ?? [])
+const loadError = computed(() => (error.value ? errorMessage(error.value) : null))
+
+const feedTypes = computed(() => [...new Set([
+  ...(stock.value ?? []).map((item) => item.feedType),
+  ...suppliers.value.flatMap((supplier) => supplier.feedTypes),
+])])
+
+function supplierName(id: string): string {
+  return suppliers.value.find((supplier) => supplier.id === id)?.name ?? id
+}
+
+function statusColor(status: string): string {
+  switch (status) {
+    case 'PENDING': return 'warning'
+    case 'CONFIRMED': return 'info'
+    case 'RECEIVED': return 'success'
+    case 'CANCELLED': return 'error'
+    default: return 'grey'
+  }
+}
+
+function paymentColor(status: string): string {
+  switch (status) {
+    case 'UNPAID': return 'error'
+    case 'PAID': return 'success'
+    case 'PARTIAL': return 'warning'
+    default: return 'grey'
+  }
+}
+
+// --- Place order ---
+
+const createDialog = ref(false)
+const createWrite = useIdempotentWrite()
+const form = ref({
+  supplierId: null as string | null,
+  feedType: null as string | null,
+  quantity: '' as string | number,
+  pricePerKg: '' as string | number,
+  notes: '',
+})
+const canCreate = computed(() => Boolean(form.value.supplierId) && Boolean(form.value.feedType?.trim())
+  && (parseNumber(form.value.quantity) ?? 0) > 0 && (parseNumber(form.value.pricePerKg) ?? -1) >= 0)
+
+function openCreate() {
+  form.value = {
+    supplierId: suppliers.value.length === 1 ? suppliers.value[0]!.id : null,
+    feedType: null,
+    quantity: '',
+    pricePerKg: '',
+    notes: '',
+  }
+  createWrite.begin()
+  createDialog.value = true
+}
+
+async function submitOrder() {
+  const quantity = parseNumber(form.value.quantity)
+  const pricePerKg = parseNumber(form.value.pricePerKg)
+  if (!createWrite.frozen.value && (!form.value.supplierId || !form.value.feedType || quantity === null
+    || pricePerKg === null)) {
+    return
+  }
+  try {
+    const result = await createWrite.send({
+      supplierId: form.value.supplierId,
+      feedType: form.value.feedType?.trim(),
+      quantity,
+      pricePerKg,
+      notes: form.value.notes.trim() || null,
+    }, createOrder)
+    if (result) {
+      notifyStore.notify('Order placed')
+      createDialog.value = false
+      await refresh()
+    }
+  } catch (failure) {
+    notifyStore.notify(errorMessage(failure), 'error')
+  }
+}
+
+// --- Order steps ---
+
+const confirmAction = useApiAction(confirmOrderRequest, { successMessage: 'Order confirmed' })
+const cancelAction = useApiAction(cancelOrder, { successMessage: 'Order cancelled' })
+const paymentAction = useApiAction(updatePayment, { successMessage: 'Payment status saved' })
+
+async function confirmOrder(item: PurchaseOrder) {
+  if (confirmAction.pending.value || !confirm('Confirm that the supplier has accepted this order?')) {
+    return
+  }
+  if (await confirmAction.execute(item.id)) {
+    await refresh()
+  }
+}
+
+async function cancel(item: PurchaseOrder) {
+  if (cancelAction.pending.value || !confirm('Cancel this order? It stays in the list as cancelled.')) {
+    return
+  }
+  if (await cancelAction.execute(item.id)) {
+    await refresh()
+  }
+}
+
+async function setPayment(item: PurchaseOrder, status: PaymentStatus) {
+  if (await paymentAction.execute(item.id, status)) {
+    await refresh()
+  }
+}
+
+/**
+ * Receiving adds the delivery to stock, so it takes an Idempotency-Key. Each order keeps its key until the receipt
+ * succeeds: a retry after no answer repeats it, and cannot add the delivery twice.
+ */
+const receiveKeys = new Map<string, string>()
+const receiving = ref(new Set<string>())
+
+async function receive(item: PurchaseOrder) {
+  if (receiving.value.has(item.id) || !confirm('Mark this order as received? Its feed is added to stock.')) {
+    return
+  }
+  const key = receiveKeys.get(item.id) ?? crypto.randomUUID()
+  receiveKeys.set(item.id, key)
+  receiving.value = new Set(receiving.value).add(item.id)
+  try {
+    await receiveOrder(key, item.id)
+    receiveKeys.delete(item.id)
+    notifyStore.notify('Order received; stock updated')
+    await refresh()
+  } catch (failure) {
+    notifyStore.notify(errorMessage(failure), 'error')
+  } finally {
+    const next = new Set(receiving.value)
+    next.delete(item.id)
+    receiving.value = next
+  }
+}
+
+// --- WhatsApp ---
+
+const messageDialog = ref(false)
+const messageOrderId = ref<string | null>(null)
+
+function showMessage(item: PurchaseOrder) {
+  messageOrderId.value = item.id
+  messageDialog.value = true
+}
+
+function exportUnpaidSummary() {
+  const unpaid = new Map<string, PurchaseOrder[]>()
+  for (const item of orders.value) {
+    if (item.paymentStatus !== 'PAID' && item.status !== 'CANCELLED') {
+      unpaid.set(item.supplierId, [...(unpaid.get(item.supplierId) ?? []), item])
+    }
+  }
+  if (unpaid.size === 0) {
+    notifyStore.notify('No unpaid orders')
+    return
+  }
+  for (const [supplierId, supplierOrders] of unpaid) {
+    const supplier = suppliers.value.find((candidate) => candidate.id === supplierId)
+    const phone = supplier?.whatsappNumber || supplier?.phone
+    const name = supplierName(supplierId)
+    if (!phone) {
+      notifyStore.notify(`${name} has no phone number`, 'error')
+      continue
+    }
+    const lines = supplierOrders.map((o) => `- ${o.feedType}: ${formatKg(o.quantity)} kg (${formatDateTime(o.orderDate)})`)
+    const totalKg = supplierOrders.reduce((total, o) => total + o.quantity, 0)
+    const summary = `*Unpaid Orders Summary - ${name}*\n\n${lines.join('\n')}\n\n*Total Pending:* ${formatKg(totalKg)} kg`
+    if (confirm(`Send unpaid summary to ${name} (${phone})?`)) {
+      const number = phone.replace(/\+/g, '').replace(/\s/g, '')
+      window.open(`https://web.whatsapp.com/send?phone=${number}&text=${encodeURIComponent(summary)}`, '_blank')
+    }
+  }
+}
+</script>
