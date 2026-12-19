@@ -1,0 +1,130 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<databaseChangeLog
+        xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+        xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog
+        http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-latest.xsd">
+
+    <changeSet id="warehouse-07-issues" author="aquagrow">
+        <!-- Stock held for one company. A company record: tenant_id is the company. Changed only under the
+             stock item's row lock. -->
+        <createTable schemaName="warehouse" tableName="reservations">
+            <column name="id" type="varchar(36)">
+                <constraints nullable="false" primaryKey="true" primaryKeyName="pk_reservations"/>
+            </column>
+            <column name="tenant_id" type="varchar(255)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="stock_item_id" type="varchar(36)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="reserved_kg" type="numeric(14,3)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="version" type="bigint">
+                <constraints nullable="false"/>
+            </column>
+        </createTable>
+        <addForeignKeyConstraint constraintName="fk_reservations_item"
+                                 baseTableSchemaName="warehouse" baseTableName="reservations" baseColumnNames="stock_item_id"
+                                 referencedTableSchemaName="warehouse" referencedTableName="stock_items"
+                                 referencedColumnNames="id"/>
+        <addUniqueConstraint schemaName="warehouse" tableName="reservations" columnNames="tenant_id, stock_item_id"
+                             constraintName="uq_reservations_company_item"/>
+        <sql>ALTER TABLE warehouse.reservations
+            ADD CONSTRAINT ck_reservations_kg CHECK (reserved_kg &gt;= 0)</sql>
+
+        <!-- Feed issued to a company under an access. A company record: tenant_id is the company. Changed only
+             under its access's row lock. -->
+        <createTable schemaName="warehouse" tableName="feed_issues">
+            <column name="id" type="varchar(36)">
+                <constraints nullable="false" primaryKey="true" primaryKeyName="pk_feed_issues"/>
+            </column>
+            <column name="tenant_id" type="varchar(255)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="account_id" type="varchar(255)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="access_id" type="varchar(36)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="batch_id" type="varchar(255)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="batch_name" type="varchar(255)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="pond_names" type="text[]">
+                <constraints nullable="false"/>
+            </column>
+            <column name="stock_item_id" type="varchar(36)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="feed_type" type="varchar(255)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="feeding_date" type="date">
+                <constraints nullable="false"/>
+            </column>
+            <column name="kg" type="numeric(14,3)">
+                <constraints nullable="false"/>
+            </column>
+            <!-- The part of kg that came out of the company's reservation; returns refill it last -->
+            <column name="from_reserved_kg" type="numeric(14,3)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="returned_kg" type="numeric(14,3)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="price_per_kg" type="numeric(12,2)">
+                <constraints nullable="false"/>
+            </column>
+            <!-- The draw that made it; one draw makes an issue per line -->
+            <column name="draw_id" type="varchar(36)">
+                <constraints nullable="false"/>
+            </column>
+            <!-- The draw that replaced it, and the kg that draw returned, so that cancelling the draw restores it -->
+            <column name="replaced_by_draw_id" type="varchar(36)"/>
+            <column name="replaced_kg" type="numeric(14,3)"/>
+            <column name="created_at" type="timestamp with time zone">
+                <constraints nullable="false"/>
+            </column>
+            <column name="version" type="bigint">
+                <constraints nullable="false"/>
+            </column>
+        </createTable>
+        <addForeignKeyConstraint constraintName="fk_feed_issues_access"
+                                 baseTableSchemaName="warehouse" baseTableName="feed_issues" baseColumnNames="access_id"
+                                 referencedTableSchemaName="warehouse" referencedTableName="feed_access"
+                                 referencedColumnNames="id"/>
+        <addForeignKeyConstraint constraintName="fk_feed_issues_item"
+                                 baseTableSchemaName="warehouse" baseTableName="feed_issues" baseColumnNames="stock_item_id"
+                                 referencedTableSchemaName="warehouse" referencedTableName="stock_items"
+                                 referencedColumnNames="id"/>
+        <sql>ALTER TABLE warehouse.feed_issues
+            ADD CONSTRAINT ck_feed_issues_kg CHECK (kg &gt; 0
+                AND from_reserved_kg &gt;= 0 AND from_reserved_kg &lt;= kg
+                AND returned_kg &gt;= 0 AND returned_kg &lt;= kg
+                AND (replaced_kg IS NULL OR replaced_kg &gt;= 0))</sql>
+        <createIndex schemaName="warehouse" tableName="feed_issues" indexName="ix_feed_issues_access_date">
+            <column name="access_id"/>
+            <column name="feeding_date"/>
+        </createIndex>
+        <createIndex schemaName="warehouse" tableName="feed_issues" indexName="ix_feed_issues_tenant_date">
+            <column name="tenant_id"/>
+            <column name="feeding_date"/>
+        </createIndex>
+        <createIndex schemaName="warehouse" tableName="feed_issues" indexName="ix_feed_issues_draw">
+            <column name="draw_id"/>
+        </createIndex>
+        <createIndex schemaName="warehouse" tableName="feed_issues" indexName="ix_feed_issues_replaced_by">
+            <column name="replaced_by_draw_id"/>
+        </createIndex>
+        <rollback>
+            <dropTable schemaName="warehouse" tableName="feed_issues"/>
+            <dropTable schemaName="warehouse" tableName="reservations"/>
+        </rollback>
+    </changeSet>
+
+</databaseChangeLog>

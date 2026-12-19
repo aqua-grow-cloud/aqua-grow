@@ -1,0 +1,74 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<databaseChangeLog
+        xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+        xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog
+        http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-latest.xsd">
+
+    <changeSet id="warehouse-06-access" author="aquagrow">
+        <!-- A batch's access to feed. A company record: tenant_id is the company, account_id the tenant that asked -->
+        <createTable schemaName="warehouse" tableName="feed_access">
+            <column name="id" type="varchar(36)">
+                <constraints nullable="false" primaryKey="true" primaryKeyName="pk_feed_access"/>
+            </column>
+            <column name="tenant_id" type="varchar(255)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="account_id" type="varchar(255)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="batch_id" type="varchar(255)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="batch_name" type="varchar(255)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="pond_names" type="text[]">
+                <constraints nullable="false"/>
+            </column>
+            <column name="requested_feed_types" type="text[]">
+                <constraints nullable="false"/>
+            </column>
+            <column name="expected_kg_per_day" type="numeric(14,3)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="requested_from" type="date">
+                <constraints nullable="false"/>
+            </column>
+            <column name="requested_to" type="date">
+                <constraints nullable="false"/>
+            </column>
+            <column name="feed_types" type="text[]">
+                <constraints nullable="false"/>
+            </column>
+            <column name="max_kg_per_day" type="numeric(14,3)"/>
+            <column name="valid_from" type="date"/>
+            <column name="valid_to" type="date"/>
+            <column name="status" type="varchar(20)">
+                <constraints nullable="false"/>
+            </column>
+            <!-- SHA-256 of the token, in hex. The token itself is never stored. -->
+            <column name="token_hash" type="varchar(64)"/>
+            <column name="token_issued_at" type="timestamp with time zone"/>
+            <column name="created_at" type="timestamp with time zone">
+                <constraints nullable="false"/>
+            </column>
+            <column name="decided_at" type="timestamp with time zone"/>
+            <column name="version" type="bigint">
+                <constraints nullable="false"/>
+            </column>
+        </createTable>
+        <createIndex schemaName="warehouse" tableName="feed_access" indexName="ix_feed_access_tenant_account_batch">
+            <column name="tenant_id"/>
+            <column name="account_id"/>
+            <column name="batch_id"/>
+        </createIndex>
+        <createIndex schemaName="warehouse" tableName="feed_access" indexName="ix_feed_access_status">
+            <column name="status"/>
+        </createIndex>
+        <rollback>
+            <dropTable schemaName="warehouse" tableName="feed_access"/>
+        </rollback>
+    </changeSet>
+
+</databaseChangeLog>

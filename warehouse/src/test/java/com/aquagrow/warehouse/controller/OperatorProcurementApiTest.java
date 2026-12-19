@@ -16,6 +16,9 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 import org.springframework.test.web.servlet.request.RequestPostProcessor;
 
+import java.util.UUID;
+
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -36,6 +39,7 @@ class OperatorProcurementApiTest {
     @BeforeEach
     @AfterEach
     void clear() {
+        jdbc.update("delete from warehouse.idempotency_keys");
         jdbc.update("delete from warehouse.purchase_orders");
         jdbc.update("delete from warehouse.suppliers");
         jdbc.update("delete from warehouse.stock_movements");
@@ -51,6 +55,18 @@ class OperatorProcurementApiTest {
         return request.with(operator()).contentType(MediaType.APPLICATION_JSON).content(body);
     }
 
+    private static MockHttpServletRequestBuilder keyed(MockHttpServletRequestBuilder request, String key) {
+        return request.header("Idempotency-Key", key);
+    }
+
+    private static MockHttpServletRequestBuilder keyed(MockHttpServletRequestBuilder request) {
+        return keyed(request, UUID.randomUUID().toString());
+    }
+
+    private int count(String table) {
+        return jdbc.queryForObject("select count(*) from warehouse." + table, Integer.class);
+    }
+
     private String idFrom(MockHttpServletRequestBuilder request) throws Exception {
         return JsonPath.read(mvc.perform(request).andExpect(status().isOk())
                 .andReturn().getResponse().getContentAsString(), "$.id");
@@ -58,8 +74,8 @@ class OperatorProcurementApiTest {
 
     @Test
     void theOperatorBuysFeedFromASupplier() throws Exception {
-        String supplier = idFrom(json(post("/api/operator/suppliers"),
-                "{\"name\":\"Feed Mill\",\"phone\":\"071\",\"feedTypes\":[\"Grower\"]}"));
+        String supplier = idFrom(keyed(json(post("/api/operator/suppliers"),
+                "{\"name\":\"Feed Mill\",\"phone\":\"071\",\"feedTypes\":[\"Grower\"]}")));
         mvc.perform(json(put("/api/operator/suppliers/" + supplier),
                         "{\"name\":\"Feed Mill Ltd\",\"phone\":\"071\",\"feedTypes\":[\"Grower\"]}"))
                 .andExpect(status().isOk());
@@ -68,15 +84,15 @@ class OperatorProcurementApiTest {
                 .andExpect(jsonPath("$[0].name").value("Feed Mill Ltd"))
                 .andExpect(jsonPath("$[0].feedTypes[0]").value("Grower"));
 
-        String order = idFrom(json(post("/api/operator/orders"),
-                "{\"supplierId\":\"" + supplier + "\",\"feedType\":\"Grower\",\"quantity\":80,\"pricePerKg\":12.5}"));
+        String order = idFrom(keyed(json(post("/api/operator/orders"),
+                "{\"supplierId\":\"" + supplier + "\",\"feedType\":\"Grower\",\"quantity\":80,\"pricePerKg\":12.5}")));
         String path = "/api/operator/orders/" + order;
         mvc.perform(get(path + "/message").with(operator()))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.phoneNumber").value("071"));
         mvc.perform(put(path + "/confirm").with(operator()))
                 .andExpect(jsonPath("$.status").value("CONFIRMED"));
-        mvc.perform(put(path + "/receive").with(operator()))
+        mvc.perform(keyed(put(path + "/receive").with(operator())))
                 .andExpect(jsonPath("$.status").value("RECEIVED"));
         mvc.perform(put(path + "/payment?status=PAID").with(operator()))
                 .andExpect(jsonPath("$.paymentStatus").value("PAID"));
@@ -92,11 +108,69 @@ class OperatorProcurementApiTest {
 
     @Test
     void aSupplierNeedsANameAndAnOrderAPrice() throws Exception {
-        mvc.perform(json(post("/api/operator/suppliers"), "{\"name\":\" \"}"))
+        mvc.perform(keyed(json(post("/api/operator/suppliers"), "{\"name\":\" \"}")))
+                .andExpect(status().isBadRequest());
+        mvc.perform(keyed(json(post("/api/operator/orders"),
+                        "{\"supplierId\":\"s\",\"feedType\":\"Grower\",\"quantity\":1}")))
+                .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void creatingAndReceivingNeedAnIdempotencyKey() throws Exception {
+        String supplier = idFrom(keyed(json(post("/api/operator/suppliers"), "{\"name\":\"Feed Mill\"}")));
+        String order = idFrom(keyed(json(post("/api/operator/orders"),
+                "{\"supplierId\":\"" + supplier + "\",\"feedType\":\"Grower\",\"quantity\":80,\"pricePerKg\":1}")));
+
+        mvc.perform(json(post("/api/operator/suppliers"), "{\"name\":\"Other Mill\"}"))
                 .andExpect(status().isBadRequest());
         mvc.perform(json(post("/api/operator/orders"),
-                        "{\"supplierId\":\"s\",\"feedType\":\"Grower\",\"quantity\":1}"))
+                        "{\"supplierId\":\"" + supplier + "\",\"feedType\":\"Grower\",\"quantity\":1,\"pricePerKg\":1}"))
                 .andExpect(status().isBadRequest());
+        mvc.perform(put("/api/operator/orders/" + order + "/receive").with(operator()))
+                .andExpect(status().isBadRequest());
+
+        assertThat(count("suppliers")).isOne();
+        assertThat(count("purchase_orders")).isOne();
+        assertThat(count("stock_items")).isZero();
+    }
+
+    @Test
+    void repeatedCreatesAndReceivesHappenOnce() throws Exception {
+        String supplierBody = "{\"name\":\"Feed Mill\"}";
+        String supplier = idFrom(keyed(json(post("/api/operator/suppliers"), supplierBody), "s1"));
+        assertThat(idFrom(keyed(json(post("/api/operator/suppliers"), supplierBody), "s1"))).isEqualTo(supplier);
+
+        String orderBody = "{\"supplierId\":\"" + supplier + "\",\"feedType\":\"Grower\",\"quantity\":80,\"pricePerKg\":1}";
+        String order = idFrom(keyed(json(post("/api/operator/orders"), orderBody), "o1"));
+        assertThat(idFrom(keyed(json(post("/api/operator/orders"), orderBody), "o1"))).isEqualTo(order);
+
+        mvc.perform(keyed(put("/api/operator/orders/" + order + "/receive").with(operator()), "r1"))
+                .andExpect(status().isOk());
+        mvc.perform(keyed(put("/api/operator/orders/" + order + "/receive").with(operator()), "r1"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("RECEIVED"));
+
+        assertThat(count("suppliers")).isOne();
+        assertThat(count("purchase_orders")).isOne();
+        assertThat(count("stock_movements")).isOne();
+    }
+
+    @Test
+    void oneKeyCannotStandForTwoOperations() throws Exception {
+        String supplier = idFrom(keyed(json(post("/api/operator/suppliers"), "{\"name\":\"Feed Mill\"}")));
+        String orderBody = "{\"supplierId\":\"" + supplier + "\",\"feedType\":\"Grower\",\"quantity\":80,\"pricePerKg\":1}";
+        String first = idFrom(keyed(json(post("/api/operator/orders"), orderBody)));
+        String second = idFrom(keyed(json(post("/api/operator/orders"), orderBody)));
+
+        mvc.perform(keyed(put("/api/operator/orders/" + first + "/receive").with(operator()), "k"))
+                .andExpect(status().isOk());
+        mvc.perform(keyed(put("/api/operator/orders/" + second + "/receive").with(operator()), "k"))
+                .andExpect(status().isUnprocessableContent());
+        mvc.perform(keyed(json(post("/api/operator/suppliers"), "{\"name\":\"Feed Mill\"}"), "k"))
+                .andExpect(status().isUnprocessableContent());
+
+        assertThat(count("stock_movements")).isOne();
+        assertThat(count("suppliers")).isOne();
     }
 
     @Test
