@@ -154,6 +154,77 @@ describe('OrdersPage', () => {
     expect(sent[0]!.body).toBeUndefined()
   })
 
+  it('repeats an unanswered receipt\'s key after leaving the screen and coming back', async () => {
+    const answers: Answer[] = [NO_ANSWER, { body: order('c', 'RECEIVED') }]
+    serve({ [`PUT ${BASE}/c/receive`]: () => answers.shift()! })
+    vi.spyOn(window, 'confirm').mockReturnValue(true)
+    wrapper = await mountPage(OrdersPage)
+    find('[data-test="receive-c"]')!.click()
+    await flushPromises()
+
+    wrapper.unmount()
+    wrapper = await mountPage(OrdersPage)
+    find('[data-test="receive-c"]')!.click()
+    await flushPromises()
+
+    const sent = warehouse!.to('PUT', `${BASE}/c/receive`)
+    expect(sent).toHaveLength(2)
+    expect(sent[1]!.headers['Idempotency-Key']).toBe(sent[0]!.headers['Idempotency-Key'])
+    // Received: the next receipt of anything is a new write
+    expect(Object.keys(sessionStorage).filter((name) => name.includes('orders.receive'))).toEqual([])
+  })
+
+  it('repeats an unanswered receipt\'s key after a reload, from what the session kept', async () => {
+    sessionStorage.setItem('warehouse-ui.write.orders.receive.c', JSON.stringify({ key: 'kept-key', body: 'null' }))
+    serve({ [`PUT ${BASE}/c/receive`]: () => ({ body: order('c', 'RECEIVED') }) })
+    vi.spyOn(window, 'confirm').mockReturnValue(true)
+    wrapper = await mountPage(OrdersPage)
+
+    find('[data-test="receive-c"]')!.click()
+    await flushPromises()
+
+    expect(warehouse!.to('PUT', `${BASE}/c/receive`)[0]!.headers['Idempotency-Key']).toBe('kept-key')
+    expect(sessionStorage.getItem('warehouse-ui.write.orders.receive.c')).toBeNull()
+  })
+
+  it('forgets a refused receipt\'s key', async () => {
+    serve({ [`PUT ${BASE}/c/receive`]: () => refusal('Only a confirmed order can be received') })
+    vi.spyOn(window, 'confirm').mockReturnValue(true)
+    wrapper = await mountPage(OrdersPage)
+
+    find('[data-test="receive-c"]')!.click()
+    await flushPromises()
+
+    expect(useNotifyStore().message).toBe('Only a confirmed order can be received')
+    expect(sessionStorage.length).toBe(0)
+  })
+
+  it('receives one order while another is still waiting for its answer', async () => {
+    const first = deferred<Answer>()
+    warehouse = fakeWarehouse({
+      [`GET ${BASE}`]: () => ({ body: [order('c', 'CONFIRMED'), order('d', 'CONFIRMED')] }),
+      'GET /api/operator/suppliers': () => ({ body: SUPPLIERS }),
+      'GET /api/operator/stock': () => ({ body: STOCK }),
+      [`PUT ${BASE}/c/receive`]: () => first.promise,
+      [`PUT ${BASE}/d/receive`]: () => ({ body: order('d', 'RECEIVED') }),
+    })
+    vi.spyOn(window, 'confirm').mockReturnValue(true)
+    wrapper = await mountPage(OrdersPage)
+
+    find('[data-test="receive-c"]')!.click()
+    find('[data-test="receive-c"]')!.click()
+    await flushPromises()
+    find('[data-test="receive-d"]')!.click()
+    await flushPromises()
+    first.resolve({ body: order('c', 'RECEIVED') })
+    await flushPromises()
+
+    expect(warehouse.to('PUT', `${BASE}/c/receive`)).toHaveLength(1)
+    expect(warehouse.to('PUT', `${BASE}/d/receive`)).toHaveLength(1)
+    expect(warehouse.to('PUT', `${BASE}/d/receive`)[0]!.headers['Idempotency-Key'])
+      .not.toBe(warehouse.to('PUT', `${BASE}/c/receive`)[0]!.headers['Idempotency-Key'])
+  })
+
   it("shows the warehouse's refusal to cancel", async () => {
     serve({ [`DELETE ${BASE}/c`]: () => refusal('A received order cannot be cancelled') })
     vi.spyOn(window, 'confirm').mockReturnValue(true)

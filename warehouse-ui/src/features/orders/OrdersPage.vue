@@ -362,24 +362,35 @@ async function setPayment(item: PurchaseOrder, status: PaymentStatus) {
 }
 
 /**
- * Receiving adds the delivery to stock, so it takes an Idempotency-Key. Each order keeps its key until the receipt
- * succeeds: a retry after no answer repeats it, and cannot add the delivery twice.
+ * Receiving adds the delivery to stock, so it takes an Idempotency-Key. Each order has its own persisted write:
+ * a retry after no answer, also after leaving the screen or reloading, repeats its key and cannot add the delivery
+ * twice; receiving one order does not wait for another.
  */
-const receiveKeys = new Map<string, string>()
+const receiveWrites = new Map<string, ReturnType<typeof useIdempotentWrite>>()
 const receiving = ref(new Set<string>())
+
+function receiveWrite(orderId: string) {
+  let write = receiveWrites.get(orderId)
+  if (!write) {
+    write = useIdempotentWrite('orders.receive')
+    receiveWrites.set(orderId, write)
+  }
+  return write
+}
 
 async function receive(item: PurchaseOrder) {
   if (receiving.value.has(item.id) || !confirm('Mark this order as received? Its feed is added to stock.')) {
     return
   }
-  const key = receiveKeys.get(item.id) ?? crypto.randomUUID()
-  receiveKeys.set(item.id, key)
+  const write = receiveWrite(item.id)
+  write.begin(item.id)
   receiving.value = new Set(receiving.value).add(item.id)
   try {
-    await receiveOrder(key, item.id)
-    receiveKeys.delete(item.id)
-    notifyStore.notify('Order received; stock updated')
-    await refresh()
+    // No body: the order's id is in the path
+    if (await write.send(null, (key) => receiveOrder(key, item.id))) {
+      notifyStore.notify('Order received; stock updated')
+      await refresh()
+    }
   } catch (failure) {
     notifyStore.notify(errorMessage(failure), 'error')
   } finally {
