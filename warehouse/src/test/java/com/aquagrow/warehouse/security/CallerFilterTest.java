@@ -8,6 +8,7 @@ import org.springframework.context.annotation.Import;
 import org.springframework.security.core.GrantedAuthority;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.oauth2.jwt.Jwt;
+import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationConverter;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.RequestPostProcessor;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -36,6 +37,7 @@ class CallerFilterTest {
     }
 
     @Autowired MockMvc mvc;
+    @Autowired JwtAuthenticationConverter converter;
 
     private static Jwt claims(String... pairs) {
         Jwt.Builder builder = Jwt.withTokenValue("token").header("alg", "none").subject("user");
@@ -95,16 +97,40 @@ class CallerFilterTest {
                 .isEqualTo(new Caller(null, null, null, false, true));
     }
 
-    @Test
-    void keycloakRealmAndClientRolesAreRead() {
-        Jwt jwt = Jwt.withTokenValue("token").header("alg", "none")
-                .claim("realm_access", Map.of("roles", List.of("warehouse-admin")))
-                .claim("resource_access", Map.of("api", Map.of("roles", List.of("warehouse-system"))))
-                .build();
+    private List<String> rolesGranted(String claim, Object value) {
+        Jwt jwt = Jwt.withTokenValue("token").header("alg", "none").claim(claim, value).build();
+        return converter.convert(jwt).getAuthorities().stream().map(GrantedAuthority::getAuthority)
+                .filter(a -> a.startsWith("ROLE_")).toList();
+    }
 
-        assertThat(new SecurityConfig().jwtAuthenticationConverter().convert(jwt).getAuthorities())
-                .extracting(GrantedAuthority::getAuthority)
+    private static Map<String, Object> roles(String... roles) {
+        return Map.of("roles", List.of(roles));
+    }
+
+    @Test
+    void warehouseRolesAreReadFromRealmRoles() {
+        assertThat(rolesGranted("realm_access", roles("warehouse-admin", "warehouse-system", "Admin")))
+                .contains("ROLE_warehouse-admin", "ROLE_warehouse-system", "ROLE_Admin");
+    }
+
+    @Test
+    void warehouseRolesAreReadFromTheWarehousesOwnClient() {
+        assertThat(rolesGranted("resource_access",
+                Map.of("aqua-grow-warehouse", roles("warehouse-admin", "warehouse-system"))))
                 .contains("ROLE_warehouse-admin", "ROLE_warehouse-system");
+    }
+
+    /** Customers are outside businesses in the same realm: a role on their own client must not count. */
+    @Test
+    void anotherClientsRolesDoNotMakeAnOperator() {
+        assertThat(rolesGranted("resource_access", Map.of("farm-client", roles("warehouse-admin", "Manager"))))
+                .containsExactly("ROLE_Manager");
+    }
+
+    @Test
+    void anotherClientsRolesDoNotMakeTheSystem() {
+        assertThat(rolesGranted("resource_access", Map.of("farm-client", roles("warehouse-system"))))
+                .isEmpty();
     }
 
     @Test

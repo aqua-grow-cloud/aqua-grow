@@ -28,8 +28,18 @@ import static org.springframework.http.HttpMethod.OPTIONS;
 @Slf4j
 public class SecurityConfig {
 
+    /**
+     * The warehouse's own roles. Customers are outside businesses with clients in the same realm, so these count
+     * only as realm roles or as roles of the warehouse's client.
+     */
+    private static final java.util.Set<String> WAREHOUSE_ROLES =
+            java.util.Set.of("warehouse-admin", "warehouse-system");
+
     @Value("${cors.allowed-origins}")
     private String allowedOrigins;
+
+    @Value("${warehouse.client-id}")
+    private String clientId;
 
     @Bean
     public SecurityFilterChain securityFilterChain(HttpSecurity http) throws Exception {
@@ -96,6 +106,7 @@ public class SecurityConfig {
                             @SuppressWarnings("unchecked")
                             java.util.List<String> roles = (java.util.List<String>) clientMap.get("roles");
                             authorities.addAll(roles.stream()
+                                    .filter(role -> client.equals(clientId) || !WAREHOUSE_ROLES.contains(role))
                                     .map(role -> new org.springframework.security.core.authority.SimpleGrantedAuthority(
                                             "ROLE_" + role))
                                     .toList());
