@@ -1,0 +1,89 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<databaseChangeLog
+        xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+        xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog
+        http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-latest.xsd">
+
+    <changeSet id="warehouse-04-procurement" author="aquagrow">
+        <createTable schemaName="warehouse" tableName="suppliers">
+            <column name="id" type="varchar(36)">
+                <constraints nullable="false" primaryKey="true" primaryKeyName="pk_suppliers"/>
+            </column>
+            <column name="tenant_id" type="varchar(255)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="name" type="varchar(255)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="phone" type="varchar(255)"/>
+            <column name="whatsapp_number" type="varchar(255)"/>
+            <column name="email" type="varchar(255)"/>
+            <column name="address" type="varchar(255)"/>
+            <column name="external_id" type="varchar(255)"/>
+            <column name="order_template" type="varchar(2000)"/>
+            <column name="created_at" type="timestamp with time zone"/>
+            <column name="updated_at" type="timestamp with time zone"/>
+            <column name="version" type="bigint">
+                <constraints nullable="false"/>
+            </column>
+        </createTable>
+        <createTable schemaName="warehouse" tableName="supplier_feed_types">
+            <column name="supplier_id" type="varchar(36)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="feed_type" type="varchar(255)"/>
+        </createTable>
+        <addForeignKeyConstraint constraintName="fk_supplier_feed_types_supplier"
+                                 baseTableSchemaName="warehouse" baseTableName="supplier_feed_types"
+                                 baseColumnNames="supplier_id"
+                                 referencedTableSchemaName="warehouse" referencedTableName="suppliers"
+                                 referencedColumnNames="id" onDelete="CASCADE"/>
+        <createIndex schemaName="warehouse" tableName="supplier_feed_types" indexName="ix_supplier_feed_types_supplier">
+            <column name="supplier_id"/>
+        </createIndex>
+        <!-- No foreign key to suppliers: the api has none, so a copied order may name a supplier since deleted -->
+        <createTable schemaName="warehouse" tableName="purchase_orders">
+            <column name="id" type="varchar(36)">
+                <constraints nullable="false" primaryKey="true" primaryKeyName="pk_purchase_orders"/>
+            </column>
+            <column name="tenant_id" type="varchar(255)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="supplier_id" type="varchar(255)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="feed_type" type="varchar(255)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="quantity" type="numeric(14,3)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="price_per_kg" type="numeric(12,2)"/>
+            <column name="status" type="varchar(20)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="payment_status" type="varchar(20)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="order_date" type="timestamp with time zone">
+                <constraints nullable="false"/>
+            </column>
+            <column name="confirmation_date" type="timestamp with time zone"/>
+            <column name="received_date" type="timestamp with time zone"/>
+            <column name="notes" type="varchar(1000)"/>
+            <column name="version" type="bigint">
+                <constraints nullable="false"/>
+            </column>
+        </createTable>
+        <createIndex schemaName="warehouse" tableName="purchase_orders" indexName="ix_purchase_orders_supplier">
+            <column name="supplier_id"/>
+        </createIndex>
+        <rollback>
+            <dropTable schemaName="warehouse" tableName="purchase_orders"/>
+            <dropTable schemaName="warehouse" tableName="supplier_feed_types"/>
+            <dropTable schemaName="warehouse" tableName="suppliers"/>
+        </rollback>
+    </changeSet>
+
+</databaseChangeLog>

@@ -10,5 +10,6 @@
     <include file="db/changelog/changesets/01-schema.xml"/>
     <include file="db/changelog/changesets/02-companies.xml"/>
     <include file="db/changelog/changesets/03-stock.xml"/>
+    <include file="db/changelog/changesets/04-procurement.xml"/>
 
 </databaseChangeLog>

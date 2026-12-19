@@ -224,7 +224,7 @@ public class StockService {
     }
 
     /** Refuses what the column would round or cannot hold. */
-    private static void requireDecimal(BigDecimal value, int precision, int scale, String what) {
+    static void requireDecimal(BigDecimal value, int precision, int scale, String what) {
         if (value == null) {
             throw new BusinessException(what + " is needed");
         }
