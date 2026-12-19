@@ -16,6 +16,10 @@
             <column name="idem_key" type="varchar(255)">
                 <constraints nullable="false"/>
             </column>
+            <!-- The operation the key was used or cancelled for, such as "orders.receive" -->
+            <column name="operation" type="varchar(100)">
+                <constraints nullable="false"/>
+            </column>
             <!-- SHA-256 of the request, in hex. None on a key cancelled before it was used. -->
             <column name="request_hash" type="varchar(64)"/>
             <column name="response" type="text"/>

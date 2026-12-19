@@ -42,10 +42,14 @@ class IdempotencyServiceTest {
     record Result(String id, BigDecimal kg) {
     }
 
-    record Body(String operation, String feedType, BigDecimal kg) {
+    record Body(String feedType, BigDecimal kg) {
     }
 
-    private static final Body BODY = new Body("draw", "Grower", new BigDecimal("12.5"));
+    private static IdempotentRequest request(String operation, String kg, String... ids) {
+        return IdempotentRequest.of(operation, new Body("Grower", new BigDecimal(kg)), ids);
+    }
+
+    private static final IdempotentRequest BODY = request("draw", "12.5");
 
     @BeforeEach
     @AfterEach
@@ -70,7 +74,7 @@ class IdempotencyServiceTest {
     @Test
     void theSameKeyAndBodyRunsTheActionOnceAndReturnsTheFirstResult() {
         Result first = execute("c1", "k1", BODY);
-        Result again = execute("c1", "k1", new Body("draw", "Grower", new BigDecimal("12.5")));
+        Result again = execute("c1", "k1", request("draw", "12.5"));
 
         assertThat(again).isEqualTo(first);
         assertThat(runs).hasValue(1);
@@ -82,10 +86,12 @@ class IdempotencyServiceTest {
     void theSameKeyWithAnotherBodyIsRefused() {
         execute("c1", "k1", BODY);
 
-        assertThatThrownBy(() -> execute("c1", "k1", new Body("draw", "Grower", new BigDecimal("13"))))
+        assertThatThrownBy(() -> execute("c1", "k1", request("draw", "13")))
                 .isInstanceOfSatisfying(IdempotencyConflictException.class,
                         e -> assertThat(e.getReason()).isEqualTo(IdempotencyConflictException.Reason.OTHER_REQUEST));
-        assertThatThrownBy(() -> execute("c1", "k1", new Body("return", "Grower", new BigDecimal("12.5"))))
+        assertThatThrownBy(() -> execute("c1", "k1", request("return", "12.5")))
+                .isInstanceOf(IdempotencyConflictException.class);
+        assertThatThrownBy(() -> execute("c1", "k1", request("draw", "12.5", "batch-2")))
                 .isInstanceOf(IdempotencyConflictException.class);
         assertThat(runs).hasValue(1);
     }
@@ -107,15 +113,15 @@ class IdempotencyServiceTest {
     @Test
     void theActionsOwnWritesRollBackWithTheKeyAndCommitWithIt() {
         assertThatThrownBy(() -> idempotency.execute("c1", "k1", BODY, Result.class, () -> {
-            jdbc.update("insert into warehouse.idempotency_keys (id, tenant_id, idem_key, burned, created_at) "
-                    + "values ('x', 'c9', 'written by the action', false, now())");
+            jdbc.update("insert into warehouse.idempotency_keys (id, tenant_id, idem_key, operation, burned, created_at) "
+                    + "values ('x', 'c9', 'written by the action', 'other', false, now())");
             throw new BusinessException("refused");
         })).isInstanceOf(BusinessException.class);
         assertThat(rows()).isZero();
 
         idempotency.execute("c1", "k1", BODY, Result.class, () -> {
-            jdbc.update("insert into warehouse.idempotency_keys (id, tenant_id, idem_key, burned, created_at) "
-                    + "values ('x', 'c9', 'written by the action', false, now())");
+            jdbc.update("insert into warehouse.idempotency_keys (id, tenant_id, idem_key, operation, burned, created_at) "
+                    + "values ('x', 'c9', 'written by the action', 'other', false, now())");
             return act();
         });
         assertThat(rows()).isEqualTo(2);
@@ -126,7 +132,7 @@ class IdempotencyServiceTest {
         for (String key : new String[] {null, "", "   ", "k".repeat(256)}) {
             assertThatThrownBy(() -> execute("c1", key, BODY)).as("key %s", key)
                     .isInstanceOf(BusinessException.class);
-            assertThatThrownBy(() -> idempotency.burn("c1", key, Result.class)).as("key %s", key)
+            assertThatThrownBy(() -> idempotency.burn("c1", key, "draw", Result.class)).as("key %s", key)
                     .isInstanceOf(BusinessException.class);
         }
         assertThat(runs).hasValue(0);
@@ -151,7 +157,7 @@ class IdempotencyServiceTest {
         Result first = execute("c1", "k1", BODY);
         assertThat(execute("c1", "k1", BODY)).isEqualTo(first);
         assertThatThrownBy(() -> execute("c2", "k2", BODY)).isInstanceOf(TenantIsolationException.class);
-        assertThatThrownBy(() -> idempotency.burn("c2", "k1", Result.class))
+        assertThatThrownBy(() -> idempotency.burn("c2", "k1", "draw", Result.class))
                 .isInstanceOf(TenantIsolationException.class);
 
         assertThat(runs).hasValue(1);
@@ -211,12 +217,14 @@ class IdempotencyServiceTest {
 
     @Test
     void burningAnUnusedKeyLeavesATombstoneThatRefusesTheRequest() {
-        assertThat(idempotency.burn("c1", "k1", Result.class)).isEmpty();
+        assertThat(idempotency.burn("c1", "k1", "draw", Result.class))
+                .isEqualTo(new BurnResult<Result>(true, Optional.empty()));
 
         assertThatThrownBy(() -> execute("c1", "k1", BODY))
                 .isInstanceOfSatisfying(IdempotencyConflictException.class,
                         e -> assertThat(e.getReason()).isEqualTo(IdempotencyConflictException.Reason.CANCELLED));
-        assertThat(idempotency.burn("c1", "k1", Result.class)).isEmpty();
+        assertThat(idempotency.burn("c1", "k1", "draw", Result.class))
+                .isEqualTo(new BurnResult<Result>(false, Optional.empty()));
         assertThat(runs).hasValue(0);
         assertThat(rows()).isOne();
     }
@@ -225,8 +233,10 @@ class IdempotencyServiceTest {
     void burningAUsedKeyReturnsItsResponseAndRefusesAReplay() {
         Result first = execute("c1", "k1", BODY);
 
-        assertThat(idempotency.burn("c1", "k1", Result.class)).contains(first);
-        assertThat(idempotency.burn("c1", "k1", Result.class)).contains(first);
+        assertThat(idempotency.burn("c1", "k1", "draw", Result.class))
+                .isEqualTo(new BurnResult<>(true, Optional.of(first)));
+        assertThat(idempotency.burn("c1", "k1", "draw", Result.class))
+                .isEqualTo(new BurnResult<>(false, Optional.of(first)));
         assertThatThrownBy(() -> execute("c1", "k1", BODY)).isInstanceOf(IdempotencyConflictException.class);
         assertThat(runs).hasValue(1);
     }
@@ -243,15 +253,15 @@ class IdempotencyServiceTest {
                         return act();
                     }), threads);
             await(inAction);
-            CompletableFuture<Optional<Result>> burn = CompletableFuture.supplyAsync(
-                    () -> idempotency.burn("c1", "k1", Result.class), threads);
+            CompletableFuture<BurnResult<Result>> burn = CompletableFuture.supplyAsync(
+                    () -> idempotency.burn("c1", "k1", "draw", Result.class), threads);
             try {
                 awaitALockWait(burn);
             } finally {
                 release.countDown();
             }
 
-            assertThat(burn.join()).contains(request.join());
+            assertThat(burn.join()).isEqualTo(new BurnResult<>(true, Optional.of(request.join())));
         }
         assertThatThrownBy(() -> execute("c1", "k1", BODY)).isInstanceOf(IdempotencyConflictException.class);
         assertThat(runs).hasValue(1);
@@ -269,8 +279,8 @@ class IdempotencyServiceTest {
                         throw new BusinessException("refused");
                     }), threads);
             await(inAction);
-            CompletableFuture<Optional<Result>> burn = CompletableFuture.supplyAsync(
-                    () -> idempotency.burn("c1", "k1", Result.class), threads);
+            CompletableFuture<BurnResult<Result>> burn = CompletableFuture.supplyAsync(
+                    () -> idempotency.burn("c1", "k1", "draw", Result.class), threads);
             try {
                 awaitALockWait(burn);
             } finally {
@@ -278,7 +288,7 @@ class IdempotencyServiceTest {
             }
 
             assertThatThrownBy(request::join).hasCauseInstanceOf(BusinessException.class);
-            assertThat(burn.join()).isEmpty();
+            assertThat(burn.join()).isEqualTo(new BurnResult<Result>(true, Optional.empty()));
         }
         assertThatThrownBy(() -> execute("c1", "k1", BODY)).isInstanceOf(IdempotencyConflictException.class);
         assertThat(runs).hasValue(0);
@@ -289,9 +299,9 @@ class IdempotencyServiceTest {
         CountDownLatch burned = new CountDownLatch(1);
         CountDownLatch commit = new CountDownLatch(1);
         try (ExecutorService threads = Executors.newFixedThreadPool(2)) {
-            CompletableFuture<Optional<Result>> burn = CompletableFuture.supplyAsync(
+            CompletableFuture<BurnResult<Result>> burn = CompletableFuture.supplyAsync(
                     () -> new TransactionTemplate(transactionManager).execute(status -> {
-                        Optional<Result> stored = idempotency.burn("c1", "k1", Result.class);
+                        BurnResult<Result> stored = idempotency.burn("c1", "k1", "draw", Result.class);
                         burned.countDown();
                         await(commit);
                         return stored;
@@ -304,17 +314,82 @@ class IdempotencyServiceTest {
                 commit.countDown();
             }
 
-            assertThat(burn.join()).isEmpty();
+            assertThat(burn.join().burnedNow()).isTrue();
             assertThatThrownBy(request::join).hasCauseInstanceOf(IdempotencyConflictException.class);
         }
         assertThat(runs).hasValue(0);
     }
 
     @Test
+    void ofTwoConcurrentBurnsOnlyOneBurns() {
+        Result first = execute("c1", "k1", BODY);
+
+        assertThat(concurrentBurns("k1")).containsExactlyInAnyOrder(
+                new BurnResult<>(true, Optional.of(first)), new BurnResult<>(false, Optional.of(first)));
+    }
+
+    @Test
+    void ofTwoConcurrentBurnsOfAnUnusedKeyOnlyOneBurns() {
+        assertThat(concurrentBurns("k1")).containsExactlyInAnyOrder(
+                new BurnResult<Result>(true, Optional.empty()), new BurnResult<Result>(false, Optional.empty()));
+        assertThat(rows()).isOne();
+    }
+
+    /** Burns the key twice: the second while the first is not yet committed. */
+    private List<BurnResult<Result>> concurrentBurns(String key) {
+        CountDownLatch burned = new CountDownLatch(1);
+        CountDownLatch commit = new CountDownLatch(1);
+        try (ExecutorService threads = Executors.newFixedThreadPool(2)) {
+            CompletableFuture<BurnResult<Result>> one = CompletableFuture.supplyAsync(
+                    () -> new TransactionTemplate(transactionManager).execute(status -> {
+                        BurnResult<Result> result = idempotency.burn("c1", key, "draw", Result.class);
+                        burned.countDown();
+                        await(commit);
+                        return result;
+                    }), threads);
+            await(burned);
+            CompletableFuture<BurnResult<Result>> two = CompletableFuture.supplyAsync(
+                    () -> idempotency.burn("c1", key, "draw", Result.class), threads);
+            try {
+                awaitALockWait(two);
+            } finally {
+                commit.countDown();
+            }
+            return List.of(one.join(), two.join());
+        }
+    }
+
+    @Test
+    void burningAKeyOfAnotherOperationIsRefusedAndLeavesItUsable() {
+        Result first = execute("c1", "k1", BODY);
+        idempotency.burn("c1", "k2", "draw", Result.class);
+
+        assertThatThrownBy(() -> idempotency.burn("c1", "k1", "return", Result.class))
+                .isInstanceOfSatisfying(IdempotencyConflictException.class,
+                        e -> assertThat(e.getReason()).isEqualTo(IdempotencyConflictException.Reason.OTHER_REQUEST));
+        assertThatThrownBy(() -> idempotency.burn("c1", "k2", "return", Result.class))
+                .isInstanceOf(IdempotencyConflictException.class);
+
+        assertThat(execute("c1", "k1", BODY)).isEqualTo(first);
+        assertThat(runs).hasValue(1);
+    }
+
+    @Test
+    void aRequestMustNameItsOperation() {
+        assertThatThrownBy(() -> execute("c1", "k1", new Body("Grower", BigDecimal.ONE)))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> execute("c1", "k1", IdempotentRequest.of(" ", null)))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> idempotency.burn("c1", "k1", " ", Result.class))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThat(rows()).isZero();
+    }
+
+    @Test
     void keysOlderThanNinetyDaysArePurged() {
         execute("c1", "old", BODY);
         execute("c1", "recent", BODY);
-        idempotency.burn("c1", "old tombstone", Result.class);
+        idempotency.burn("c1", "old tombstone", "draw", Result.class);
         jdbc.update("update warehouse.idempotency_keys set created_at = now() - interval '91 days' "
                 + "where idem_key in ('old', 'old tombstone')");
         jdbc.update("update warehouse.idempotency_keys set created_at = now() - interval '89 days' "

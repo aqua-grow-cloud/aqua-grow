@@ -41,6 +41,10 @@ public class IdempotencyRecord implements TenantOwned {
     @Column(name = "idem_key", nullable = false)
     private String idemKey;
 
+    /** The operation the key was used or cancelled for, such as {@code orders.receive}. */
+    @Column(nullable = false, length = 100)
+    private String operation;
+
     /** SHA-256 of the request, in hex; none on a key cancelled before it was used. */
     @Column(name = "request_hash", length = 64)
     private String requestHash;

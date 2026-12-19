@@ -50,9 +50,17 @@ public class IdempotencyService {
      * this wait for that transaction: if it commits, nothing is inserted; if it rolls back, this inserts.
      */
     private static final String CLAIM = """
-            insert into warehouse.idempotency_keys (id, tenant_id, idem_key, request_hash, burned, created_at)
-            values (:id, :tenantId, :key, cast(:hash as varchar), :burned, :createdAt)
+            insert into warehouse.idempotency_keys
+                (id, tenant_id, idem_key, operation, request_hash, burned, created_at)
+            values (:id, :tenantId, :key, :operation, cast(:hash as varchar), :burned, :createdAt)
             on conflict (tenant_id, idem_key) do nothing""";
+
+    /** Of two transactions, the second waits for the first's commit, then finds the key burned and changes nothing. */
+    private static final String BURN = """
+            update warehouse.idempotency_keys set burned = true
+            where tenant_id = :tenantId and idem_key = :key and not burned""";
+
+    private static final int MAX_OPERATION_LENGTH = 100;
 
     private final IdempotencyRepository records;
     private final EntityManager entityManager;
@@ -60,16 +68,20 @@ public class IdempotencyService {
     /**
      * Runs {@code action} once per company and key.
      *
-     * @param body what identifies the request. It must name the operation and the ids in its path as well as the
-     *             payload, so that one key cannot stand for two different requests.
+     * @param body what identifies the request: its operation, the ids in its path and its payload, so that one key
+     *             cannot stand for two different requests
      * @return the action's result, or for a repeat of the request the result it stored
      * @throws IdempotencyConflictException if the key was used for another request, or was cancelled
      */
     public <T> T execute(String companyId, String key, Object body, Class<T> type, Supplier<T> action) {
         requireKey(key);
+        if (!(body instanceof IdempotentRequest request)) {
+            throw new IllegalArgumentException("An idempotent request is identified by an IdempotentRequest");
+        }
+        String operation = requireOperation(request.operation());
         String hash = hash(body);
         for (int attempt = 0; attempt < 3; attempt++) {
-            if (claim(companyId, key, hash, false)) {
+            if (claim(companyId, key, operation, hash, false)) {
                 T result = action.get();
                 require(companyId, key).setResponse(JSON.writeValueAsString(result));
                 return result;
@@ -98,15 +110,30 @@ public class IdempotencyService {
     /**
      * Cancels a key, so that no request can run with it from now on, and returns the response of the request that
      * used it, if one did. A request with the key that is running now is waited for.
+     *
+     * Only the call that cancels the key gets {@code burnedNow}; a repeated or concurrent burn does not, so that the
+     * request's effect is undone once.
+     *
+     * @param operation the operation the key is expected to have been used for
+     * @throws IdempotencyConflictException if the key was used or cancelled for another operation
      */
-    public <T> Optional<T> burn(String companyId, String key, Class<T> type) {
+    public <T> BurnResult<T> burn(String companyId, String key, String operation, Class<T> type) {
         requireKey(key);
-        if (claim(companyId, key, null, true)) {
-            return Optional.empty();
+        requireOperation(operation);
+        if (claim(companyId, key, operation, null, true)) {
+            return new BurnResult<>(true, Optional.empty());
         }
         IdempotencyRecord record = require(companyId, key);
-        record.setBurned(true);
-        return Optional.ofNullable(record.getResponse()).map(response -> JSON.readValue(response, type));
+        if (!operation.equals(record.getOperation())) {
+            throw new IdempotencyConflictException(IdempotencyConflictException.Reason.OTHER_REQUEST);
+        }
+        // SQL, so the record loaded above stays as it was read: its response is final once committed
+        boolean burnedNow = entityManager.createNativeQuery(BURN)
+                .setParameter("tenantId", companyId)
+                .setParameter("key", key)
+                .executeUpdate() == 1;
+        return new BurnResult<>(burnedNow,
+                Optional.ofNullable(record.getResponse()).map(response -> JSON.readValue(response, type)));
     }
 
     /** Deletes keys older than 90 days, cancelled ones included. */
@@ -125,7 +152,7 @@ public class IdempotencyService {
     }
 
     /** True if this transaction now holds the key. */
-    private boolean claim(String companyId, String key, String hash, boolean burned) {
+    private boolean claim(String companyId, String key, String operation, String hash, boolean burned) {
         if (companyId == null || companyId.isBlank()) {
             throw new IllegalArgumentException("An idempotency key needs a company");
         }
@@ -135,6 +162,7 @@ public class IdempotencyService {
                 .setParameter("id", UUID.randomUUID().toString())
                 .setParameter("tenantId", companyId)
                 .setParameter("key", key)
+                .setParameter("operation", operation)
                 .setParameter("hash", hash)
                 .setParameter("burned", burned)
                 .setParameter("createdAt", Instant.now())
@@ -153,6 +181,14 @@ public class IdempotencyService {
         if (key.length() > MAX_KEY_LENGTH) {
             throw new BusinessException("The Idempotency-Key can have at most " + MAX_KEY_LENGTH + " characters");
         }
+    }
+
+    private static String requireOperation(String operation) {
+        if (operation == null || operation.isBlank() || operation.length() > MAX_OPERATION_LENGTH) {
+            throw new IllegalArgumentException("An operation name of up to " + MAX_OPERATION_LENGTH
+                    + " characters is needed");
+        }
+        return operation;
     }
 
     private static String hash(Object body) {
