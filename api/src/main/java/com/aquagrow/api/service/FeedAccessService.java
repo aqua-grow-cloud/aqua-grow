@@ -309,6 +309,29 @@ public class FeedAccessService {
      * @throws BusinessException if the batch has no answered request, it is closing, or the warehouse refuses
      */
     public String tokenFor(String batchId) {
+        return drawRight(batchId).token();
+    }
+
+    /**
+     * What a draw for the batch needs: the access it is drawn under and that access's token.
+     *
+     * @param accessId the warehouse's id of the batch's latest answered request
+     * @param token    never logged or returned to a browser
+     */
+    public record DrawRight(String accessId, String token) {
+
+        @Override
+        public String toString() {
+            return "DrawRight[accessId=" + accessId + ", token=***]";
+        }
+    }
+
+    /**
+     * As {@link #tokenFor}, with the access the token belongs to.
+     *
+     * @throws BusinessException if the batch has no answered request, it is closing, or the warehouse refuses
+     */
+    public DrawRight drawRight(String batchId) {
         if (!properties.isConfigured()) {
             throw new BusinessException("The feed warehouse is not in use");
         }
@@ -330,7 +353,7 @@ public class FeedAccessService {
                 throw new BusinessException("This batch's access to warehouse feed is closed");
             }
             if (state.getFeedToken() != null) {
-                return state.getFeedToken();
+                return new DrawRight(link.getAccessId(), state.getFeedToken());
             }
             Instant now = Instant.now();
             String claim = UUID.randomUUID().toString();
@@ -345,7 +368,7 @@ public class FeedAccessService {
                 }
                 if (links.storeToken(linkId, claim, collected) == 1) {
                     log.info("A feed token was collected for access {} of batch {}", link.getAccessId(), batchId);
-                    return collected;
+                    return new DrawRight(link.getAccessId(), collected);
                 }
             }
             if (Instant.now().isAfter(giveUpAt)) {

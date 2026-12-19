@@ -1,5 +1,6 @@
 package com.aquagrow.api.controller;
 
+import com.aquagrow.api.config.LocalFeedStockWrite;
 import java.util.Objects;
 import java.util.List;
 
@@ -40,6 +41,7 @@ public class FeedOrderController {
         return feedOrderService.getAllOrders();
     }
 
+    @LocalFeedStockWrite
     @PostMapping
     public FeedOrder createOrder(@RequestBody FeedOrder order) {
         tenantAuthorizationService.requireRootTenant();
@@ -77,6 +79,7 @@ public class FeedOrderController {
                 .orElse(ResponseEntity.notFound().build());
     }
 
+    @LocalFeedStockWrite
     @PutMapping("/{id}/confirm")
     public ResponseEntity<FeedOrder> confirmOrder(@PathVariable String id) {
         return feedOrderService.confirmOrder(id)
@@ -84,6 +87,7 @@ public class FeedOrderController {
                 .orElse(ResponseEntity.notFound().build());
     }
 
+    @LocalFeedStockWrite
     @PutMapping("/{id}/receive")
     public ResponseEntity<FeedOrder> receiveOrder(@PathVariable String id) {
         return feedOrderService.receiveOrder(id)
@@ -91,6 +95,7 @@ public class FeedOrderController {
                 .orElse(ResponseEntity.notFound().build());
     }
 
+    @LocalFeedStockWrite
     @PutMapping("/{id}/payment")
     public ResponseEntity<FeedOrder> updatePaymentStatus(
             @PathVariable String id,
@@ -100,6 +105,7 @@ public class FeedOrderController {
                 .orElse(ResponseEntity.notFound().build());
     }
 
+    @LocalFeedStockWrite
     @DeleteMapping("/{id}")
     public ResponseEntity<Void> cancelOrder(@PathVariable String id) {
         return feedOrderService.cancelOrder(id)

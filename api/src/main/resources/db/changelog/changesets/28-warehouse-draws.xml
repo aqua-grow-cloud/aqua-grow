@@ -1,0 +1,161 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<databaseChangeLog
+        xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+        xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog
+        http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-latest.xsd">
+
+    <changeSet id="28-warehouse-draws" author="aquagrow">
+        <comment>Feed log changes made through the warehouse: each operation under its Idempotency-Key, the
+            warehouse issues behind each feed log, and the returns of feed, each recorded before it is sent.</comment>
+
+        <createTable tableName="feed_draws">
+            <column name="id" type="VARCHAR(36)">
+                <constraints primaryKey="true" nullable="false"/>
+            </column>
+            <column name="tenant_id" type="VARCHAR(255)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="company_id" type="VARCHAR(255)">
+                <constraints nullable="false"/>
+            </column>
+            <!-- The key the browser sent, or one api made up -->
+            <column name="idem_key" type="VARCHAR(255)">
+                <constraints nullable="false"/>
+            </column>
+            <!-- CREATE, BULK, UPDATE or DELETE -->
+            <column name="operation" type="VARCHAR(16)">
+                <constraints nullable="false"/>
+            </column>
+            <!-- What was asked of api, to tell a repeat from another request and to finish it later -->
+            <column name="request" type="TEXT">
+                <constraints nullable="false"/>
+            </column>
+            <column name="feed_log_id" type="VARCHAR(255)"/>
+            <!-- The warehouse draw: api's own key and the exact bytes sent under it -->
+            <column name="warehouse_key" type="VARCHAR(36)"/>
+            <column name="draw_body" type="TEXT"/>
+            <column name="sends" type="INTEGER" defaultValueNumeric="0">
+                <constraints nullable="false"/>
+            </column>
+            <!-- PENDING, DONE or UNDONE -->
+            <column name="state" type="VARCHAR(16)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="result_log_ids" type="TEXT"/>
+            <column name="message" type="TEXT"/>
+            <column name="cancel_requested_at" type="TIMESTAMP WITH TIME ZONE"/>
+            <!-- Why recovery could not finish it yet; set means someone should look -->
+            <column name="recovery_error" type="TEXT"/>
+            <column name="recovery_attempts" type="INTEGER" defaultValueNumeric="0">
+                <constraints nullable="false"/>
+            </column>
+            <column name="created_at" type="TIMESTAMP WITH TIME ZONE">
+                <constraints nullable="false"/>
+            </column>
+            <column name="finished_at" type="TIMESTAMP WITH TIME ZONE"/>
+        </createTable>
+
+        <addUniqueConstraint tableName="feed_draws" columnNames="tenant_id, idem_key"
+                             constraintName="uq_feed_draws_tenant_key"/>
+
+        <createIndex indexName="idx_feed_draws_state_created" tableName="feed_draws">
+            <column name="state"/>
+            <column name="created_at"/>
+        </createIndex>
+
+        <createIndex indexName="idx_feed_draws_tenant_log" tableName="feed_draws">
+            <column name="tenant_id"/>
+            <column name="feed_log_id"/>
+        </createIndex>
+
+        <createTable tableName="feed_log_issues">
+            <column name="id" type="VARCHAR(36)">
+                <constraints primaryKey="true" nullable="false"/>
+            </column>
+            <column name="tenant_id" type="VARCHAR(255)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="feed_log_id" type="VARCHAR(255)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="issue_id" type="VARCHAR(255)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="access_id" type="VARCHAR(255)">
+                <constraints nullable="false"/>
+            </column>
+            <!-- What of the issue this log still holds -->
+            <column name="kg" type="NUMERIC(14,3)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="created_at" type="TIMESTAMP WITH TIME ZONE">
+                <constraints nullable="false"/>
+            </column>
+        </createTable>
+
+        <addUniqueConstraint tableName="feed_log_issues" columnNames="tenant_id, issue_id"
+                             constraintName="uq_feed_log_issues_tenant_issue"/>
+
+        <createIndex indexName="idx_feed_log_issues_tenant_log" tableName="feed_log_issues">
+            <column name="tenant_id"/>
+            <column name="feed_log_id"/>
+        </createIndex>
+
+        <createTable tableName="feed_returns">
+            <column name="id" type="VARCHAR(36)">
+                <constraints primaryKey="true" nullable="false"/>
+            </column>
+            <column name="tenant_id" type="VARCHAR(255)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="company_id" type="VARCHAR(255)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="draw_id" type="VARCHAR(36)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="feed_log_id" type="VARCHAR(255)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="issue_id" type="VARCHAR(255)">
+                <constraints nullable="false"/>
+            </column>
+            <!-- Sent again, with the same kg, until the warehouse answers -->
+            <column name="return_key" type="VARCHAR(36)">
+                <constraints nullable="false" unique="true" uniqueConstraintName="uq_feed_returns_key"/>
+            </column>
+            <column name="kg" type="NUMERIC(14,3)">
+                <constraints nullable="false"/>
+            </column>
+            <!-- PENDING, DONE or REFUSED -->
+            <column name="state" type="VARCHAR(16)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="message" type="TEXT"/>
+            <column name="recovery_error" type="TEXT"/>
+            <column name="recovery_attempts" type="INTEGER" defaultValueNumeric="0">
+                <constraints nullable="false"/>
+            </column>
+            <column name="created_at" type="TIMESTAMP WITH TIME ZONE">
+                <constraints nullable="false"/>
+            </column>
+            <column name="finished_at" type="TIMESTAMP WITH TIME ZONE"/>
+        </createTable>
+
+        <createIndex indexName="idx_feed_returns_state_created" tableName="feed_returns">
+            <column name="state"/>
+            <column name="created_at"/>
+        </createIndex>
+
+        <createIndex indexName="idx_feed_returns_tenant_log" tableName="feed_returns">
+            <column name="tenant_id"/>
+            <column name="feed_log_id"/>
+        </createIndex>
+
+        <createIndex indexName="idx_feed_returns_draw" tableName="feed_returns">
+            <column name="draw_id"/>
+        </createIndex>
+    </changeSet>
+
+</databaseChangeLog>

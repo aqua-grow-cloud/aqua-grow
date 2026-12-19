@@ -6,9 +6,7 @@ import org.aspectj.lang.annotation.Aspect;
 import org.aspectj.lang.annotation.Before;
 import org.hibernate.Session;
 import com.aquagrow.api.warehouse.WarehousePaths;
-import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.stereotype.Component;
-import org.springframework.util.AntPathMatcher;
 import org.springframework.web.context.request.RequestContextHolder;
 import org.springframework.web.context.request.ServletRequestAttributes;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
@@ -16,8 +14,6 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
 @Aspect
 @Component
 public class TenantAspect {
-
-    private static final AntPathMatcher PATHS = new AntPathMatcher();
 
     @PersistenceContext
     private EntityManager entityManager;
@@ -45,8 +41,6 @@ public class TenantAspect {
         if (!(RequestContextHolder.getRequestAttributes() instanceof ServletRequestAttributes attributes)) {
             return false;
         }
-        HttpServletRequest request = attributes.getRequest();
-        String path = request.getRequestURI().substring(request.getContextPath().length());
-        return WarehousePaths.WITHOUT_OPEN_SESSION.stream().anyMatch(pattern -> PATHS.match(pattern, path));
+        return WarehousePaths.isWithoutOpenSession(attributes.getRequest());
     }
 }

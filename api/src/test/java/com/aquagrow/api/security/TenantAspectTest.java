@@ -61,8 +61,33 @@ class TenantAspectTest {
         assertThatThrownBy(aspect::enableTenantFilter).isInstanceOf(IllegalStateException.class);
     }
 
+    @Test
+    void aFeedLogWriteWithoutASessionGoesOnUnfiltered() {
+        for (String[] write : new String[][]{{"POST", "/api/feed-logs"}, {"POST", "/api/feed-logs/bulk"},
+                {"PUT", "/api/feed-logs/log-1"}, {"DELETE", "/api/feed-logs/log-1"}}) {
+            request(write[0], write[1]);
+
+            assertThatCode(aspect::enableTenantFilter).doesNotThrowAnyException();
+        }
+        verify(entityManager, never()).unwrap(any());
+    }
+
+    @Test
+    void readingFeedLogsWithoutASessionFailsAsBefore() {
+        for (String path : new String[]{"/api/feed-logs", "/api/feed-logs/batch/b-1",
+                "/api/feed-logs/low-stock-alerts"}) {
+            request("GET", path);
+
+            assertThatThrownBy(aspect::enableTenantFilter).isInstanceOf(IllegalStateException.class);
+        }
+    }
+
     private static void request(String path) {
-        MockHttpServletRequest request = new MockHttpServletRequest("GET", path);
+        request("GET", path);
+    }
+
+    private static void request(String method, String path) {
+        MockHttpServletRequest request = new MockHttpServletRequest(method, path);
         RequestContextHolder.setRequestAttributes(new ServletRequestAttributes(request));
     }
 }

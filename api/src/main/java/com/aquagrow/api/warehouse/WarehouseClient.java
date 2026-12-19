@@ -134,6 +134,21 @@ public class WarehouseClient {
                 .retrieve().body(WarehouseApi.DrawResult.class));
     }
 
+    /**
+     * Draws with a body stored earlier, sent as given, byte for byte, so that a resend under the same key is the
+     * same request to the warehouse.
+     */
+    public WarehouseApi.DrawResult draw(String idempotencyKey, String feedToken, String jsonBody) {
+        String bearer = userBearer();
+        return call(() -> rest.post().uri(url("/api/draws"))
+                .header(HttpHeaders.AUTHORIZATION, bearer)
+                .header("Idempotency-Key", idempotencyKey)
+                .header("X-Feed-Token", feedToken)
+                .contentType(MediaType.APPLICATION_JSON)
+                .body(jsonBody.getBytes(StandardCharsets.UTF_8))
+                .retrieve().body(WarehouseApi.DrawResult.class));
+    }
+
     /** Gives feed back from an issue. Needs no token. */
     public WarehouseApi.ReturnResult returnFeed(String idempotencyKey, String issueId, BigDecimal kg) {
         String bearer = userBearer();

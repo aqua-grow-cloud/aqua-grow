@@ -12,8 +12,11 @@ import jakarta.persistence.EntityManager;
 import jakarta.persistence.LockModeType;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
@@ -24,6 +27,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.stream.Collectors;
 import java.util.Optional;
+import java.util.function.Supplier;
 
 /**
  * Service for managing feed logs and feed consumption analytics.
@@ -42,6 +46,100 @@ public class FeedService {
     private final FeedStockRepository feedStockRepository;
     private final EntityManager entityManager;
 
+    /** Feeding through the warehouse. Absent where FeedService is built by hand: then it is never switched on. */
+    private WarehouseFeedingService warehouseFeeding;
+
+    /** The transaction of a write from the farm's own stock. Absent where FeedService is built by hand. */
+    private TransactionTemplate localTransactions;
+
+    @Autowired(required = false)
+    void setWarehouseFeeding(WarehouseFeedingService warehouseFeeding) {
+        this.warehouseFeeding = warehouseFeeding;
+    }
+
+    @Autowired(required = false)
+    void setTransactionManager(PlatformTransactionManager transactionManager) {
+        this.localTransactions = new TransactionTemplate(transactionManager);
+    }
+
+    // ---- Writes: the one branch between the warehouse and the farm's own stock ----
+
+    public FeedLog createFeedLog(FeedLog feedLog) {
+        return createFeedLog(feedLog, null);
+    }
+
+    /**
+     * Logs a feeding: drawn from the warehouse when the company is switched on, otherwise from the farm's own stock
+     * exactly as before.
+     *
+     * @param idempotencyKey makes a retried request one feeding; a new one is made up when absent
+     */
+    public FeedLog createFeedLog(FeedLog feedLog, String idempotencyKey) {
+        if (feedsFromWarehouse()) {
+            return warehouseFeeding.create(feedLog, idempotencyKey);
+        }
+        return local(() -> createLocalFeedLog(feedLog));
+    }
+
+    public BulkFeedLogResponse createFeedLogsBulk(BulkFeedLogRequest request) {
+        return createFeedLogsBulk(request, null);
+    }
+
+    public BulkFeedLogResponse createFeedLogsBulk(BulkFeedLogRequest request, String idempotencyKey) {
+        if (feedsFromWarehouse()) {
+            return warehouseFeeding.createBulk(request, idempotencyKey);
+        }
+        return local(() -> createLocalFeedLogsBulk(request));
+    }
+
+    public FeedLog updateFeedLog(String id, FeedLog updated) {
+        return updateFeedLog(id, updated, null);
+    }
+
+    public FeedLog updateFeedLog(String id, FeedLog updated, String idempotencyKey) {
+        if (feedsFromWarehouse()) {
+            return warehouseFeeding.update(id, updated, idempotencyKey);
+        }
+        return local(() -> updateLocalFeedLog(id, updated));
+    }
+
+    public void deleteFeedLog(String id) {
+        deleteFeedLog(id, null);
+    }
+
+    public void deleteFeedLog(String id, String idempotencyKey) {
+        if (feedsFromWarehouse()) {
+            warehouseFeeding.delete(id, idempotencyKey);
+            return;
+        }
+        local(() -> {
+            deleteLocalFeedLog(id);
+            return null;
+        });
+    }
+
+    /**
+     * Asked with no session open: the feed log writes are listed in {@code WarehousePaths}, and without a warehouse
+     * URL nothing is asked at all.
+     */
+    private boolean feedsFromWarehouse() {
+        return warehouseFeeding != null && warehouseFeeding.isSwitchedOn();
+    }
+
+    /**
+     * Today's write, in a transaction with the tenant filter on as {@code TenantAspect} switched it on before the
+     * feed log writes ran without an open session. Built by hand (unit tests) it runs in the caller's transaction.
+     */
+    private <T> T local(Supplier<T> work) {
+        if (localTransactions == null) {
+            return work.get();
+        }
+        return localTransactions.execute(status -> {
+            scopeTenantFilterTo(TenantContext.getTenantId());
+            return work.get();
+        });
+    }
+
     /**
      * Creates a new feed log entry and updates feed stock inventory.
      * Sets the tenant ID from the current security context.
@@ -50,8 +148,7 @@ public class FeedService {
      * @return the created feed log with generated ID
      * @throws BusinessException if tenant context is missing or insufficient stock
      */
-    @Transactional
-    public FeedLog createFeedLog(FeedLog feedLog) {
+    private FeedLog createLocalFeedLog(FeedLog feedLog) {
         String tenantId = TenantContext.getTenantId();
         if (tenantId == null) {
             throw new BusinessException("Tenant context is required");
@@ -85,8 +182,7 @@ public class FeedService {
      * @throws BusinessException if the request is invalid, the feed type is unknown
      *                           or stock is insufficient
      */
-    @Transactional
-    public BulkFeedLogResponse createFeedLogsBulk(BulkFeedLogRequest request) {
+    private BulkFeedLogResponse createLocalFeedLogsBulk(BulkFeedLogRequest request) {
         String tenantId = TenantContext.getTenantId();
         if (tenantId == null) {
             throw new BusinessException("Tenant context is required");
@@ -121,7 +217,7 @@ public class FeedService {
         return new BulkFeedLogResponse(ids, totalKg, remainingStock(stockTenantId, request.feedType()));
     }
 
-    private void validateBulkRequest(BulkFeedLogRequest request) {
+    static void validateBulkRequest(BulkFeedLogRequest request) {
         if (request == null || request.batchId() == null || request.batchId().isBlank()) {
             throw new BusinessException("batchId is required");
         }
@@ -330,8 +426,7 @@ public class FeedService {
      * @return the saved feed log
      * @throws BusinessException if the feed log is not found or insufficient stock
      */
-    @Transactional
-    public FeedLog updateFeedLog(String id, FeedLog updated) {
+    private FeedLog updateLocalFeedLog(String id, FeedLog updated) {
         FeedLog existing = lockFeedLog(id);
 
         String tenantId = existing.getTenantId();
@@ -367,8 +462,7 @@ public class FeedService {
      * @param id the feed log ID
      * @throws BusinessException if the feed log is not found
      */
-    @Transactional
-    public void deleteFeedLog(String id) {
+    private void deleteLocalFeedLog(String id) {
         FeedLog existing = lockFeedLog(id);
 
         String tenantId = existing.getTenantId();

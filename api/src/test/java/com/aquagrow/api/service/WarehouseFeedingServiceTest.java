@@ -1,0 +1,832 @@
+package com.aquagrow.api.service;
+
+import com.aquagrow.api.dto.BulkFeedLogRequest;
+import com.aquagrow.api.dto.BulkFeedLogResponse;
+import com.aquagrow.api.exception.BusinessException;
+import com.aquagrow.api.exception.WarehouseRefusalException;
+import com.aquagrow.api.exception.WarehouseUnavailableException;
+import com.aquagrow.api.model.FeedAccessLink;
+import com.aquagrow.api.model.FeedDraw;
+import com.aquagrow.api.model.FeedLog;
+import com.aquagrow.api.model.FeedLogIssue;
+import com.aquagrow.api.model.FeedReturn;
+import com.aquagrow.api.model.FeedStock;
+import com.aquagrow.api.repository.FeedAccessLinkRepository;
+import com.aquagrow.api.repository.FeedDrawRepository;
+import com.aquagrow.api.repository.FeedLogIssueRepository;
+import com.aquagrow.api.repository.FeedLogRepository;
+import com.aquagrow.api.repository.FeedReturnRepository;
+import com.aquagrow.api.repository.FeedStockRepository;
+import com.aquagrow.api.security.TenantContext;
+import com.aquagrow.api.security.TenantIsolationException;
+import com.aquagrow.api.support.PostgresTest;
+import com.aquagrow.api.warehouse.CompanyFeedStatusService;
+import com.aquagrow.api.warehouse.WarehouseApi;
+import com.aquagrow.api.warehouse.WarehouseClient;
+import com.aquagrow.api.warehouse.WarehouseProperties;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.context.properties.EnableConfigurationProperties;
+import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.context.annotation.Import;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.context.TestPropertySource;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
+import tools.jackson.databind.json.JsonMapper;
+
+import java.math.BigDecimal;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.Callable;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+/**
+ * Feed logs of a company that feeds from the warehouse, on real PostgreSQL with the warehouse mocked: draws, edits,
+ * deletes, failures halfway and the recovery that finishes them.
+ */
+@PostgresTest
+@Import({FeedService.class, WarehouseFeedingService.class, FeedDrawRecovery.class, FeedAccessService.class,
+        CompanyFeedStatusService.class, WarehouseFeedingServiceTest.Config.class})
+@TestPropertySource(properties = "warehouse.url=http://warehouse.test")
+class WarehouseFeedingServiceTest {
+
+    /** A sub-account: it draws as itself, under its parent farm's company. */
+    private static final String ACCOUNT = "branch-1";
+    private static final String COMPANY = "farm-1";
+    private static final String BATCH = "batch-1";
+    private static final String FEED = "Grower 3mm";
+    private static final LocalDate DAY = LocalDate.of(2026, 12, 18);
+    private static final JsonMapper JSON = JsonMapper.builder().build();
+
+    @TestConfiguration
+    @EnableConfigurationProperties(WarehouseProperties.class)
+    static class Config {
+    }
+
+    @Autowired private FeedService feedService;
+    @Autowired private FeedDrawRecovery recovery;
+    @Autowired private WarehouseProperties properties;
+    @Autowired private FeedLogRepository feedLogs;
+    @Autowired private FeedLogIssueRepository logIssues;
+    @Autowired private FeedDrawRepository draws;
+    @Autowired private FeedReturnRepository returns;
+    @Autowired private FeedAccessLinkRepository accessLinks;
+    @Autowired private FeedStockRepository feedStocks;
+    @Autowired private JdbcTemplate jdbcTemplate;
+    @Autowired private PlatformTransactionManager transactionManager;
+    @MockitoBean private WarehouseClient warehouse;
+
+    private final AtomicInteger issueIds = new AtomicInteger();
+
+    @BeforeEach
+    void setUp() {
+        jdbcTemplate.execute("TRUNCATE feed_draws, feed_returns, feed_log_issues, feed_logs, feed_stock, "
+                + "feed_access_links, feed_company_statuses CASCADE");
+        jdbcTemplate.execute("DROP TRIGGER IF EXISTS refuse_feed_logs ON feed_logs");
+        properties.setUrl("http://warehouse.test");
+        access(ACCOUNT, COMPANY, "acc-1", "tok-1", Instant.now().minusSeconds(60));
+        // The parent farm's own access to a batch of the same id must never be used by the branch
+        access(COMPANY, COMPANY, "acc-parent", "tok-parent", Instant.now());
+        signIn(ACCOUNT, COMPANY);
+        when(warehouse.me()).thenReturn(CompanyFeedStatusService.ACTIVE);
+        when(warehouse.draw(anyString(), anyString(), anyString())).thenAnswer(call -> issued(call.getArgument(2)));
+        when(warehouse.returnFeed(anyString(), anyString(), any())).thenAnswer(call ->
+                new WarehouseApi.ReturnResult(call.getArgument(1), call.getArgument(2), BigDecimal.ZERO));
+        when(warehouse.systemReturn(anyString(), anyString(), anyString(), any())).thenAnswer(call ->
+                new WarehouseApi.ReturnResult(call.getArgument(2), call.getArgument(3), BigDecimal.ZERO));
+        when(warehouse.systemCancelDraw(anyString(), anyString())).thenReturn(new WarehouseApi.DrawResult(List.of()));
+        when(warehouse.availability()).thenReturn(List.of(new WarehouseApi.Availability(FEED,
+                new BigDecimal("460.000"))));
+    }
+
+    @AfterEach
+    void tearDown() {
+        jdbcTemplate.execute("DROP TRIGGER IF EXISTS refuse_feed_logs ON feed_logs");
+        TenantContext.clear();
+    }
+
+    // ---- Drawing ----
+
+    @Test
+    void aFeedingIsDrawnAsTheSubAccountAndSavedWithItsIssue() {
+        FeedLog saved = feedService.createFeedLog(feeding(40), "k-1");
+
+        ArgumentCaptor<String> body = ArgumentCaptor.forClass(String.class);
+        verify(warehouse).draw(anyString(), eq("tok-1"), body.capture());
+        WarehouseApi.DrawRequest sent = JSON.readValue(body.getValue(), WarehouseApi.DrawRequest.class);
+        assertThat(sent.accessId()).isEqualTo("acc-1");
+        assertThat(sent.feedType()).isEqualTo(FEED);
+        assertThat(sent.lines()).singleElement().satisfies(line -> {
+            assertThat(line.feedingDate()).isEqualTo(DAY);
+            assertThat(line.kg()).isEqualByComparingTo("40");
+        });
+        assertThat(sent.replacesIssueIds()).isEmpty();
+
+        assertThat(saved.getTenantId()).isEqualTo(ACCOUNT);
+        assertThat(saved.getAmount()).isEqualTo(40.0);
+        assertThat(links(saved.getId())).containsExactly("i-1=40");
+        FeedDraw draw = onlyDraw();
+        assertThat(draw.getState()).isEqualTo(FeedDraw.DrawState.DONE);
+        assertThat(draw.getTenantId()).isEqualTo(ACCOUNT);
+        assertThat(draw.getCompanyId()).isEqualTo(COMPANY);
+        assertThat(draw.getIdemKey()).isEqualTo("k-1");
+        // api's own key, so that one account's key can never touch another account's draw
+        assertThat(draw.getWarehouseKey()).isNotEqualTo("k-1");
+        verify(warehouse, never()).returnFeed(anyString(), anyString(), any());
+    }
+
+    @Test
+    void aBulkEntryIsOneDrawWithOneIssuePerLogInLineOrder() {
+        BulkFeedLogResponse response = feedService.createFeedLogsBulk(new BulkFeedLogRequest(BATCH, FEED, List.of(
+                new BulkFeedLogRequest.Entry(DAY, "07:00", 20.0),
+                new BulkFeedLogRequest.Entry(DAY.minusDays(1), "17:00", 15.5))), "k-1");
+
+        verify(warehouse, times(1)).draw(anyString(), anyString(), anyString());
+        assertThat(response.createdIds()).hasSize(2);
+        assertThat(response.totalKg()).isEqualTo(35.5);
+        assertThat(response.remainingStockKg()).isEqualTo(460.0);
+        FeedLog first = feedLogs.findById(response.createdIds().get(0)).orElseThrow();
+        FeedLog second = feedLogs.findById(response.createdIds().get(1)).orElseThrow();
+        assertThat(first.getAmount()).isEqualTo(20.0);
+        assertThat(first.getTime()).isEqualTo("07:00");
+        assertThat(links(first.getId())).containsExactly("i-1=20");
+        assertThat(second.getDate()).isEqualTo(DAY.minusDays(1));
+        assertThat(links(second.getId())).containsExactly("i-2=15.5");
+    }
+
+    @Test
+    void aWarehouseRefusalSavesNoLog() {
+        doThrow(new WarehouseRefusalException(400, "This would take more than the daily maximum"))
+                .when(warehouse).draw(anyString(), anyString(), anyString());
+
+        assertThatThrownBy(() -> feedService.createFeedLog(feeding(80), "k-1"))
+                .hasMessage("This would take more than the daily maximum");
+
+        assertThat(feedLogs.findAll()).isEmpty();
+        assertThat(onlyDraw().getState()).isEqualTo(FeedDraw.DrawState.UNDONE);
+        // Sent once and refused: nothing was drawn, so nothing needs cancelling
+        verify(warehouse, never()).systemCancelDraw(anyString(), anyString());
+        // A retry of the same click is told what happened, and draws nothing
+        assertThatThrownBy(() -> feedService.createFeedLog(feeding(80), "k-1"))
+                .hasMessage("This would take more than the daily maximum");
+        verify(warehouse, times(1)).draw(anyString(), anyString(), anyString());
+    }
+
+    @Test
+    void warehouseDownSavesNoLogAndSaysSoAndRecoveryUndoesWhatItMayHaveIssued() {
+        doThrow(new WarehouseUnavailableException())
+                .when(warehouse).draw(anyString(), anyString(), anyString());
+
+        assertThatThrownBy(() -> feedService.createFeedLog(feeding(40), "k-1"))
+                .isInstanceOf(WarehouseUnavailableException.class)
+                .hasMessage(WarehouseUnavailableException.MESSAGE);
+        assertThat(feedLogs.findAll()).isEmpty();
+        FeedDraw draw = onlyDraw();
+        assertThat(draw.getState()).isEqualTo(FeedDraw.DrawState.PENDING);
+
+        // Not yet: the browser may still retry it
+        assertThat(recoverAsJob().undone()).isZero();
+        age(draw, 6);
+        assertThat(recoverAsJob().undone()).isEqualTo(1);
+
+        verify(warehouse).systemCancelDraw(COMPANY, draw.getWarehouseKey());
+        assertThat(onlyDraw().getState()).isEqualTo(FeedDraw.DrawState.UNDONE);
+        assertThatThrownBy(() -> feedService.createFeedLog(feeding(40), "k-1"))
+                .hasMessage(WarehouseFeedingService.NOT_SAVED);
+        assertThat(feedLogs.findAll()).isEmpty();
+    }
+
+    @Test
+    void aFailedLogSaveIsUndoneByRecovery() {
+        refuseFeedLogInserts();
+
+        assertThatThrownBy(() -> feedService.createFeedLog(feeding(40), "k-1"))
+                .hasMessage(WarehouseFeedingService.SAVE_FAILED);
+
+        jdbcTemplate.execute("DROP TRIGGER refuse_feed_logs ON feed_logs");
+        assertThat(feedLogs.findAll()).isEmpty();
+        assertThat(logIssues.findAll()).isEmpty();
+        FeedDraw draw = onlyDraw();
+        assertThat(draw.getState()).isEqualTo(FeedDraw.DrawState.PENDING);
+        age(draw, 6);
+
+        recoverAsJob();
+
+        verify(warehouse).systemCancelDraw(COMPANY, draw.getWarehouseKey());
+        assertThat(onlyDraw().getState()).isEqualTo(FeedDraw.DrawState.UNDONE);
+        assertThat(feedLogs.findAll()).isEmpty();
+    }
+
+    @Test
+    void aRepeatedKeyDrawsOnce() {
+        FeedLog first = feedService.createFeedLog(feeding(40), "k-1");
+        FeedLog again = feedService.createFeedLog(feeding(40), "k-1");
+
+        assertThat(again.getId()).isEqualTo(first.getId());
+        verify(warehouse, times(1)).draw(anyString(), anyString(), anyString());
+        assertThat(feedLogs.findAll()).hasSize(1);
+    }
+
+    @Test
+    void aKeyUsedForAnotherFeedingIsRefused() {
+        feedService.createFeedLog(feeding(40), "k-1");
+
+        assertThatThrownBy(() -> feedService.createFeedLog(feeding(30), "k-1"))
+                .hasMessage(WarehouseFeedingService.KEY_REUSED);
+        assertThat(feedLogs.findAll()).hasSize(1);
+    }
+
+    @Test
+    void withoutAKeyEveryCallIsItsOwnFeeding() {
+        feedService.createFeedLog(feeding(40));
+        feedService.createFeedLog(feeding(40));
+
+        assertThat(feedLogs.findAll()).hasSize(2);
+        assertThat(draws.findAll()).extracting(FeedDraw::getIdemKey).doesNotHaveDuplicates();
+    }
+
+    @Test
+    void aLostAnswerIsSentAgainWithTheSameKeyAndBytesAndSavedOnce() {
+        List<String> keys = new ArrayList<>();
+        List<String> bodies = new ArrayList<>();
+        doAnswer(call -> {
+            keys.add(call.getArgument(0));
+            bodies.add(call.getArgument(2));
+            if (keys.size() == 1) {
+                // Issued, but the answer never arrived
+                throw new WarehouseUnavailableException();
+            }
+            return issued(call.getArgument(2));
+        }).when(warehouse).draw(anyString(), anyString(), anyString());
+
+        assertThatThrownBy(() -> feedService.createFeedLog(feeding(40), "k-1"))
+                .isInstanceOf(WarehouseUnavailableException.class);
+        FeedLog saved = feedService.createFeedLog(feeding(40), "k-1");
+
+        assertThat(keys).hasSize(2).containsOnly(keys.get(0));
+        assertThat(bodies).hasSize(2).containsOnly(bodies.get(0));
+        assertThat(feedLogs.findAll()).extracting(FeedLog::getId).containsExactly(saved.getId());
+        assertThat(onlyDraw().getSends()).isEqualTo(2);
+    }
+
+    @Test
+    void aRetryAfterRecoveryMayHaveTakenItDrawsNothing() {
+        doThrow(new WarehouseUnavailableException())
+                .when(warehouse).draw(anyString(), anyString(), anyString());
+        assertThatThrownBy(() -> feedService.createFeedLog(feeding(40), "k-1"));
+        age(onlyDraw(), 6);
+
+        assertThatThrownBy(() -> feedService.createFeedLog(feeding(40), "k-1"))
+                .hasMessage(WarehouseFeedingService.BEING_UNDONE);
+        verify(warehouse, times(1)).draw(anyString(), anyString(), anyString());
+    }
+
+    @Test
+    void aRefusalOfAResendCancelsTheKeyInCaseTheFirstSendIssued() {
+        AtomicInteger sends = new AtomicInteger();
+        doAnswer(call -> {
+            if (sends.incrementAndGet() == 1) {
+                throw new WarehouseUnavailableException();
+            }
+            throw new WarehouseRefusalException(400, "Not enough Grower 3mm available to you");
+        }).when(warehouse).draw(anyString(), anyString(), anyString());
+        assertThatThrownBy(() -> feedService.createFeedLog(feeding(40), "k-1"));
+
+        assertThatThrownBy(() -> feedService.createFeedLog(feeding(40), "k-1"))
+                .hasMessage("Not enough Grower 3mm available to you");
+
+        verify(warehouse).systemCancelDraw(COMPANY, onlyDraw().getWarehouseKey());
+        assertThat(onlyDraw().getState()).isEqualTo(FeedDraw.DrawState.UNDONE);
+        assertThat(feedLogs.findAll()).isEmpty();
+    }
+
+    @Test
+    void twoRequestsWithOneKeyAtOnceSaveOneFeeding() throws Exception {
+        CountDownLatch bothSent = new CountDownLatch(2);
+        doAnswer(call -> {
+            bothSent.countDown();
+            bothSent.await(2, TimeUnit.SECONDS);
+            // The warehouse answers a repeat of its key with the first result
+            return new WarehouseApi.DrawResult(List.of(new WarehouseApi.DrawResult.Issued("i-1", DAY,
+                    new BigDecimal("40.000"), BigDecimal.ONE)));
+        }).when(warehouse).draw(anyString(), anyString(), anyString());
+
+        List<String> ids = runTogether(2, () -> feedService.createFeedLog(feeding(40), "k-1").getId());
+
+        assertThat(ids).hasSize(2).containsOnly(ids.get(0));
+        assertThat(feedLogs.findAll()).hasSize(1);
+        assertThat(logIssues.findAll()).hasSize(1);
+        assertThat(onlyDraw().getState()).isEqualTo(FeedDraw.DrawState.DONE);
+    }
+
+    @Test
+    void aDrawAnsweredWhileRecoveryCancelsItSavesNothing() throws Exception {
+        CountDownLatch sent = new CountDownLatch(1);
+        CountDownLatch cancelled = new CountDownLatch(1);
+        doAnswer(call -> {
+            sent.countDown();
+            cancelled.await(5, TimeUnit.SECONDS);
+            return issued(call.getArgument(2));
+        }).when(warehouse).draw(anyString(), anyString(), anyString());
+        ExecutorService pool = Executors.newSingleThreadExecutor();
+        try {
+            Future<?> feeding = pool.submit(() -> {
+                signIn(ACCOUNT, COMPANY);
+                try {
+                    return feedService.createFeedLog(feeding(40), "k-1");
+                } finally {
+                    TenantContext.clear();
+                }
+            });
+            assertThat(sent.await(5, TimeUnit.SECONDS)).isTrue();
+            age(onlyDraw(), 6);
+            // Recovery decides to cancel, but the warehouse does not answer it yet
+            when(warehouse.systemCancelDraw(anyString(), anyString())).thenThrow(new WarehouseUnavailableException());
+            assertThat(recoverAsJob().undone()).isZero();
+            cancelled.countDown();
+
+            assertThatThrownBy(() -> feeding.get(10, TimeUnit.SECONDS))
+                    .hasRootCauseMessage(WarehouseFeedingService.BEING_UNDONE);
+        } finally {
+            pool.shutdownNow();
+        }
+        assertThat(feedLogs.findAll()).isEmpty();
+        assertThat(onlyDraw().getState()).isEqualTo(FeedDraw.DrawState.PENDING);
+
+        org.mockito.Mockito.reset(warehouse);
+        when(warehouse.systemCancelDraw(anyString(), anyString())).thenReturn(new WarehouseApi.DrawResult(List.of()));
+        assertThat(recoverAsJob().undone()).isEqualTo(1);
+        assertThat(onlyDraw().getState()).isEqualTo(FeedDraw.DrawState.UNDONE);
+        assertThat(feedLogs.findAll()).isEmpty();
+    }
+
+    @Test
+    void aCancelTheWarehouseRefusesStaysPendingFlaggedAndIsTriedAgain() {
+        doThrow(new WarehouseUnavailableException())
+                .when(warehouse).draw(anyString(), anyString(), anyString());
+        when(warehouse.systemCancelDraw(anyString(), anyString())).thenThrow(new WarehouseRefusalException(400,
+                "Issue i-1 of this draw has since been replaced by another draw; cancel that draw first"));
+        assertThatThrownBy(() -> feedService.createFeedLog(feeding(40), "k-1"));
+        age(onlyDraw(), 6);
+
+        assertThat(recoverAsJob().undone()).isZero();
+        assertThat(recoverAsJob().undone()).isZero();
+
+        FeedDraw draw = onlyDraw();
+        assertThat(draw.getState()).isEqualTo(FeedDraw.DrawState.PENDING);
+        assertThat(draw.getRecoveryError()).contains("since been replaced");
+        assertThat(draw.getRecoveryAttempts()).isEqualTo(2);
+        verify(warehouse, times(2)).systemCancelDraw(COMPANY, draw.getWarehouseKey());
+    }
+
+    @Test
+    void nothingOlderThanTheWarehouseKeepsKeysIsSentAgain() {
+        doThrow(new WarehouseUnavailableException())
+                .when(warehouse).draw(anyString(), anyString(), anyString());
+        assertThatThrownBy(() -> feedService.createFeedLog(feeding(40), "k-1"));
+        jdbcTemplate.update("UPDATE feed_draws SET created_at = now() - interval '91 days'");
+
+        recoverAsJob();
+
+        verify(warehouse, never()).systemCancelDraw(anyString(), anyString());
+        assertThat(onlyDraw().getState()).isEqualTo(FeedDraw.DrawState.PENDING);
+        assertThat(onlyDraw().getRecoveryError()).contains("not sent again");
+        assertThatThrownBy(() -> feedService.createFeedLog(feeding(40), "k-1"))
+                .hasMessage(WarehouseFeedingService.BEING_UNDONE);
+        verify(warehouse, times(1)).draw(anyString(), anyString(), anyString());
+    }
+
+    // ---- Editing ----
+
+    @Test
+    void editingFortyToThirtyKgReturnsTen() {
+        FeedLog log = feedService.createFeedLog(feeding(40), "k-1");
+
+        FeedLog edited = feedService.updateFeedLog(log.getId(), edit(log, DAY, FEED, 30.0), "k-2");
+
+        verify(warehouse).returnFeed(anyString(), eq("i-1"), argThatKg("10"));
+        verify(warehouse, times(1)).draw(anyString(), anyString(), anyString());
+        assertThat(edited.getAmount()).isEqualTo(30.0);
+        assertThat(links(log.getId())).containsExactly("i-1=30");
+        assertThat(returns.findAll()).singleElement()
+                .satisfies(give -> assertThat(give.getState()).isEqualTo(FeedReturn.ReturnState.DONE));
+    }
+
+    @Test
+    void changingTheDateDrawsAnewReplacingTheIssue() {
+        FeedLog log = feedService.createFeedLog(feeding(40), "k-1");
+
+        FeedLog edited = feedService.updateFeedLog(log.getId(), edit(log, DAY.minusDays(1), FEED, 40.0), "k-2");
+
+        ArgumentCaptor<String> body = ArgumentCaptor.forClass(String.class);
+        verify(warehouse, times(2)).draw(anyString(), anyString(), body.capture());
+        WarehouseApi.DrawRequest sent = JSON.readValue(body.getAllValues().get(1), WarehouseApi.DrawRequest.class);
+        assertThat(sent.replacesIssueIds()).containsExactly("i-1");
+        assertThat(sent.lines()).singleElement()
+                .satisfies(line -> assertThat(line.feedingDate()).isEqualTo(DAY.minusDays(1)));
+        assertThat(edited.getDate()).isEqualTo(DAY.minusDays(1));
+        assertThat(links(log.getId())).containsExactly("i-2=40");
+        verify(warehouse, never()).returnFeed(anyString(), anyString(), any());
+    }
+
+    @Test
+    void moreFeedOrAnotherFeedTypeDrawsAnewReplacingTheIssue() {
+        FeedLog log = feedService.createFeedLog(feeding(40), "k-1");
+
+        feedService.updateFeedLog(log.getId(), edit(log, DAY, FEED, 50.0), "k-2");
+        feedService.updateFeedLog(log.getId(), edit(log, DAY, "Starter 1mm", 50.0), "k-3");
+
+        ArgumentCaptor<String> body = ArgumentCaptor.forClass(String.class);
+        verify(warehouse, times(3)).draw(anyString(), anyString(), body.capture());
+        assertThat(JSON.readValue(body.getAllValues().get(1), WarehouseApi.DrawRequest.class).replacesIssueIds())
+                .containsExactly("i-1");
+        WarehouseApi.DrawRequest third = JSON.readValue(body.getAllValues().get(2), WarehouseApi.DrawRequest.class);
+        assertThat(third.replacesIssueIds()).containsExactly("i-2");
+        assertThat(third.feedType()).isEqualTo("Starter 1mm");
+        assertThat(links(log.getId())).containsExactly("i-3=50");
+        assertThat(feedLogs.findById(log.getId()).orElseThrow().getFeedType()).isEqualTo("Starter 1mm");
+    }
+
+    @Test
+    void aRefusedEditLeavesTheLogAndItsIssueAsTheyWere() {
+        FeedLog log = feedService.createFeedLog(feeding(40), "k-1");
+        doThrow(new WarehouseRefusalException(400, "This would take more than the daily maximum"))
+                .when(warehouse).draw(anyString(), anyString(), anyString());
+
+        assertThatThrownBy(() -> feedService.updateFeedLog(log.getId(), edit(log, DAY, FEED, 90.0), "k-2"))
+                .hasMessage("This would take more than the daily maximum");
+
+        assertThat(feedLogs.findById(log.getId()).orElseThrow().getAmount()).isEqualTo(40.0);
+        assertThat(links(log.getId())).containsExactly("i-1=40");
+    }
+
+    @Test
+    void anIssueOfAnOlderAccessIsGivenBackAndTheFeedDrawnAnew() {
+        FeedLog log = feedService.createFeedLog(feeding(40), "k-1");
+        access(ACCOUNT, COMPANY, "acc-2", "tok-2", Instant.now().plusSeconds(60));
+
+        feedService.updateFeedLog(log.getId(), edit(log, DAY, FEED, 50.0), "k-2");
+
+        ArgumentCaptor<String> body = ArgumentCaptor.forClass(String.class);
+        verify(warehouse).draw(anyString(), eq("tok-2"), body.capture());
+        WarehouseApi.DrawRequest sent = JSON.readValue(body.getValue(), WarehouseApi.DrawRequest.class);
+        assertThat(sent.accessId()).isEqualTo("acc-2");
+        assertThat(sent.replacesIssueIds()).isEmpty();
+        verify(warehouse).returnFeed(anyString(), eq("i-1"), argThatKg("40"));
+        assertThat(links(log.getId())).containsExactly("i-2=50");
+    }
+
+    @Test
+    void onlyTheTimeChangedMovesNoFeed() {
+        FeedLog log = feedService.createFeedLog(feeding(40), "k-1");
+        FeedLog change = edit(log, DAY, FEED, 40.0);
+        change.setTime("18:30");
+
+        FeedLog edited = feedService.updateFeedLog(log.getId(), change, "k-2");
+
+        assertThat(edited.getTime()).isEqualTo("18:30");
+        verify(warehouse, times(1)).draw(anyString(), anyString(), anyString());
+        verify(warehouse, never()).returnFeed(anyString(), anyString(), any());
+    }
+
+    // ---- Deleting ----
+
+    @Test
+    void deletingGivesBackEveryIssue() {
+        FeedLog log = feedService.createFeedLog(feeding(40), "k-1");
+        jdbcTemplate.update("INSERT INTO feed_log_issues (id, tenant_id, feed_log_id, issue_id, access_id, kg, "
+                + "created_at) VALUES ('extra', ?, ?, 'i-old', 'acc-0', 12.5, now() - interval '1 day')",
+                ACCOUNT, log.getId());
+
+        feedService.deleteFeedLog(log.getId(), "k-2");
+
+        verify(warehouse).returnFeed(anyString(), eq("i-1"), argThatKg("40"));
+        verify(warehouse).returnFeed(anyString(), eq("i-old"), argThatKg("12.5"));
+        assertThat(feedLogs.findAll()).isEmpty();
+        assertThat(logIssues.findAll()).isEmpty();
+    }
+
+    @Test
+    void aRefusedReturnLeavesTheLogUnchanged() {
+        FeedLog log = feedService.createFeedLog(feeding(40), "k-1");
+        when(warehouse.returnFeed(anyString(), anyString(), any()))
+                .thenThrow(new WarehouseRefusalException(400, "Only 0 kg of this issue can be returned"));
+
+        assertThatThrownBy(() -> feedService.deleteFeedLog(log.getId(), "k-2"))
+                .hasMessage("Only 0 kg of this issue can be returned");
+        assertThatThrownBy(() -> feedService.updateFeedLog(log.getId(), edit(log, DAY, FEED, 30.0), "k-3"))
+                .hasMessage("Only 0 kg of this issue can be returned");
+
+        FeedLog kept = feedLogs.findById(log.getId()).orElseThrow();
+        assertThat(kept.getAmount()).isEqualTo(40.0);
+        assertThat(links(log.getId())).containsExactly("i-1=40");
+        assertThat(returns.findAll()).extracting(FeedReturn::getState)
+                .containsOnly(FeedReturn.ReturnState.REFUSED);
+    }
+
+    @Test
+    void aReturnWithNoAnswerIsFinishedByRecoveryWithTheSameKeyAndKg() {
+        FeedLog log = feedService.createFeedLog(feeding(40), "k-1");
+        when(warehouse.returnFeed(anyString(), anyString(), any())).thenThrow(new WarehouseUnavailableException());
+
+        assertThatThrownBy(() -> feedService.deleteFeedLog(log.getId(), "k-2"))
+                .hasMessage(WarehouseFeedingService.RETURN_PENDING);
+        assertThat(feedLogs.findById(log.getId())).isPresent();
+        // Another change of the log waits until this one is finished
+        assertThatThrownBy(() -> feedService.updateFeedLog(log.getId(), edit(log, DAY, FEED, 30.0), "k-3"))
+                .hasMessage(WarehouseFeedingService.CHANGING);
+
+        FeedReturn pending = returns.findAll().get(0);
+        jdbcTemplate.update("UPDATE feed_returns SET created_at = now() - interval '6 minutes'");
+        assertThat(recoverAsJob().returned()).isEqualTo(1);
+
+        ArgumentCaptor<String> key = ArgumentCaptor.forClass(String.class);
+        verify(warehouse).returnFeed(key.capture(), eq("i-1"), argThatKg("40"));
+        verify(warehouse).systemReturn(eq(key.getValue()), eq(COMPANY), eq("i-1"), argThatKg("40"));
+        assertThat(pending.getReturnKey()).isEqualTo(key.getValue());
+        assertThat(feedLogs.findAll()).isEmpty();
+        assertThat(logIssues.findAll()).isEmpty();
+    }
+
+    @Test
+    void aRetriedDeleteFinishesWithTheSameKey() {
+        FeedLog log = feedService.createFeedLog(feeding(40), "k-1");
+        AtomicInteger calls = new AtomicInteger();
+        when(warehouse.returnFeed(anyString(), anyString(), any())).thenAnswer(call -> {
+            if (calls.getAndIncrement() == 0) {
+                throw new WarehouseUnavailableException();
+            }
+            return new WarehouseApi.ReturnResult("i-1", call.getArgument(2), BigDecimal.ZERO);
+        });
+        assertThatThrownBy(() -> feedService.deleteFeedLog(log.getId(), "k-2"));
+
+        feedService.deleteFeedLog(log.getId(), "k-2");
+
+        ArgumentCaptor<String> keys = ArgumentCaptor.forClass(String.class);
+        verify(warehouse, times(2)).returnFeed(keys.capture(), eq("i-1"), argThatKg("40"));
+        assertThat(keys.getAllValues()).containsOnly(keys.getAllValues().get(0));
+        assertThat(feedLogs.findAll()).isEmpty();
+    }
+
+    @Test
+    void twoDeletesWithOneKeyAtOnceGiveTheFeedBackOnce() throws Exception {
+        FeedLog log = feedService.createFeedLog(feeding(40), "k-1");
+        CountDownLatch bothIn = new CountDownLatch(2);
+        when(warehouse.returnFeed(anyString(), anyString(), any())).thenAnswer(call -> {
+            bothIn.countDown();
+            bothIn.await(1, TimeUnit.SECONDS);
+            return new WarehouseApi.ReturnResult("i-1", call.getArgument(2), BigDecimal.ZERO);
+        });
+
+        runTogether(2, () -> {
+            feedService.deleteFeedLog(log.getId(), "k-2");
+            return true;
+        });
+
+        ArgumentCaptor<String> keys = ArgumentCaptor.forClass(String.class);
+        verify(warehouse, org.mockito.Mockito.atLeastOnce()).returnFeed(keys.capture(), eq("i-1"), argThatKg("40"));
+        assertThat(keys.getAllValues()).containsOnly(keys.getAllValues().get(0));
+        assertThat(returns.findAll()).hasSize(1);
+        assertThat(feedLogs.findAll()).isEmpty();
+    }
+
+    @Test
+    void twoDifferentEditsAtOnceChangeTheLogOnce() throws Exception {
+        FeedLog log = feedService.createFeedLog(feeding(40), "k-1");
+        CountDownLatch bothIn = new CountDownLatch(2);
+        when(warehouse.returnFeed(anyString(), anyString(), any())).thenAnswer(call -> {
+            bothIn.countDown();
+            bothIn.await(1, TimeUnit.SECONDS);
+            return new WarehouseApi.ReturnResult("i-1", call.getArgument(2), BigDecimal.ZERO);
+        });
+        AtomicInteger next = new AtomicInteger();
+
+        List<String> outcomes = runTogether(2, () -> {
+            int mine = next.incrementAndGet();
+            try {
+                feedService.updateFeedLog(log.getId(), edit(log, DAY, FEED, mine == 1 ? 30.0 : 20.0), "k-" + mine
+                        + "-edit");
+                return "saved";
+            } catch (BusinessException refused) {
+                return refused.getMessage();
+            }
+        });
+
+        assertThat(outcomes).containsOnlyOnce("saved");
+        verify(warehouse, times(1)).returnFeed(anyString(), eq("i-1"), any());
+        double amount = feedLogs.findById(log.getId()).orElseThrow().getAmount();
+        assertThat(links(log.getId())).containsExactly("i-1=" + (int) amount);
+    }
+
+    @Test
+    void oldLogsWithoutAnIssueAreChangedHereAndMoveNoStock() {
+        String stockId = feedStocks.save(FeedStock.builder().feedType(FEED).currentStock(100.0).threshold(1.0)
+                .tenantId(COMPANY).build()).getId();
+        String id = feedLogs.save(FeedLog.builder().batchId(BATCH).date(DAY).feedType(FEED).amount(40.0)
+                .tenantId(ACCOUNT).build()).getId();
+        FeedLog old = feedLogs.findById(id).orElseThrow();
+
+        feedService.updateFeedLog(id, edit(old, DAY, FEED, 10.0), "k-1");
+        assertThat(feedLogs.findById(id).orElseThrow().getAmount()).isEqualTo(10.0);
+        feedService.deleteFeedLog(id, "k-2");
+
+        assertThat(feedLogs.findAll()).isEmpty();
+        assertThat(feedStocks.findById(stockId).orElseThrow().getCurrentStock()).isEqualTo(100.0);
+        verify(warehouse, never()).draw(anyString(), anyString(), anyString());
+        verify(warehouse, never()).returnFeed(anyString(), anyString(), any());
+    }
+
+    // ---- Tenancy and the company that is not switched on ----
+
+    @Test
+    void aCompanyThatIsNotSwitchedOnStillDeductsItsOwnStock() {
+        when(warehouse.me()).thenReturn(CompanyFeedStatusService.ENROLLED);
+        String stockId = feedStocks.save(FeedStock.builder().feedType(FEED).currentStock(100.0).threshold(1.0)
+                .tenantId(COMPANY).build()).getId();
+
+        FeedLog saved = feedService.createFeedLog(feeding(40), "k-1");
+        feedService.updateFeedLog(saved.getId(), edit(saved, DAY, FEED, 30.0), "k-2");
+
+        assertThat(feedStocks.findById(stockId).orElseThrow().getCurrentStock()).isEqualTo(70.0);
+        assertThat(saved.getTenantId()).isEqualTo(ACCOUNT);
+        assertThat(draws.findAll()).isEmpty();
+        verify(warehouse, never()).draw(anyString(), anyString(), anyString());
+        verify(warehouse, never()).returnFeed(anyString(), anyString(), any());
+    }
+
+    @Test
+    void anotherFarmsLogCannotBeEditedOrDeleted() {
+        TenantContext.clear();
+        String theirs = feedLogs.save(FeedLog.builder().batchId("theirs").date(DAY).feedType(FEED).amount(40.0)
+                .tenantId("farm-2").build()).getId();
+        signIn(ACCOUNT, COMPANY);
+
+        assertThatThrownBy(() -> feedService.updateFeedLog(theirs, feeding(10), "k-1"))
+                .isInstanceOf(TenantIsolationException.class);
+        assertThatThrownBy(() -> feedService.deleteFeedLog(theirs, "k-2"))
+                .isInstanceOf(TenantIsolationException.class);
+
+        assertThat(jdbcTemplate.queryForObject("SELECT amount FROM feed_logs WHERE id = ?", Double.class, theirs))
+                .isEqualTo(40.0);
+        assertThat(draws.findAll()).isEmpty();
+    }
+
+    @Test
+    void recoverySeesEveryFarmAndNamesEachOnesCompany() {
+        doThrow(new WarehouseUnavailableException())
+                .when(warehouse).draw(anyString(), anyString(), anyString());
+        assertThatThrownBy(() -> feedService.createFeedLog(feeding(40), "k-1"));
+        access("farm-2", "farm-2", "acc-9", "tok-9", Instant.now());
+        signIn("farm-2", null);
+        assertThatThrownBy(() -> feedService.createFeedLog(feeding(40), "k-1"));
+        jdbcTemplate.update("UPDATE feed_draws SET created_at = now() - interval '6 minutes'");
+        signIn(ACCOUNT, COMPANY);
+
+        assertThat(recovery.recover().undone()).isEqualTo(2);
+
+        verify(warehouse).systemCancelDraw(eq(COMPANY), anyString());
+        verify(warehouse).systemCancelDraw(eq("farm-2"), anyString());
+        // The caller's context is given back as it was
+        assertThat(TenantContext.getTenantId()).isEqualTo(ACCOUNT);
+        assertThat(TenantContext.getParentTenantId()).isEqualTo(COMPANY);
+    }
+
+    @Test
+    void theWarehouseIsNotCalledFromInsideATransaction() {
+        TransactionTemplate tx = new TransactionTemplate(transactionManager);
+        assertThatThrownBy(() -> tx.executeWithoutResult(status -> feedService.createFeedLog(feeding(40), "k-1")))
+                .isInstanceOf(IllegalStateException.class);
+        verify(warehouse, never()).draw(anyString(), anyString(), anyString());
+    }
+
+    // ---- Helpers ----
+
+    private FeedDrawRecovery.Result recoverAsJob() {
+        String tenant = TenantContext.getTenantId();
+        String parent = TenantContext.getParentTenantId();
+        TenantContext.clear();
+        try {
+            return recovery.recover();
+        } finally {
+            signIn(tenant, parent);
+        }
+    }
+
+    private WarehouseApi.DrawResult issued(String body) {
+        WarehouseApi.DrawRequest request = JSON.readValue(body, WarehouseApi.DrawRequest.class);
+        return new WarehouseApi.DrawResult(request.lines().stream()
+                .map(line -> new WarehouseApi.DrawResult.Issued("i-" + issueIds.incrementAndGet(),
+                        line.feedingDate(), line.kg(), new BigDecimal("1.50")))
+                .toList());
+    }
+
+    private void access(String tenant, String company, String accessId, String token, Instant createdAt) {
+        String previous = TenantContext.getTenantId();
+        String previousParent = TenantContext.getParentTenantId();
+        TenantContext.clear();
+        try {
+            accessLinks.save(FeedAccessLink.builder().tenantId(tenant).companyId(company).batchId(BATCH)
+                    .requestKey("req-" + accessId).requestBody("{}").accessId(accessId).feedToken(token)
+                    .createdAt(createdAt).build());
+        } finally {
+            if (previous != null) {
+                signIn(previous, previousParent);
+            }
+        }
+    }
+
+    private FeedDraw onlyDraw() {
+        List<FeedDraw> all = draws.findAll();
+        assertThat(all).hasSize(1);
+        return all.get(0);
+    }
+
+    private void age(FeedDraw draw, int minutes) {
+        jdbcTemplate.update("UPDATE feed_draws SET created_at = now() - make_interval(mins => ?) WHERE id = ?",
+                minutes, draw.getId());
+    }
+
+    private void refuseFeedLogInserts() {
+        jdbcTemplate.execute("CREATE OR REPLACE FUNCTION refuse_feed_log() RETURNS trigger AS $$ BEGIN "
+                + "RAISE EXCEPTION 'disk full'; END; $$ LANGUAGE plpgsql");
+        jdbcTemplate.execute("CREATE TRIGGER refuse_feed_logs BEFORE INSERT ON feed_logs "
+                + "FOR EACH ROW EXECUTE FUNCTION refuse_feed_log()");
+    }
+
+    private List<String> links(String feedLogId) {
+        return logIssues.findAll().stream().filter(link -> link.getFeedLogId().equals(feedLogId))
+                .map(link -> link.getIssueId() + "=" + link.getKg().stripTrailingZeros().toPlainString()).toList();
+    }
+
+    private static BigDecimal argThatKg(String kg) {
+        return org.mockito.ArgumentMatchers.argThat(value -> value != null && value.compareTo(new BigDecimal(kg)) == 0);
+    }
+
+    private static FeedLog feeding(double kg) {
+        return FeedLog.builder().batchId(BATCH).date(DAY).feedType(FEED).amount(kg).time("07:00").build();
+    }
+
+    private static FeedLog edit(FeedLog log, LocalDate date, String feedType, Double amount) {
+        return FeedLog.builder().batchId(log.getBatchId()).date(date).feedType(feedType).amount(amount)
+                .time(log.getTime()).build();
+    }
+
+    private static <T> List<T> runTogether(int callers, Callable<T> call) throws Exception {
+        ExecutorService pool = Executors.newFixedThreadPool(callers);
+        CountDownLatch start = new CountDownLatch(1);
+        try {
+            List<Future<T>> futures = new ArrayList<>();
+            for (int i = 0; i < callers; i++) {
+                futures.add(pool.submit(() -> {
+                    signIn(ACCOUNT, COMPANY);
+                    try {
+                        start.await();
+                        return call.call();
+                    } finally {
+                        TenantContext.clear();
+                    }
+                }));
+            }
+            start.countDown();
+            List<T> results = new ArrayList<>();
+            for (Future<T> future : futures) {
+                results.add(future.get(20, TimeUnit.SECONDS));
+            }
+            return results;
+        } finally {
+            pool.shutdownNow();
+        }
+    }
+
+    private static void signIn(String tenant, String parent) {
+        TenantContext.clear();
+        TenantContext.setTenantId(tenant);
+        if (parent != null) {
+            TenantContext.setParentTenantId(parent);
+        }
+    }
+}

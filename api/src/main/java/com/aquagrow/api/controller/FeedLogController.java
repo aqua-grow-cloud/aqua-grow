@@ -26,6 +26,8 @@ import java.util.Map;
 @Slf4j
 public class FeedLogController {
 
+    private static final String IDEMPOTENCY_KEY = "Idempotency-Key";
+
     private final FeedService feedService;
 
     @GetMapping
@@ -33,25 +35,44 @@ public class FeedLogController {
         return feedService.getAllFeedLogs();
     }
 
+    /*
+     * The writes take an optional Idempotency-Key, passed on to the feed warehouse for a company that feeds from it,
+     * so that a retried click stays one feeding. Without one, the service makes one up. They run without an open
+     * session (WarehousePaths), so that no database connection is held while the warehouse answers.
+     */
+
     @PostMapping
-    public FeedLog logFeed(@RequestBody FeedLog feedLog) {
-        return feedService.createFeedLog(feedLog);
+    public FeedLog logFeed(@RequestHeader(value = IDEMPOTENCY_KEY, required = false) String idempotencyKey,
+                           @RequestBody FeedLog feedLog) {
+        return idempotencyKey == null ? feedService.createFeedLog(feedLog)
+                : feedService.createFeedLog(feedLog, idempotencyKey);
     }
 
-    /** Logs several feedings atomically with a single stock deduction. */
+    /** Logs several feedings atomically: one stock deduction, or one warehouse draw. */
     @PostMapping("/bulk")
-    public BulkFeedLogResponse logFeedBulk(@RequestBody BulkFeedLogRequest request) {
-        return feedService.createFeedLogsBulk(request);
+    public BulkFeedLogResponse logFeedBulk(
+            @RequestHeader(value = IDEMPOTENCY_KEY, required = false) String idempotencyKey,
+            @RequestBody BulkFeedLogRequest request) {
+        return idempotencyKey == null ? feedService.createFeedLogsBulk(request)
+                : feedService.createFeedLogsBulk(request, idempotencyKey);
     }
 
     @PutMapping("/{id}")
-    public FeedLog updateFeedLog(@PathVariable String id, @RequestBody FeedLog feedLog) {
-        return feedService.updateFeedLog(id, feedLog);
+    public FeedLog updateFeedLog(@RequestHeader(value = IDEMPOTENCY_KEY, required = false) String idempotencyKey,
+                                 @PathVariable String id, @RequestBody FeedLog feedLog) {
+        return idempotencyKey == null ? feedService.updateFeedLog(id, feedLog)
+                : feedService.updateFeedLog(id, feedLog, idempotencyKey);
     }
 
     @DeleteMapping("/{id}")
-    public ResponseEntity<Void> deleteFeedLog(@PathVariable String id) {
-        feedService.deleteFeedLog(id);
+    public ResponseEntity<Void> deleteFeedLog(
+            @RequestHeader(value = IDEMPOTENCY_KEY, required = false) String idempotencyKey,
+            @PathVariable String id) {
+        if (idempotencyKey == null) {
+            feedService.deleteFeedLog(id);
+        } else {
+            feedService.deleteFeedLog(id, idempotencyKey);
+        }
         return ResponseEntity.noContent().build();
     }
 

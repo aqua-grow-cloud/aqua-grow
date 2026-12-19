@@ -240,6 +240,25 @@ class WarehouseClientTest {
     }
 
     @Test
+    void aStoredDrawIsSentAsExactlyTheGivenBytes() {
+        String body = "{\"accessId\":\"a1\",\"feedType\":\"Grower\",\"lines\":[{\"feedingDate\":\"2026-12-19\","
+                + "\"kg\":40.000}],\"replacesIssueIds\":[]}";
+        server.expect(requestTo(BASE + "/api/draws"))
+                .andExpect(method(HttpMethod.POST))
+                .andExpect(header("Authorization", "Bearer user-jwt"))
+                .andExpect(header("Idempotency-Key", "k-5"))
+                .andExpect(header("X-Feed-Token", "secret-token"))
+                .andExpect(content().string(body))
+                .andRespond(withSuccess("{\"issues\":[{\"issueId\":\"i1\",\"feedingDate\":\"2026-12-19\","
+                        + "\"kg\":40,\"pricePerKg\":1.5}]}", MediaType.APPLICATION_JSON));
+
+        WarehouseApi.DrawResult drawn = client.draw("k-5", "secret-token", body);
+
+        assertThat(drawn.issues()).singleElement().satisfies(issue -> assertThat(issue.issueId()).isEqualTo("i1"));
+        server.verify();
+    }
+
+    @Test
     void readsAvailabilityAndTheCompanysRequests() {
         server.expect(requestTo(BASE + "/api/availability"))
                 .andRespond(withSuccess("[{\"feedType\":\"Grower\",\"availableKg\":120.5}]",

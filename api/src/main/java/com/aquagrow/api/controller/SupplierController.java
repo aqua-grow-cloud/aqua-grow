@@ -1,5 +1,6 @@
 package com.aquagrow.api.controller;
 
+import com.aquagrow.api.config.LocalFeedStockWrite;
 import com.aquagrow.api.model.Supplier;
 import com.aquagrow.api.repository.SupplierRepository;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -37,12 +38,14 @@ public class SupplierController {
                 .orElse(ResponseEntity.notFound().build());
     }
 
+    @LocalFeedStockWrite
     @PostMapping
     public Supplier createSupplier(@RequestBody Supplier supplier) {
         supplier.setTenantId(com.aquagrow.api.security.TenantContext.getTenantId());
         return supplierRepository.save(supplier);
     }
 
+    @LocalFeedStockWrite
     @PutMapping("/{id}")
     public ResponseEntity<Supplier> updateSupplier(
             @PathVariable String id,
@@ -65,6 +68,7 @@ public class SupplierController {
                 .orElse(ResponseEntity.notFound().build());
     }
 
+    @LocalFeedStockWrite
     @DeleteMapping("/{id}")
     public ResponseEntity<Void> deleteSupplier(@PathVariable String id, Authentication authentication) {
         // Global delete
