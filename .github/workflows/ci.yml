@@ -21,6 +21,7 @@ jobs:
     outputs:
       backend: ${{ steps.filter.outputs.backend }}
       frontend: ${{ steps.filter.outputs.frontend }}
+      warehouse-ui: ${{ steps.filter.outputs.warehouse-ui }}
     steps:
       - uses: actions/checkout@v4
       - id: filter
@@ -42,6 +43,9 @@ jobs:
               - '.github/workflows/ci.yml'
             frontend:
               - 'frontend/**'
+              - '.github/workflows/ci.yml'
+            warehouse-ui:
+              - 'warehouse-ui/**'
               - '.github/workflows/ci.yml'
 
   # One job per service so api, mcp and resource-monitor build and test at the same time. The services share no
@@ -152,10 +156,35 @@ jobs:
         working-directory: .
         run: docker build -t aqua-grow-frontend:ci frontend
 
+  warehouse-ui:
+    needs: changes
+    if: needs.changes.outputs.warehouse-ui == 'true'
+    runs-on: ${{ vars.SELF_HOSTED == 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","aqua-grow-mac"]') || 'ubuntu-latest' }}
+    defaults:
+      run:
+        working-directory: warehouse-ui
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          # The self-hosted runner keeps ~/.npm on disk; copying it to GitHub and back took 11-30 minutes.
+          cache: ${{ runner.environment == 'github-hosted' && 'npm' || '' }}
+          cache-dependency-path: warehouse-ui/package-lock.json
+      - run: npm ci
+      - name: Dependency audit (production, high+)
+        continue-on-error: true
+        run: npm audit --omit=dev --audit-level=high
+      - run: npm test -- --run
+      - run: npm run build
+      - name: Build image (not pushed)
+        working-directory: .
+        run: docker build -t aqua-grow-warehouse-ui:ci warehouse-ui
+
   # Single required check for branch protection: green when every job that ran passed or was skipped.
   ci:
     if: always()
-    needs: [changes, backend, docker-backend, frontend]
+    needs: [changes, backend, docker-backend, frontend, warehouse-ui]
     runs-on: ${{ vars.SELF_HOSTED == 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","aqua-grow-mac"]') || 'ubuntu-latest' }}
     steps:
       - name: Evaluate results
