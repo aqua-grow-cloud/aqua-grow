@@ -7,6 +7,7 @@ import com.aquagrow.warehouse.model.StockItem;
 import com.aquagrow.warehouse.model.StockMovement;
 import com.aquagrow.warehouse.repository.CompanyPriceRepository;
 import com.aquagrow.warehouse.repository.CompanyRepository;
+import com.aquagrow.warehouse.repository.ReservationRepository;
 import com.aquagrow.warehouse.repository.StockItemRepository;
 import com.aquagrow.warehouse.repository.StockMovementRepository;
 import jakarta.persistence.EntityManager;
@@ -45,6 +46,7 @@ public class StockService {
     private final StockMovementRepository movements;
     private final CompanyPriceRepository prices;
     private final CompanyRepository companies;
+    private final ReservationRepository reservations;
     private final EntityManager entityManager;
 
     @Value("${warehouse.operator-tenant-id}")
@@ -76,7 +78,7 @@ public class StockService {
         return item;
     }
 
-    /** A correction by hand, up or down. */
+    /** A correction by hand, up or down. Down only as far as what is reserved for companies. */
     public StockItem adjust(String feedType, BigDecimal deltaKg, String reason) {
         if (reason == null || reason.isBlank()) {
             throw new BusinessException("An adjustment needs a reason");
@@ -89,6 +91,13 @@ public class StockService {
             throw new BusinessException("The adjustment must not be zero");
         }
         StockItem item = lockByFeedType(feedType);
+        // Reservations change only under the item's lock, which is held now
+        BigDecimal reserved = reservations.totalReserved(item.getId());
+        if (deltaKg.signum() < 0 && item.getOnHandKg().add(deltaKg).compareTo(reserved) < 0) {
+            throw new BusinessException("This would leave less " + item.getFeedType() + " than the "
+                    + reserved.stripTrailingZeros().toPlainString() + " kg reserved for companies; "
+                    + "lower the reservations first");
+        }
         move(item, deltaKg, MovementType.ADJUSTMENT, reason.trim());
         return item;
     }

@@ -16,6 +16,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.Sort;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
@@ -173,6 +174,31 @@ public class AccessService {
     }
 
     /**
+     * The api closes a company's access when the batch ends and no user is signed in. Called inside
+     * {@code OperatorScope}; like {@link #close}, it can be repeated.
+     */
+    public FeedAccess closeAsSystem(String companyId, String id) {
+        requireSystem();
+        FeedAccess access = lock(id);
+        if (!access.getTenantId().equals(companyId)) {
+            throw new BusinessException("There is no such access request");
+        }
+        if (!OPEN.contains(access.getStatus())) {
+            return access;
+        }
+        return decide(access, AccessStatus.CLOSED);
+    }
+
+    /**
+     * The access, locked until the caller's transaction ends, whatever its state. Draws, returns and cancellations
+     * take this lock first, then the stock items'.
+     */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public FeedAccess lockForUpdate(String id) {
+        return lock(id);
+    }
+
+    /**
      * A new token for the account that asked. It replaces the last one, which stops working.
      *
      * @return the token; only its hash is kept, so it cannot be had again
@@ -248,6 +274,13 @@ public class AccessService {
         Caller caller = CallerContext.get();
         if (caller == null || !access.getAccountId().equals(caller.accountId())) {
             throw new BusinessException("This access belongs to another account of your company");
+        }
+    }
+
+    static void requireSystem() {
+        Caller caller = CallerContext.get();
+        if (caller == null || !caller.system()) {
+            throw new AccessDeniedException("Only the api's system login may do this");
         }
     }
 

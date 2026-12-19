@@ -13,5 +13,6 @@
     <include file="db/changelog/changesets/04-procurement.xml"/>
     <include file="db/changelog/changesets/05-idempotency.xml"/>
     <include file="db/changelog/changesets/06-access.xml"/>
+    <include file="db/changelog/changesets/07-issues.xml"/>
 
 </databaseChangeLog>
