@@ -230,14 +230,18 @@ public class ResolverService {
      * returns a sub-tenant's parent farm's global stock, which is what a sub-tenant can actually use.
      */
     public String resolveFeedType(String reference) {
+        return resolveFeedType(reference, farmData.feedStock().stream()
+                .map(FeedStock::getFeedType).filter(Objects::nonNull).distinct().toList());
+    }
+
+    /** As {@link #resolveFeedType(String)}, against the feed types given, such as the feed warehouse's. */
+    public String resolveFeedType(String reference, List<String> types) {
         String raw = reference == null ? "" : reference.trim();
         String needle = normalize(raw);
         if (needle.isEmpty()) {
             throw new ToolUserException("A feed type is required.");
         }
 
-        List<String> types = farmData.feedStock().stream()
-                .map(FeedStock::getFeedType).filter(Objects::nonNull).distinct().toList();
         if (types.isEmpty()) {
             throw new ToolUserException("There is no feed stock set up, so no feed type can be used.");
         }

@@ -9,12 +9,17 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.web.context.request.ServletWebRequest;
 import org.springframework.web.context.request.WebRequest;
+import tools.jackson.databind.json.JsonMapper;
+
+import java.util.ArrayList;
+import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
 class GlobalExceptionHandlerTest {
 
     private final GlobalExceptionHandler handler = new GlobalExceptionHandler();
+    private static final JsonMapper JSON = JsonMapper.builder().build();
 
     @Test
     void handleSubTenantAccess_returns403() {
@@ -64,5 +69,33 @@ class GlobalExceptionHandlerTest {
                 handler.handleGlobalException(new RuntimeException("boom"), request);
 
         assertThat(response.getStatusCode()).isEqualTo(HttpStatus.INTERNAL_SERVER_ERROR);
+    }
+
+    @Test
+    void anOutcomeTheSameRequestMayStillGetPastIsMarkedRetryable() {
+        List<BusinessException> retryable = new ArrayList<>(List.of(new WarehouseUnavailableException(),
+                new RetryableException("This feed log is still being changed")));
+        for (int status : new int[]{401, 403, 404, 408, 409, 429}) {
+            retryable.add(new WarehouseRefusalException(status, "Not now"));
+        }
+
+        for (BusinessException ex : retryable) {
+            ResponseEntity<com.aquagrow.api.dto.ErrorResponse> response = handler.handleBusinessException(ex, request);
+
+            assertThat(response.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+            assertThat(response.getBody().getType().name()).isEqualTo("BUSINESS_ERROR");
+            assertThat(response.getBody().getMessage()).isEqualTo(ex.getMessage());
+            assertThat(JSON.writeValueAsString(response.getBody())).contains("\"code\":\"RETRYABLE\"");
+        }
+    }
+
+    @Test
+    void aRefusalThatStandsCarriesNoCode() {
+        for (BusinessException ex : List.of(new BusinessException("Not enough feed"),
+                new WarehouseRefusalException(400, "Daily maximum"), new WarehouseRefusalException(422, "Key used"))) {
+            com.aquagrow.api.dto.ErrorResponse body = handler.handleBusinessException(ex, request).getBody();
+
+            assertThat(JSON.writeValueAsString(body)).doesNotContain("code");
+        }
     }
 }

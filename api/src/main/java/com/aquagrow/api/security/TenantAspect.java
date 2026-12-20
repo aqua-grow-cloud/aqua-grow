@@ -5,7 +5,11 @@ import jakarta.persistence.PersistenceContext;
 import org.aspectj.lang.annotation.Aspect;
 import org.aspectj.lang.annotation.Before;
 import org.hibernate.Session;
+import com.aquagrow.api.warehouse.WarehousePaths;
 import org.springframework.stereotype.Component;
+import org.springframework.web.context.request.RequestContextHolder;
+import org.springframework.web.context.request.ServletRequestAttributes;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 @Aspect
 @Component
@@ -22,9 +26,21 @@ public class TenantAspect {
     @Before("execution(* com.aquagrow.api.controller..*(..))")
     public void enableTenantFilter() {
         String tenantId = TenantContext.getTenantId();
-        if (tenantId != null) {
+        // The warehouse paths run without an open session, so there is none to filter: their queries name the
+        // tenant. Anywhere else a missing session fails here, as it always did.
+        if (tenantId != null && !isWarehousePathWithoutSession()) {
             Session session = entityManager.unwrap(Session.class);
             session.enableFilter("tenantFilter").setParameter("tenantId", tenantId);
         }
+    }
+
+    private boolean isWarehousePathWithoutSession() {
+        if (TransactionSynchronizationManager.hasResource(entityManager.getEntityManagerFactory())) {
+            return false;
+        }
+        if (!(RequestContextHolder.getRequestAttributes() instanceof ServletRequestAttributes attributes)) {
+            return false;
+        }
+        return WarehousePaths.isWithoutOpenSession(attributes.getRequest());
     }
 }

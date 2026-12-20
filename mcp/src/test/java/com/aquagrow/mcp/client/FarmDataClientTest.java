@@ -444,4 +444,31 @@ class FarmDataClientTest {
                 .hasMessageContaining("No authenticated user");
         server.verify();
     }
+
+    @Test
+    void feedAccess_readsTheOverviewAndIgnoresWhatItDoesNotNeed() {
+        server.expect(requestTo(BASE + "/api/feed-access")).andRespond(withSuccess(
+                "{\"configured\":true,\"reachable\":true,\"companyStatus\":\"ACTIVE\",\"switchedOn\":true,"
+                        + "\"availability\":[{\"feedType\":\"Grower 3mm\",\"availableKg\":500.000}],"
+                        + "\"accesses\":[{\"id\":\"a1\",\"batchId\":\"b1\",\"feedTypes\":[\"Grower 3mm\"],"
+                        + "\"status\":\"APPROVED\",\"expired\":false,\"closing\":false,\"maxKgPerDay\":80}]}",
+                MediaType.APPLICATION_JSON));
+
+        FeedAccessOverview overview = client.feedAccess();
+
+        assertThat(overview.switchedOn()).isTrue();
+        assertThat(overview.availability()).containsExactly(new FeedAccessOverview.Availability("Grower 3mm", 500.0));
+        assertThat(overview.accesses()).containsExactly(
+                new FeedAccessOverview.Access("b1", List.of("Grower 3mm"), "APPROVED", false, false));
+    }
+
+    @Test
+    void feedAccess_thatCannotBeReadLeavesFeedingAsItWas() {
+        for (HttpStatus status : List.of(HttpStatus.NOT_FOUND, HttpStatus.INTERNAL_SERVER_ERROR)) {
+            server.reset();
+            server.expect(requestTo(BASE + "/api/feed-access")).andRespond(withStatus(status));
+
+            assertThat(client.feedAccess()).isEqualTo(FeedAccessOverview.OFF);
+        }
+    }
 }

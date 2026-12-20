@@ -6,6 +6,7 @@ import com.aquagrow.api.repository.*;
 import com.aquagrow.api.security.TenantContext;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.data.domain.Example;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
@@ -32,6 +33,7 @@ public class HarvestService {
     private final FishTypeRepository fishTypeRepository;
     private final FishStockBalanceRepository fishStockBalanceRepository;
     private final FishStockBalanceService fishStockBalanceService;
+    private final ApplicationEventPublisher events;
 
     /**
      * Get all harvest logs with optional filtering.
@@ -248,6 +250,7 @@ public class HarvestService {
                     }
                 });
                 batchRepository.save(batch);
+                events.publishEvent(new BatchSeedsChangedEvent(batch));
             }
         });
 
@@ -430,6 +433,8 @@ public class HarvestService {
                 clearPondAssignmentsIfNeeded(batch);
                 
                 batchRepository.save(batch);
+                // Closes the batch's warehouse feed access once every seed is finished
+                events.publishEvent(new BatchSeedsChangedEvent(batch));
                 log.info("Marked batch {} as final harvest for fishType: {}", 
                     batch.getId(), targetTypeId);
             }

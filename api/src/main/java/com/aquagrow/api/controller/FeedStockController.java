@@ -1,5 +1,6 @@
 package com.aquagrow.api.controller;
 
+import com.aquagrow.api.config.LocalFeedStockWrite;
 import com.aquagrow.api.model.FeedStock;
 import com.aquagrow.api.repository.FeedStockRepository;
 import com.aquagrow.api.security.TenantAuthorizationService;
@@ -50,6 +51,7 @@ public class FeedStockController {
                 .setParameter("tenantId", effectiveTenantId);
     }
 
+    @LocalFeedStockWrite
     @PostMapping
     public FeedStock createFeedStock(@RequestBody FeedStock feedStock) {
         tenantAuthorizationService.requireRootTenant();
@@ -57,6 +59,7 @@ public class FeedStockController {
         return feedStockRepository.save(feedStock);
     }
 
+    @LocalFeedStockWrite
     @PutMapping("/{id}")
     public ResponseEntity<FeedStock> updateFeedStock(
             @PathVariable String id,
@@ -76,6 +79,7 @@ public class FeedStockController {
                 .orElse(ResponseEntity.notFound().build());
     }
 
+    @LocalFeedStockWrite
     @DeleteMapping("/{id}")
     public ResponseEntity<Void> deleteFeedStock(@PathVariable String id) {
         tenantAuthorizationService.requireRootTenant();

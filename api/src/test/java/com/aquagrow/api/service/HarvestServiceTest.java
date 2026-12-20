@@ -54,6 +54,9 @@ class HarvestServiceTest {
     @Mock
     private FishStockBalanceService fishStockBalanceService;
 
+    @Mock
+    private org.springframework.context.ApplicationEventPublisher events;
+
     @InjectMocks
     private HarvestService harvestService;
 

@@ -42,6 +42,9 @@ public class GlobalExceptionHandler {
             BusinessException ex, WebRequest request) {
 
         ErrorResponse errorResponse = ErrorResponse.businessError(ex.getMessage());
+        if (ex.isRetryable()) {
+            errorResponse.setCode(ErrorResponse.RETRYABLE);
+        }
         return new ResponseEntity<>(errorResponse, HttpStatus.BAD_REQUEST);
     }
 

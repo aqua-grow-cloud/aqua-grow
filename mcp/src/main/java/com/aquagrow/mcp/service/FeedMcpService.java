@@ -1,6 +1,8 @@
 package com.aquagrow.mcp.service;
 
 import com.aquagrow.mcp.client.FarmDataClient;
+import com.aquagrow.mcp.client.FeedAccessOverview;
+import com.aquagrow.mcp.client.ToolUserException;
 import com.aquagrow.mcp.model.FeedLog;
 import com.aquagrow.mcp.model.FeedOrder;
 import com.aquagrow.mcp.model.FeedStock;
@@ -14,7 +16,8 @@ import java.util.List;
 
 /**
  * Read-only feed tools. Feed is logged through preview_feeding / confirm_feeding, which keep the stock in step.
- * Stock is what the API reports, so a sub-account sees the parent farm's shared stock.
+ * Stock is what the API reports, so a sub-account sees the parent farm's shared stock. For a company switched on to
+ * the feed warehouse it is what the warehouse has available to that company.
  */
 @Service
 @RequiredArgsConstructor
@@ -53,14 +56,29 @@ public class FeedMcpService {
 
     @Tool(name = "list_feed_stock",
           description = "List current feed stock levels per feed type, with reorder thresholds and low-stock indicators. "
-                  + "Sub-accounts see the parent farm's shared stock.")
+                  + "Sub-accounts see the parent farm's shared stock. A farm that feeds from the feed warehouse sees "
+                  + "the kg of each feed type the warehouse has available to it.")
     public List<FeedStock> listFeedStock() {
-        return farmData.feedStock();
+        FeedAccessOverview access = farmData.feedAccess();
+        if (!access.switchedOn()) {
+            return farmData.feedStock();
+        }
+        if (!access.reachable()) {
+            throw new ToolUserException("The feed warehouse cannot be reached, so what is available is not known. "
+                    + "Try again in a few minutes.");
+        }
+        return access.availability().stream()
+                .map(a -> FeedStock.builder().feedType(a.feedType()).currentStock(a.availableKg()).unit("kg").build())
+                .toList();
     }
 
     @Tool(name = "get_low_stock_alerts",
           description = "List the feed types whose stock is below their reorder threshold.")
     public List<FeedStock> getLowStockAlerts() {
+        if (farmData.feedAccess().switchedOn()) {
+            throw new ToolUserException("This farm feeds from the feed warehouse, which keeps the stock, so there are "
+                    + "no reorder thresholds here. Use list_feed_stock to see what is available.");
+        }
         return farmData.lowStock();
     }
 

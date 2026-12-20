@@ -48,6 +48,9 @@ class BatchServiceTest {
     @Mock
     private FishStockBalanceService fishStockBalanceService;
 
+    @Mock
+    private org.springframework.context.ApplicationEventPublisher events;
+
     @InjectMocks
     private BatchService batchService;
 
@@ -405,6 +408,8 @@ class BatchServiceTest {
         assertThat(newSeed.getTenantId()).isEqualTo(TEST_TENANT_ID);
         assertThat(newSeed.getStatus()).isEqualTo("Active");
         verify(fishStockEventRepository).save(any(FishStockEvent.class));
+        // A new active seed reopens a finished batch, so its warehouse access must not be closed
+        verify(events).publishEvent(any(BatchSeedsChangedEvent.class));
     }
 
     // ========== UPDATE STATUS TESTS ==========
@@ -432,6 +437,7 @@ class BatchServiceTest {
         assertThat(seed1.getStatus()).isEqualTo("Harvested");
         assertThat(seed2.getStatus()).isEqualTo("Active"); // Unchanged
         verify(batchRepository).save(batch);
+        verify(events).publishEvent(new BatchSeedsChangedEvent(batch));
     }
 
     @Test
@@ -457,6 +463,8 @@ class BatchServiceTest {
         assertThat(seed1.getStatus()).isEqualTo("Completed");
         assertThat(seed2.getStatus()).isEqualTo("Completed");
         verify(batchRepository).save(batch);
+        // So that the batch's warehouse feed access is closed
+        verify(events).publishEvent(new BatchSeedsChangedEvent(batch));
     }
 
     // ========== MOVE FISH SEED TESTS ==========

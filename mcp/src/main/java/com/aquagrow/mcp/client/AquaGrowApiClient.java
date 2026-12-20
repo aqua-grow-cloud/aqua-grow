@@ -4,6 +4,8 @@ import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.RestClient;
 
+import java.util.Map;
+
 /**
  * Calls aqua-grow-api on behalf of the current caller, forwarding their bearer token so the API
  * applies its own tenant scoping and business rules (stock deduction, stock events). Writes live here; reads
@@ -18,8 +20,10 @@ public class AquaGrowApiClient {
         this.http = new ApiHttp(restClient);
     }
 
-    public BulkFeedLogResponse bulkFeed(BulkFeedLogRequest request) {
-        return http.post(request, BulkFeedLogResponse.class, "/api/feed-logs/bulk");
+    /** @param idempotencyKey the same for every send of one confirmed feeding, so it cannot be drawn twice */
+    public BulkFeedLogResponse bulkFeed(BulkFeedLogRequest request, String idempotencyKey) {
+        return http.post(request, Map.of("Idempotency-Key", idempotencyKey), BulkFeedLogResponse.class,
+                "/api/feed-logs/bulk");
     }
 
     public SampleLogResult createSample(SampleLogPayload payload) {

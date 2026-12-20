@@ -7,6 +7,7 @@ import com.aquagrow.api.repository.*;
 import com.aquagrow.api.security.TenantContext;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.data.jpa.domain.Specification;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -40,6 +41,7 @@ public class BatchService {
     private final FishStockEventRepository fishStockEventRepository;
     private final FishTypeRepository fishTypeRepository;
     private final FishStockBalanceService fishStockBalanceService;
+    private final ApplicationEventPublisher events;
 
     /**
      * Get all batches with optional filtering by name, pond, or fish type.
@@ -172,6 +174,8 @@ public class BatchService {
 
                     // Update pond assignment
                     updatePondBatchId(seed.getPondId(), savedBatch.getId());
+                    // A new active seed reopens a finished batch
+                    events.publishEvent(new BatchSeedsChangedEvent(savedBatch));
 
                     log.info("Added fish seed to batch: {}, pond: {}", batchId, seed.getPondId());
                     return savedBatch;
@@ -191,6 +195,7 @@ public class BatchService {
                             .ifPresent(s -> s.setStatus(status));
 
                     Batch updated = batchRepository.save(batch);
+                    events.publishEvent(new BatchSeedsChangedEvent(updated));
                     log.info("Updated seed status: {} in batch: {} to: {}", seedId, batchId, status);
                     return updated;
                 });
@@ -208,6 +213,7 @@ public class BatchService {
                     }
 
                     Batch updated = batchRepository.save(batch);
+                    events.publishEvent(new BatchSeedsChangedEvent(updated));
                     log.info("Updated all seeds in batch: {} to status: {}", batchId, status);
                     return updated;
                 });

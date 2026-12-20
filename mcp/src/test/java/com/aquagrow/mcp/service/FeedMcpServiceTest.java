@@ -1,6 +1,7 @@
 package com.aquagrow.mcp.service;
 
 import com.aquagrow.mcp.client.FarmDataClient;
+import com.aquagrow.mcp.client.FeedAccessOverview;
 import com.aquagrow.mcp.client.ToolUserException;
 import com.aquagrow.mcp.model.*;
 import com.aquagrow.mcp.security.TenantContext;
@@ -33,6 +34,7 @@ class FeedMcpServiceTest {
     @BeforeEach
     void setUp() {
         service = new FeedMcpService(farmData, resolver);
+        org.mockito.Mockito.lenient().when(farmData.feedAccess()).thenReturn(FeedAccessOverview.OFF);
     }
 
     private void givenBatch() {
@@ -78,6 +80,27 @@ class FeedMcpServiceTest {
 
         assertThat(service.listFeedStock()).containsExactly(ok, low);
         assertThat(service.getLowStockAlerts()).containsExactly(low);
+    }
+
+    @Test
+    void feedStock_switchedOn_isWhatTheWarehouseHasAvailableToTheCompany() {
+        when(farmData.feedAccess()).thenReturn(new FeedAccessOverview(true, true,
+                List.of(new FeedAccessOverview.Availability("Grower 3mm", 500.0)), List.of()));
+
+        assertThat(service.listFeedStock()).containsExactly(
+                FeedStock.builder().feedType("Grower 3mm").currentStock(500.0).unit("kg").build());
+        assertThatThrownBy(service::getLowStockAlerts).isInstanceOf(ToolUserException.class)
+                .hasMessageContaining("warehouse");
+        verify(farmData, never()).feedStock();
+        verify(farmData, never()).lowStock();
+    }
+
+    @Test
+    void feedStock_switchedOnWithTheWarehouseDown_saysSoRatherThanShowingNone() {
+        when(farmData.feedAccess()).thenReturn(new FeedAccessOverview(true, false, List.of(), List.of()));
+
+        assertThatThrownBy(service::listFeedStock).isInstanceOf(ToolUserException.class)
+                .hasMessageContaining("cannot be reached");
     }
 
     @Test

@@ -1,6 +1,13 @@
 import axios, { type AxiosRequestConfig } from 'axios';
 import { keycloak } from '../plugins/keycloak';
 
+declare module 'axios' {
+    interface AxiosRequestConfig {
+        /** No loading overlay and no error notification: the screen works without the answer. */
+        background?: boolean;
+    }
+}
+
 export const AXIOS_INSTANCE = axios.create({
     baseURL: import.meta.env.VITE_API_URL || 'https://api.aqua-grow.cloud',
 });
@@ -8,7 +15,7 @@ export const AXIOS_INSTANCE = axios.create({
 AXIOS_INSTANCE.interceptors.request.use(async (config) => {
     // Trigger global loading
     const { useAquaStore } = await import('../stores/useAquaStore');
-    useAquaStore().startLoading();
+    if (!config.background) useAquaStore().startLoading();
 
     if (keycloak.authenticated) {
         try {
@@ -28,12 +35,12 @@ AXIOS_INSTANCE.interceptors.request.use(async (config) => {
 AXIOS_INSTANCE.interceptors.response.use(
     async (response) => {
         const { useAquaStore } = await import('../stores/useAquaStore');
-        useAquaStore().stopLoading();
+        if (!response.config.background) useAquaStore().stopLoading();
         return response;
     },
     async (error) => {
         const { useAquaStore } = await import('../stores/useAquaStore');
-        useAquaStore().stopLoading();
+        if (!error.config?.background) useAquaStore().stopLoading();
 
         const originalRequest = error.config;
 
@@ -60,7 +67,7 @@ AXIOS_INSTANCE.interceptors.response.use(
         const message = error.response?.data?.message || error.message || 'An unknown error occurred';
 
         // Don't show notification for 401s if we are handling them (or if login redirect happens)
-        if (error.response?.status !== 401) {
+        if (error.response?.status !== 401 && !originalRequest.background) {
             store.notify(message, 'systemError');
         }
         return Promise.reject(error);

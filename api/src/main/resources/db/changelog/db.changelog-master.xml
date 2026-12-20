@@ -31,5 +31,7 @@
     <include file="db/changelog/changesets/24-add-commission-rate-to-harvest-logs.xml"/>
     <include file="db/changelog/changesets/25-add-feed-stock-deduction-index.xml"/>
     <include file="db/changelog/changesets/26-add-fish-stock-balances.xml"/>
+    <include file="db/changelog/changesets/27-warehouse-access.xml"/>
+    <include file="db/changelog/changesets/28-warehouse-draws.xml"/>
 
 </databaseChangeLog>

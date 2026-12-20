@@ -29,8 +29,8 @@
         <v-list-item v-if="store.isManager" rounded="lg" prepend-icon="mdi-finance" title="Finances" to="/finance" active-class="bg-primary text-white"></v-list-item>
 
         <div v-if="store.isManager" class="mt-4 mb-2 text-caption text-grey-lighten-1 px-4 font-weight-bold">INVENTORY</div>
-        <v-list-item v-if="store.isManager" rounded="lg" prepend-icon="mdi-package-variant-closed" title="Feed Stock" to="/feed-stock" active-class="bg-primary text-white"></v-list-item>
-        <v-list-item v-if="store.isManager" rounded="lg" prepend-icon="mdi-cart-outline" title="Feed Orders" to="/feed-orders" active-class="bg-primary text-white"></v-list-item>
+        <v-list-item v-if="showStock" rounded="lg" prepend-icon="mdi-package-variant-closed" title="Feed Stock" to="/feed-stock" active-class="bg-primary text-white"></v-list-item>
+        <v-list-item v-if="showStock" rounded="lg" prepend-icon="mdi-cart-outline" title="Feed Orders" to="/feed-orders" active-class="bg-primary text-white"></v-list-item>
         <v-list-item v-if="store.isManager" rounded="lg" prepend-icon="mdi-truck-outline" title="Suppliers" to="/suppliers" active-class="bg-primary text-white"></v-list-item>
         <div v-if="store.isAdmin" class="mt-4 mb-2 text-caption text-grey-lighten-1 px-4 font-weight-bold">SETTINGS</div>
         <v-list-item v-if="store.isAdmin" rounded="lg" prepend-icon="mdi-cog-outline" title="Users & Roles" to="/settings" active-class="bg-primary text-white"></v-list-item>
@@ -116,8 +116,10 @@
 </template>
 
 <script setup lang="ts">
-import {inject, ref} from 'vue'
+import {computed, inject, ref, watch} from 'vue'
+import {useRoute, useRouter} from 'vue-router'
 import {useAquaStore} from './stores/useAquaStore'
+import {useFeedAccess} from './features/batches/api/feedAccess'
 import TenantBadge from './components/TenantBadge.vue'
 
 const store = useAquaStore()
@@ -125,6 +127,15 @@ const store = useAquaStore()
 
 const keycloak = inject('keycloak') as any
 const drawer = ref(true)
+
+// The warehouse keeps the stock and orders of a switched-on company. Suppliers stay: they also sell fish seed
+const {switchedOn} = useFeedAccess()
+const showStock = computed(() => store.isManager && !switchedOn.value)
+const route = useRoute()
+const router = useRouter()
+watch([switchedOn, () => route.path], ([on, path]) => {
+  if (on && ['/feed-stock', '/feed-orders'].includes(path)) router.replace('/')
+}, {immediate: true})
 
 const logout = () => {
   // Never send the current URL back: after login it still carries the callback fragment (#state=...&iss=...),
