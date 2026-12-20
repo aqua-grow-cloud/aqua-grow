@@ -32,7 +32,8 @@ public class FeedDraw implements com.aquagrow.api.security.TenantOwned {
 
     public enum DrawState { PENDING, DONE, UNDONE }
 
-    public enum Operation { CREATE, BULK, UPDATE, DELETE }
+    /** GIVE_BACK: feed a log owes the warehouse, sent back on its own so its refusal never undoes the user's change. */
+    public enum Operation { CREATE, BULK, UPDATE, DELETE, GIVE_BACK }
 
     @Id
     @GeneratedValue(strategy = GenerationType.UUID)

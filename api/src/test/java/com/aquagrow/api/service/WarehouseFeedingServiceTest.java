@@ -52,6 +52,7 @@ import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -771,6 +772,104 @@ class WarehouseFeedingServiceTest {
         verify(warehouse).returnFeed(anyString(), eq("i-2"), argThatKg("5"));
         verify(warehouse, times(2)).returnFeed(anyString(), eq("i-1"), argThatKg("40"));
         assertThat(links(log.getId())).containsExactly("i-2=45");
+    }
+
+    @Test
+    void aReturnRecoveryIsSendingWhenASiblingIsRefusedIsFinishedAndLowersTheLog() {
+        String id = logWithIssues("i-a", "10", "i-b", "12.5", "i-c", "40");
+        doThrow(new WarehouseUnavailableException()).when(warehouse).returnFeed(anyString(), anyString(), any());
+        assertThatThrownBy(() -> feedService.deleteFeedLog(id, "k-1"))
+                .hasMessage(WarehouseFeedingService.RETURN_PENDING);
+        jdbcTemplate.update("UPDATE feed_returns SET created_at = created_at - interval '6 minutes'");
+        doThrow(new WarehouseRefusalException(400, "Only 2 kg of this issue can be returned"))
+                .when(warehouse).returnFeed(anyString(), anyString(), any());
+        AtomicReference<String> told = new AtomicReference<>();
+        doAnswer(call -> {
+            String issue = call.getArgument(2);
+            if ("i-a".equals(issue)) {
+                throw new WarehouseUnavailableException();
+            }
+            if ("i-b".equals(issue)) {
+                // While recovery waits for the warehouse, the user's retry is refused for i-a
+                told.set(runTogether(1, () -> {
+                    try {
+                        feedService.deleteFeedLog(id, "k-1");
+                        return "deleted";
+                    } catch (RuntimeException e) {
+                        return e.getMessage();
+                    }
+                }).get(0));
+            }
+            return new WarehouseApi.ReturnResult(issue, call.getArgument(3), BigDecimal.ZERO);
+        }).when(warehouse).systemReturn(anyString(), anyString(), anyString(), any());
+
+        recoverAsJob();
+
+        assertThat(told.get()).contains("Only 2 kg of this issue can be returned");
+        verify(warehouse, never()).systemReturn(anyString(), anyString(), eq("i-c"), any());
+        verify(warehouse, never()).returnFeed(anyString(), eq("i-c"), any());
+        assertThat(feedLogs.findById(id).orElseThrow().getAmount()).isEqualTo(50.0);
+        assertThat(links(id)).containsExactlyInAnyOrder("i-a=10", "i-c=40");
+    }
+
+    @Test
+    void returnsRecoverySentWithNoAnswerAreFinishedAfterASiblingIsRefused() {
+        String id = logWithIssues("i-a", "10", "i-b", "12.5", "i-c", "40");
+        doThrow(new WarehouseUnavailableException()).when(warehouse).returnFeed(anyString(), anyString(), any());
+        assertThatThrownBy(() -> feedService.deleteFeedLog(id, "k-1"))
+                .hasMessage(WarehouseFeedingService.RETURN_PENDING);
+        jdbcTemplate.update("UPDATE feed_returns SET created_at = created_at - interval '6 minutes'");
+        doThrow(new WarehouseUnavailableException())
+                .when(warehouse).systemReturn(anyString(), anyString(), anyString(), any());
+        recoverAsJob();
+        doThrow(new WarehouseRefusalException(400, "Only 2 kg of this issue can be returned"))
+                .when(warehouse).returnFeed(anyString(), anyString(), any());
+        assertThatThrownBy(() -> feedService.deleteFeedLog(id, "k-1"))
+                .hasMessageContaining("Only 2 kg of this issue can be returned");
+        doAnswer(call -> new WarehouseApi.ReturnResult(call.getArgument(2), call.getArgument(3), BigDecimal.ZERO))
+                .when(warehouse).systemReturn(anyString(), anyString(), anyString(), any());
+
+        recoverAsJob();
+
+        verify(warehouse, times(2)).systemReturn(anyString(), anyString(), eq("i-b"), any());
+        verify(warehouse, times(2)).systemReturn(anyString(), anyString(), eq("i-c"), any());
+        assertThat(feedLogs.findById(id).orElseThrow().getAmount()).isEqualTo(10.0);
+        assertThat(links(id)).containsExactly("i-a=10");
+    }
+
+    @Test
+    void feedTheWarehouseKeepsRefusingNeverBlocksEditsOrTheDeleteAndStaysRecorded() {
+        FeedLog log = feedService.createFeedLog(feeding(40), "k-1");
+        access(ACCOUNT, COMPANY, "acc-2", "tok-2", Instant.now().plusSeconds(60));
+        doAnswer(call -> {
+            if ("i-1".equals(call.getArgument(1))) {
+                throw new WarehouseRefusalException(400, "The warehouse is counting stock");
+            }
+            return new WarehouseApi.ReturnResult(call.getArgument(1), call.getArgument(2), BigDecimal.ZERO);
+        }).when(warehouse).returnFeed(anyString(), anyString(), any());
+        feedService.updateFeedLog(log.getId(), edit(log, DAY, FEED, 50.0), "k-2");
+
+        FeedLog lowered = feedService.updateFeedLog(log.getId(), edit(log, DAY, FEED, 45.0), "k-3");
+        FeedLog sameKg = feedService.updateFeedLog(log.getId(), edit(log, DAY, FEED, 45.0), "k-4");
+        feedService.deleteFeedLog(log.getId(), "k-5");
+
+        assertThat(lowered.getAmount()).isEqualTo(45.0);
+        assertThat(sameKg.getAmount()).isEqualTo(45.0);
+        verify(warehouse).returnFeed(anyString(), eq("i-2"), argThatKg("5"));
+        verify(warehouse).returnFeed(anyString(), eq("i-2"), argThatKg("45"));
+        assertThat(feedLogs.findById(log.getId())).isEmpty();
+        assertThat(draws.findByTenantIdAndIdemKey(ACCOUNT, "k-3").orElseThrow().getState())
+                .isEqualTo(FeedDraw.DrawState.DONE);
+        assertThat(draws.findByTenantIdAndIdemKey(ACCOUNT, "k-5").orElseThrow().getState())
+                .isEqualTo(FeedDraw.DrawState.DONE);
+        // What is owed outlives the log, for the operator to find
+        assertThat(links(log.getId())).containsExactly("i-1=40");
+        assertThat(draws.findAll()).filteredOn(draw -> draw.getRecoveryError() != null)
+                .isNotEmpty()
+                .allSatisfy(draw -> assertThat(draw.getRecoveryError()).contains("i-1")
+                        .contains("The warehouse is counting stock"));
+        assertThat(returns.findAll()).extracting(FeedReturn::getState)
+                .doesNotContain(FeedReturn.ReturnState.PENDING);
     }
 
     // ---- A company that stops feeding from the warehouse ----

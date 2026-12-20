@@ -320,20 +320,22 @@ public class WarehouseFeedingService {
                 && sameFeedType(request.feedType(), current.getFeedType());
 
         if (sameDraw && newKg.compareTo(held) <= 0) {
-            // Less feed gives the difference back; feed still owed from an earlier edit goes back with it
-            List<Give> gives = new ArrayList<>(giveBack(counted, held.subtract(newKg)));
-            owed.forEach(link -> gives.add(new Give(link, link.getKg())));
+            // Less feed gives the difference back; feed still owed from an earlier edit goes back on its own after
+            List<Give> gives = giveBack(counted, held.subtract(newKg));
             if (gives.isEmpty()) {
-                return inTx(() -> {
+                inTx(() -> {
                     FeedLog locked = lockLog(id);
                     requireNoPendingChange(tenantId, id);
                     requireUnchanged(tenantId, id, before.links());
                     applyFields(locked, request);
                     return logs.save(locked);
                 });
+            } else {
+                FeedDraw change = recordReturns(tenantId, key, Operation.UPDATE, requestJson, id, before.links(),
+                        gives);
+                sendReturns(change.getId(), false);
             }
-            FeedDraw change = recordReturns(tenantId, key, Operation.UPDATE, requestJson, id, before.links(), gives);
-            sendReturns(change.getId(), false);
+            giveOwedBack(tenantId, id, owed);
             return requireLogNow(id);
         }
 
@@ -447,9 +449,64 @@ public class WarehouseFeedingService {
             });
             return;
         }
-        FeedDraw change = recordReturns(tenantId, key, Operation.DELETE, requestJson, id, before.links(),
-                before.links().stream().map(link -> new Give(link, link.getKg())).toList());
-        sendReturns(change.getId(), false);
+        List<FeedLogIssue> counted = before.links().stream().filter(link -> !link.isGiveBack()).toList();
+        List<FeedLogIssue> owed = before.links().stream().filter(FeedLogIssue::isGiveBack).toList();
+        if (counted.isEmpty()) {
+            inTx(() -> {
+                FeedLog locked = lockLog(id);
+                requireNoPendingChange(tenantId, id);
+                requireUnchanged(tenantId, id, before.links());
+                logs.delete(locked);
+                return null;
+            });
+        } else {
+            FeedDraw change = recordReturns(tenantId, key, Operation.DELETE, requestJson, id, before.links(),
+                    counted.stream().map(link -> new Give(link, link.getKg())).toList());
+            sendReturns(change.getId(), false);
+        }
+        giveOwedBack(tenantId, id, owed);
+    }
+
+    /**
+     * Sends feed the log still owes after an earlier edit back as a change of its own, already done: a refusal is
+     * recorded on it ({@code recovery_error}) and the issue stays owed, even past the log's deletion, without
+     * failing or undoing the user's change. Called once the user's change is saved.
+     */
+    private void giveOwedBack(String tenantId, String logId, List<FeedLogIssue> owed) {
+        if (owed.isEmpty()) {
+            return;
+        }
+        FeedDraw change = inTx(() -> {
+            List<FeedLogIssue> still = owed.stream()
+                    .map(link -> logIssues.findByTenantIdAndIssueId(tenantId, link.getIssueId()))
+                    .flatMap(Optional::stream)
+                    .filter(FeedLogIssue::isGiveBack)
+                    .toList();
+            if (still.isEmpty()) {
+                return null;
+            }
+            Instant now = Instant.now();
+            FeedDraw giveBack = draws.saveAndFlush(FeedDraw.builder()
+                    .tenantId(tenantId)
+                    .companyId(TenantContext.getEffectiveFeedTenantId())
+                    .idemKey("give-back:" + UUID.randomUUID())
+                    .operation(Operation.GIVE_BACK)
+                    .request(JSON.writeValueAsString(Map.of("issueIds",
+                            still.stream().map(FeedLogIssue::getIssueId).toList())))
+                    .feedLogId(logId)
+                    .state(DrawState.DONE)
+                    .resultLogIds(logId)
+                    .createdAt(now)
+                    .finishedAt(now)
+                    .build());
+            for (int i = 0; i < still.size(); i++) {
+                returns.save(newReturn(giveBack, still.get(i), still.get(i).getKg(), now.plus(i, ChronoUnit.MICROS)));
+            }
+            return giveBack;
+        });
+        if (change != null) {
+            finishFollowUps(change);
+        }
     }
 
     // ---- Drawing: send, save, refuse ----
@@ -826,7 +883,11 @@ public class WarehouseFeedingService {
             return false;
         }
         try {
-            sendReturn(give, true);
+            // Marked sent first, like every send: a sibling's refusal then waits for its answer instead of
+            // cancelling it; one never sent of a refused change is cancelled here instead
+            if (markSent(give)) {
+                sendReturn(give, true);
+            }
             return true;
         } catch (RuntimeException e) {
             FeedReturn after = inTx(() -> returns.findById(returnId)).orElseThrow();
@@ -893,8 +954,9 @@ public class WarehouseFeedingService {
         FeedLog feedLog = entityManager.find(FeedLog.class, change.getFeedLogId(), LockModeType.PESSIMISTIC_WRITE);
         if (feedLog != null) {
             if (change.getOperation() == Operation.DELETE) {
+                // Feed still owed stays recorded after the log is gone, for its return or for the operator
                 logIssues.deleteAll(logIssues.findByTenantIdAndFeedLogIdOrderByCreatedAtAscIdAsc(tenantId,
-                        feedLog.getId()));
+                        feedLog.getId()).stream().filter(link -> !link.isGiveBack()).toList());
                 logs.delete(feedLog);
             } else {
                 applyFields(feedLog, JSON.readValue(change.getRequest(), UpdateRequest.class));
