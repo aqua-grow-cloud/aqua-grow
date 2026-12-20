@@ -70,11 +70,21 @@ public class WarehouseClient {
 
     // ---- The signed-in user's company ----
 
-    /** NOT_ENROLLED, ENROLLED, ACTIVE or SUSPENDED. */
+    /** NOT_ENROLLED, REQUESTED, REJECTED, ENROLLED, ACTIVE or SUSPENDED. */
     public String me() {
         String bearer = userBearer();
         return call(() -> rest.get().uri(url("/api/me"))
                 .header(HttpHeaders.AUTHORIZATION, bearer)
+                .retrieve().body(WarehouseApi.Me.class)).status();
+    }
+
+    /** Asks for the user's company to be enrolled; answers its status. Repeating it changes nothing. */
+    public String requestEnrolment(String name) {
+        String bearer = userBearer();
+        return call(() -> rest.post().uri(url("/api/enrolment"))
+                .header(HttpHeaders.AUTHORIZATION, bearer)
+                .contentType(MediaType.APPLICATION_JSON)
+                .body(new WarehouseApi.EnrolmentRequest(name))
                 .retrieve().body(WarehouseApi.Me.class)).status();
     }
 

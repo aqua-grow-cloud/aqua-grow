@@ -54,6 +54,13 @@ public class CompanyFeedStatusService {
         }
     }
 
+    /** Keeps an answer the warehouse has just given, so that it shows before the cache time has passed. */
+    public void remember(String status) {
+        String tenantId = TenantContext.getTenantId();
+        statuses.record(UUID.randomUUID().toString(), tenantId, TenantContext.getEffectiveFeedTenantId(), status, true,
+                Instant.now());
+    }
+
     public boolean isSwitchedOn() {
         return current().switchedOn();
     }

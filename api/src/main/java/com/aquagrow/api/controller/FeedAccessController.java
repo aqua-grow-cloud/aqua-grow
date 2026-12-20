@@ -1,5 +1,6 @@
 package com.aquagrow.api.controller;
 
+import com.aquagrow.api.dto.EnrolmentRequest;
 import com.aquagrow.api.dto.FeedAccessOverview;
 import com.aquagrow.api.dto.FeedAccessRequest;
 import com.aquagrow.api.dto.FeedAccessView;
@@ -38,5 +39,11 @@ public class FeedAccessController {
             throw new BusinessException("An Idempotency-Key header is needed");
         }
         return feedAccessService.request(idempotencyKey, request);
+    }
+
+    /** Asks the warehouse to enrol the company. Repeating it changes nothing, so it needs no key. */
+    @PostMapping("/enrolment")
+    public FeedAccessOverview enrol(@Valid @RequestBody EnrolmentRequest request) {
+        return feedAccessService.requestEnrolment(request.name());
     }
 }
