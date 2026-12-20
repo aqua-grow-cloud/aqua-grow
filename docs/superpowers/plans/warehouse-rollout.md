@@ -178,6 +178,29 @@ It prints the counts, including how many stock items have no selling price.
 **Set a selling price on every stock item** in the warehouse UI (Stock). An item without one cannot be drawn: a
 switched-on company's feed log for it is refused. Prices per company are optional and override it.
 
+### The operator's own farm
+
+This applies when the operator is also a company that farms, and `operator` above is its company id (step 4). Until it
+is switched on, its feedings still come off the stock in Aqua Grow that was just copied, not off the warehouse's, so
+the warehouse shows more than is on the shelf. Once the prices are set:
+
+1. Take this company through steps 4 to 6 first, before any other, without waiting between the copy and the switch.
+2. A minute after switching it on (`warehouse.status-cache-ttl`), list what its stock in Aqua Grow has changed by since
+   the copy, as `aquagrow_warehouse` (before revoking its grants on `api`'s tables):
+
+   ```sql
+   SELECT i.feed_type, a.kg - coalesce(m.delta_kg, 0) AS adjust_kg
+   FROM (SELECT lower(btrim(feed_type, E' \t\r\n')) AS feed_key, sum(round(current_stock::numeric, 3)) AS kg
+         FROM public.feed_stock WHERE tenant_id = '<operator tenant id>' GROUP BY 1) a
+   JOIN warehouse.stock_items i ON i.feed_key = a.feed_key
+   LEFT JOIN warehouse.stock_movements m
+          ON m.stock_item_id = i.id AND m.reference = 'Opening stock copied from Aqua Grow'
+   WHERE a.kg <> coalesce(m.delta_kg, 0);
+   ```
+
+3. Enter each `adjust_kg` (negative for feed used) as a stock adjustment in the warehouse UI (Stock, adjust). For a
+   feed type listed under STOCK NOT COPIED, count the shelf instead, as above.
+
 ## 4. Enrol each company
 
 In the warehouse UI, Companies: enter the company's tenant id and name. The company id is the account's
@@ -227,14 +250,16 @@ so keep these up:
   shows in time, and price every new feed type before farms use it.
 - **Warehouse outage.** While the warehouse is down, switched-on companies cannot log feed. For a short outage, let
   the farms log the missed feedings afterwards with their real dates. A past date is accepted only when it lies
-  within the batch's access validity and that access is still unexpired on the day of logging (its last valid date
-  is that day or later) and has not been replaced by a new request; otherwise those feedings cannot be logged
-  through the warehouse. For a longer one, suspend the switched-on companies so they can keep logging: a
-  suspend reaches `api` only through the warehouse, so do it before planned maintenance, or as soon as the warehouse
-  is back from an unexpected stop; it takes effect within 60 seconds. While suspended, their new logs come off their
-  own stock in Aqua Grow, not the warehouse's, so afterwards settle that feed between the warehouse and the company
-  (a stock adjustment in the warehouse, a correction of the company's own stock) and switch them on again. Unset
-  `WAREHOUSE_URL` only as the last resort described at the end.
+  within the validity of the batch's latest access request, approved and still unexpired on the day of logging (its
+  last valid date is that day or later). If the access that covered those dates has since expired or been replaced,
+  the farm requests a new one with its first date (From) set to the first missed date, and the operator approves it
+  with that first date, as under **Renewals and changes** (a replacement that starts later is first rejected or, if
+  approved, revoked). The missed feedings can then be logged. For a longer one, suspend the switched-on companies so
+  they can keep logging: a suspend reaches `api` only through the warehouse, so do it before planned maintenance, or
+  as soon as the warehouse is back from an unexpected stop; it takes effect within 60 seconds. While suspended, their
+  new logs come off their own stock in Aqua Grow, not the warehouse's, so afterwards settle that feed between the
+  warehouse and the company (a stock adjustment in the warehouse, a correction of the company's own stock) and switch
+  them on again. Unset `WAREHOUSE_URL` only as the last resort described at the end.
 
 ## Switching a company back
 
