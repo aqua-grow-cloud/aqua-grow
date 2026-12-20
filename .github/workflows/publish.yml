@@ -1,9 +1,11 @@
-# On every push to main: run CI, build and push the images of what changed, scan them, then open the cloudpe bump PR.
+# On every push to main: run CI, build and push the images of what changed since the last successful publish, scan
+# them, then open the cloudpe bump PR. Run it by hand to publish every service from the current main.
 name: Publish
 
 on:
   push:
     branches: [main]
+  workflow_dispatch:
 
 concurrency:
   group: publish
@@ -15,21 +17,40 @@ permissions:
 
 jobs:
   ci:
+    if: github.ref == 'refs/heads/main'   # a manual run from another branch publishes nothing
     uses: ./.github/workflows/ci.yml
 
   prepare:
     needs: ci
     runs-on: ${{ vars.SELF_HOSTED == 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","aqua-grow-mac"]') || 'ubuntu-latest' }}
+    permissions:
+      contents: read
+      actions: read   # lists the earlier runs of this workflow
     outputs:
       tag: ${{ steps.tag.outputs.tag }}
-      services: ${{ steps.filter.outputs.changes }}
+      services: ${{ steps.services.outputs.services }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0   # the changes are compared with the last successful publish, however far back
       - id: tag
         run: echo "tag=$(date -u +%Y%m%d)-${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+      # Not the previous push: a publish that failed would then never have its changes built.
+      - id: baseline
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          shas="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/publish.yml/runs?branch=main&status=success&per_page=100" \
+            --jq '.workflow_runs[].head_sha')"
+          sha="$(scripts/publish-baseline.sh <<<"$shas")"
+          echo "Last successful publish: ${sha:-none, building everything}"
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
       - id: filter
+        if: steps.baseline.outputs.sha != ''
         uses: dorny/paths-filter@v3
         with:
+          base: ${{ steps.baseline.outputs.sha }}
           filters: |
             api:
               - 'api/**'
@@ -54,6 +75,18 @@ jobs:
               - 'docker/**'
             frontend:
               - 'frontend/**'
+      # No baseline (none found, or a manual run) means everything.
+      - id: services
+        env:
+          BASELINE: ${{ steps.baseline.outputs.sha }}
+          CHANGES: ${{ steps.filter.outputs.changes }}
+        run: |
+          if [ -n "$BASELINE" ]; then
+            services="$CHANGES"
+          else
+            services='["api","mcp","resource-monitor","frontend"]'
+          fi
+          echo "services=$services" >> "$GITHUB_OUTPUT"
 
   images:
     needs: prepare
