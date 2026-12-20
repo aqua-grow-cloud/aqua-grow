@@ -100,6 +100,10 @@ class WarehouseFeedingServiceTest {
     @Autowired private FeedStockRepository feedStocks;
     @Autowired private JdbcTemplate jdbcTemplate;
     @Autowired private PlatformTransactionManager transactionManager;
+    @Autowired private FeedAccessService feedAccess;
+    @Autowired private CompanyFeedStatusService companyStatus;
+    @Autowired private jakarta.persistence.EntityManager entityManager;
+    @Autowired private jakarta.persistence.EntityManagerFactory entityManagerFactory;
     @MockitoBean private WarehouseClient warehouse;
 
     private final AtomicInteger issueIds = new AtomicInteger();
@@ -898,6 +902,120 @@ class WarehouseFeedingServiceTest {
         assertThat(returns.findAll()).filteredOn(give -> give.getIssueId().equals("i-1")
                         && give.getState() == FeedReturn.ReturnState.PENDING)
                 .hasSize(1);
+    }
+
+    @Test
+    void aRedrawBetweenASameKgEditAndItsGiveBackDoesNotGiveTheOwedFeedBackAgain() throws Exception {
+        FeedLog log = logOwingFeed();
+        doThrow(new WarehouseUnavailableException()).when(warehouse).returnFeed(anyString(), anyString(), any());
+        CountDownLatch editSaved = new CountDownLatch(1);
+        CountDownLatch giveBackMayStart = new CountDownLatch(1);
+        // The same-kg edit stops after its local save commits, before it queues the owed feed
+        PlatformTransactionManager pausing = new PausingTransactionManager(transactionManager, () -> "19:00".equals(
+                jdbcTemplate.queryForObject("SELECT time FROM feed_logs WHERE id = ?", String.class, log.getId())),
+                editSaved, giveBackMayStart);
+        WarehouseFeedingService editing = new WarehouseFeedingService(feedLogs, logIssues, draws, returns, feedAccess,
+                companyStatus, warehouse, properties, entityManager, entityManagerFactory, pausing,
+                java.time.Duration.ofMinutes(5));
+        CountDownLatch redrawSent = new CountDownLatch(1);
+        CountDownLatch redrawAnswered = new CountDownLatch(1);
+        doAnswer(call -> {
+            redrawSent.countDown();
+            redrawAnswered.await(10, TimeUnit.SECONDS);
+            return issued(call.getArgument(2));
+        }).when(warehouse).draw(anyString(), anyString(), anyString());
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        try {
+            FeedLog timeOnly = edit(log, DAY, FEED, 50.0);
+            timeOnly.setTime("19:00");
+            Future<FeedLog> sameKg = pool.submit(() -> {
+                signIn(ACCOUNT, COMPANY);
+                try {
+                    return editing.update(log.getId(), timeOnly, "k-same");
+                } finally {
+                    TenantContext.clear();
+                }
+            });
+            assertThat(editSaved.await(10, TimeUnit.SECONDS)).isTrue();
+            Future<FeedLog> redraw = pool.submit(() -> {
+                signIn(ACCOUNT, COMPANY);
+                try {
+                    return feedService.updateFeedLog(log.getId(), edit(log, DAY, FEED, 60.0), "k-more");
+                } finally {
+                    TenantContext.clear();
+                }
+            });
+            assertThat(redrawSent.await(10, TimeUnit.SECONDS)).isTrue();
+            giveBackMayStart.countDown();
+            sameKg.get(10, TimeUnit.SECONDS);
+            redrawAnswered.countDown();
+
+            assertThat(redraw.get(10, TimeUnit.SECONDS).getAmount()).isEqualTo(60.0);
+        } finally {
+            pool.shutdownNow();
+        }
+        assertThat(returns.findAll()).filteredOn(give -> give.getIssueId().equals("i-1")
+                        && give.getState() == FeedReturn.ReturnState.PENDING)
+                .hasSize(1);
+        // The log shows the new issue; the owed one is still recorded, once, until the warehouse takes it
+        assertThat(feedLogs.findById(log.getId()).orElseThrow().getAmount()).isEqualTo(60.0);
+        assertThat(links(log.getId())).containsExactlyInAnyOrder("i-1=40", "i-3=60");
+    }
+
+    @Test
+    void theDatabaseNeverHoldsTwoPendingReturnsOfOneIssue() {
+        FeedLog log = logOwingFeed();
+        String insert = "INSERT INTO feed_returns (id, tenant_id, company_id, draw_id, feed_log_id, issue_id, "
+                + "return_key, kg, from_owed, state, recovery_attempts, created_at) "
+                + "VALUES (?, ?, ?, 'd-1', ?, 'i-1', ?, 40, true, ?, 0, now())";
+        jdbcTemplate.update(insert, UUID.randomUUID().toString(), ACCOUNT, COMPANY, log.getId(),
+                UUID.randomUUID().toString(), "PENDING");
+        jdbcTemplate.update(insert, UUID.randomUUID().toString(), ACCOUNT, COMPANY, log.getId(),
+                UUID.randomUUID().toString(), "DONE");
+
+        assertThatThrownBy(() -> jdbcTemplate.update(insert, UUID.randomUUID().toString(), ACCOUNT, COMPANY,
+                log.getId(), UUID.randomUUID().toString(), "PENDING"))
+                .isInstanceOf(org.springframework.dao.DataIntegrityViolationException.class);
+    }
+
+    /** Waits once, before the first transaction a thread begins after {@code reached} holds. */
+    private static final class PausingTransactionManager implements PlatformTransactionManager {
+        private final PlatformTransactionManager delegate;
+        private final java.util.function.BooleanSupplier reached;
+        private final CountDownLatch paused;
+        private final CountDownLatch resume;
+
+        PausingTransactionManager(PlatformTransactionManager delegate, java.util.function.BooleanSupplier reached,
+                                  CountDownLatch paused, CountDownLatch resume) {
+            this.delegate = delegate;
+            this.reached = reached;
+            this.paused = paused;
+            this.resume = resume;
+        }
+
+        @Override
+        public org.springframework.transaction.TransactionStatus getTransaction(
+                org.springframework.transaction.TransactionDefinition definition) {
+            if (paused.getCount() > 0 && reached.getAsBoolean()) {
+                paused.countDown();
+                try {
+                    resume.await(10, TimeUnit.SECONDS);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+            }
+            return delegate.getTransaction(definition);
+        }
+
+        @Override
+        public void commit(org.springframework.transaction.TransactionStatus status) {
+            delegate.commit(status);
+        }
+
+        @Override
+        public void rollback(org.springframework.transaction.TransactionStatus status) {
+            delegate.rollback(status);
+        }
     }
 
     @Test

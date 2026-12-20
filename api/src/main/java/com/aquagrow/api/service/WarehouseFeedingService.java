@@ -399,10 +399,11 @@ public class WarehouseFeedingService {
                 if (replaced.contains(link.getIssueId())) {
                     logIssues.delete(link);
                 } else {
-                    // No longer counted in the log's amount: owed back until the warehouse takes it
+                    // No longer counted in the log's amount: owed back until the warehouse takes it. One already
+                    // being given back (by a give-back queued after an edit meanwhile) is left to that return
                     link.setGiveBack(true);
                     logIssues.save(link);
-                    returns.save(newReturn(draw, link, link.getKg(), now.plus(n++, ChronoUnit.MICROS)));
+                    addReturn(draw, link.getIssueId(), null, now.plus(n++, ChronoUnit.MICROS));
                 }
             }
             logIssues.flush();
@@ -485,7 +486,7 @@ public class WarehouseFeedingService {
     /**
      * Records, in the caller's transaction, a done GIVE_BACK change with one return per issue the log still owes.
      * The log (if it still exists) and the owed issues are locked first, and an issue whose return is already
-     * pending is left to it, so that two changes at once never give the same feed back twice.
+     * pending is left to it ({@link #addReturn}), so that two changes at once never give the same feed back twice.
      *
      * @return the change's id, or null when nothing is owed
      */
@@ -513,7 +514,7 @@ public class WarehouseFeedingService {
                 .finishedAt(now)
                 .build());
         for (int i = 0; i < owed.size(); i++) {
-            returns.save(newReturn(giveBack, owed.get(i), owed.get(i).getKg(), now.plus(i, ChronoUnit.MICROS)));
+            addReturn(giveBack, owed.get(i).getIssueId(), null, now.plus(i, ChronoUnit.MICROS));
         }
         return giveBack.getId();
     }
@@ -770,8 +771,10 @@ public class WarehouseFeedingService {
                         .build());
                 // Sent in this order: each a microsecond after the one before
                 for (int i = 0; i < gives.size(); i++) {
-                    returns.save(newReturn(change, gives.get(i).link(), gives.get(i).kg(),
-                            change.getCreatedAt().plus(i, ChronoUnit.MICROS)));
+                    if (addReturn(change, gives.get(i).link().getIssueId(), gives.get(i).kg(),
+                            change.getCreatedAt().plus(i, ChronoUnit.MICROS)) == null) {
+                        throw new BusinessException(CHANGING);
+                    }
                 }
                 return change;
             });
@@ -779,6 +782,40 @@ public class WarehouseFeedingService {
             FeedDraw first = inTx(() -> draws.findByTenantIdAndIdemKey(tenantId, key)).orElseThrow();
             return repeat(first, operation, requestJson, null);
         }
+    }
+
+    /**
+     * The only place a return is recorded, in the caller's transaction. The issue's link is locked and read afresh,
+     * so that changes recording a return of one issue at once take turns and see what the warehouse still holds of
+     * it. An issue that is gone, holds less than asked, or whose feed a pending return already gives back gets none:
+     * the same feed is never given back twice. The database holds the same rule (one pending return per issue).
+     *
+     * @param kg how much to give back, or null for all the issue still holds
+     * @return the return recorded, or null when none was
+     */
+    private FeedReturn addReturn(FeedDraw change, String issueId, BigDecimal kg, Instant createdAt) {
+        String tenantId = change.getTenantId();
+        FeedLogIssue link = lockLink(tenantId, issueId);
+        if (link == null || returns.existsByTenantIdAndIssueIdAndState(tenantId, issueId, ReturnState.PENDING)) {
+            return null;
+        }
+        BigDecimal give = kg != null ? kg : link.getKg();
+        if (give.signum() <= 0 || give.compareTo(link.getKg()) > 0) {
+            return null;
+        }
+        return returns.save(newReturn(change, link, give, createdAt));
+    }
+
+    /** The issue's link, locked until the transaction ends and read afresh, or null when it is gone. */
+    private FeedLogIssue lockLink(String tenantId, String issueId) {
+        // Written first, so that reading it afresh keeps what this transaction changed
+        entityManager.flush();
+        if (logIssues.lockByIssue(tenantId, issueId).isEmpty()) {
+            return null;
+        }
+        FeedLogIssue link = logIssues.findByTenantIdAndIssueId(tenantId, issueId).orElseThrow();
+        entityManager.refresh(link);
+        return link;
     }
 
     private static FeedReturn newReturn(FeedDraw change, FeedLogIssue link, BigDecimal kg, Instant createdAt) {
@@ -932,7 +969,7 @@ public class WarehouseFeedingService {
             locked.setRecoveryError(null);
             locked.setFinishedAt(Instant.now());
             returns.save(locked);
-            logIssues.findByTenantIdAndIssueId(tenantId, locked.getIssueId()).ifPresent(link -> {
+            Optional.ofNullable(lockLink(tenantId, locked.getIssueId())).ifPresent(link -> {
                 BigDecimal left = link.getKg().subtract(locked.getKg());
                 if (left.signum() <= 0) {
                     logIssues.delete(link);

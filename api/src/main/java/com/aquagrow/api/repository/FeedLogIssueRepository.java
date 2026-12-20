@@ -26,4 +26,9 @@ public interface FeedLogIssueRepository extends JpaRepository<FeedLogIssue, Stri
     @Query("SELECT l FROM FeedLogIssue l WHERE l.tenantId = :tenantId AND l.feedLogId = :feedLogId "
             + "AND l.giveBack = true ORDER BY l.createdAt, l.id")
     List<FeedLogIssue> lockOwed(@Param("tenantId") String tenantId, @Param("feedLogId") String feedLogId);
+
+    /** Locks the issue's link until the transaction ends. @return its id, or empty when there is none */
+    @Query(value = "SELECT id FROM feed_log_issues WHERE tenant_id = :tenantId AND issue_id = :issueId FOR UPDATE",
+            nativeQuery = true)
+    Optional<String> lockByIssue(@Param("tenantId") String tenantId, @Param("issueId") String issueId);
 }

@@ -168,4 +168,11 @@
         </createIndex>
     </changeSet>
 
+    <changeSet id="28-warehouse-draws-one-pending-return" author="aquagrow">
+        <comment>At most one pending return per warehouse issue, so the same feed is never given back twice.</comment>
+        <sql>CREATE UNIQUE INDEX uq_feed_returns_pending_issue ON feed_returns (tenant_id, issue_id)
+            WHERE state = 'PENDING'</sql>
+        <rollback>DROP INDEX uq_feed_returns_pending_issue</rollback>
+    </changeSet>
+
 </databaseChangeLog>
