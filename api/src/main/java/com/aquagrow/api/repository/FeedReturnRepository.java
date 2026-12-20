@@ -41,4 +41,6 @@ public interface FeedReturnRepository extends JpaRepository<FeedReturn, String> 
     @Query("SELECT r FROM FeedReturn r WHERE r.state = com.aquagrow.api.model.FeedReturn.ReturnState.PENDING "
             + "AND r.createdAt <= :oldest AND r.recoveryError IS NULL")
     List<FeedReturn> findExpiredUnflagged(@Param("oldest") Instant oldest);
+
+    boolean existsByTenantIdAndIssueIdAndState(String tenantId, String issueId, FeedReturn.ReturnState state);
 }

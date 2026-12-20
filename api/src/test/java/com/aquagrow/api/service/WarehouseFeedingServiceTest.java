@@ -109,6 +109,7 @@ class WarehouseFeedingServiceTest {
         jdbcTemplate.execute("TRUNCATE feed_draws, feed_returns, feed_log_issues, feed_logs, feed_stock, "
                 + "feed_access_links, feed_company_statuses CASCADE");
         jdbcTemplate.execute("DROP TRIGGER IF EXISTS refuse_feed_logs ON feed_logs");
+        jdbcTemplate.execute("DROP TRIGGER IF EXISTS slow_feed_returns ON feed_returns");
         properties.setUrl("http://warehouse.test");
         access(ACCOUNT, COMPANY, "acc-1", "tok-1", Instant.now().minusSeconds(60));
         // The parent farm's own access to a batch of the same id must never be used by the branch
@@ -128,6 +129,7 @@ class WarehouseFeedingServiceTest {
     @AfterEach
     void tearDown() {
         jdbcTemplate.execute("DROP TRIGGER IF EXISTS refuse_feed_logs ON feed_logs");
+        jdbcTemplate.execute("DROP TRIGGER IF EXISTS slow_feed_returns ON feed_returns");
         TenantContext.clear();
     }
 
@@ -870,6 +872,62 @@ class WarehouseFeedingServiceTest {
                         .contains("The warehouse is counting stock"));
         assertThat(returns.findAll()).extracting(FeedReturn::getState)
                 .doesNotContain(FeedReturn.ReturnState.PENDING);
+    }
+
+    @Test
+    void twoEditsAtOnceGiveOwedFeedBackOnce() throws Exception {
+        FeedLog log = logOwingFeed();
+        doThrow(new WarehouseUnavailableException()).when(warehouse).returnFeed(anyString(), anyString(), any());
+        // A return is committed a second after it is written, so the other edit gets in between
+        jdbcTemplate.execute("CREATE OR REPLACE FUNCTION slow_feed_return() RETURNS trigger AS $$ BEGIN "
+                + "PERFORM pg_sleep(1); RETURN NEW; END; $$ LANGUAGE plpgsql");
+        jdbcTemplate.execute("CREATE TRIGGER slow_feed_returns BEFORE INSERT ON feed_returns "
+                + "FOR EACH ROW EXECUTE FUNCTION slow_feed_return()");
+        AtomicInteger keys = new AtomicInteger();
+
+        runTogether(2, () -> {
+            try {
+                feedService.updateFeedLog(log.getId(), edit(log, DAY, FEED, 50.0), "edit-" + keys.incrementAndGet());
+                return "edited";
+            } catch (RuntimeException e) {
+                return e.getMessage();
+            }
+        });
+
+        jdbcTemplate.execute("DROP TRIGGER slow_feed_returns ON feed_returns");
+        assertThat(returns.findAll()).filteredOn(give -> give.getIssueId().equals("i-1")
+                        && give.getState() == FeedReturn.ReturnState.PENDING)
+                .hasSize(1);
+    }
+
+    @Test
+    void aDeleteRecoveryFinishesStillGivesOwedFeedBack() {
+        FeedLog log = logOwingFeed();
+        doThrow(new WarehouseUnavailableException()).when(warehouse).returnFeed(anyString(), anyString(), any());
+        assertThatThrownBy(() -> feedService.deleteFeedLog(log.getId(), "k-5"))
+                .hasMessage(WarehouseFeedingService.RETURN_PENDING);
+        jdbcTemplate.update("UPDATE feed_returns SET created_at = created_at - interval '6 minutes' "
+                + "WHERE state = 'PENDING'");
+        doAnswer(call -> new WarehouseApi.ReturnResult(call.getArgument(2), call.getArgument(3), BigDecimal.ZERO))
+                .when(warehouse).systemReturn(anyString(), anyString(), anyString(), any());
+
+        recoverAsJob();
+
+        assertThat(feedLogs.findById(log.getId())).isEmpty();
+        verify(warehouse).systemReturn(anyString(), anyString(), eq("i-2"), argThatKg("50"));
+        verify(warehouse).systemReturn(anyString(), anyString(), eq("i-1"), argThatKg("40"));
+        assertThat(links(log.getId())).isEmpty();
+    }
+
+    /** A log of 50 kg in issue i-2 that still owes issue i-1 (40 kg) of an older access the warehouse refused. */
+    private FeedLog logOwingFeed() {
+        FeedLog log = feedService.createFeedLog(feeding(40), "k-1");
+        access(ACCOUNT, COMPANY, "acc-2", "tok-2", Instant.now().plusSeconds(60));
+        doThrow(new WarehouseRefusalException(400, "The warehouse is counting stock"))
+                .when(warehouse).returnFeed(anyString(), anyString(), any());
+        feedService.updateFeedLog(log.getId(), edit(log, DAY, FEED, 50.0), "k-2");
+        assertThat(links(log.getId())).containsExactlyInAnyOrder("i-1=40", "i-2=50");
+        return log;
     }
 
     // ---- A company that stops feeding from the warehouse ----

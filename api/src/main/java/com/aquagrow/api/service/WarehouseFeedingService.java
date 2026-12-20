@@ -314,13 +314,13 @@ public class WarehouseFeedingService {
         }
         BigDecimal newKg = kg(request.amount());
         List<FeedLogIssue> counted = before.links().stream().filter(link -> !link.isGiveBack()).toList();
-        List<FeedLogIssue> owed = before.links().stream().filter(FeedLogIssue::isGiveBack).toList();
         BigDecimal held = held(counted);
         boolean sameDraw = batchId.equals(current.getBatchId()) && date.equals(current.getDate())
                 && sameFeedType(request.feedType(), current.getFeedType());
 
         if (sameDraw && newKg.compareTo(held) <= 0) {
-            // Less feed gives the difference back; feed still owed from an earlier edit goes back on its own after
+            // Less feed gives the difference back. Feed still owed from an earlier edit goes back on its own once
+            // the edit is saved: here, or when its last return is done
             List<Give> gives = giveBack(counted, held.subtract(newKg));
             if (gives.isEmpty()) {
                 inTx(() -> {
@@ -330,12 +330,12 @@ public class WarehouseFeedingService {
                     applyFields(locked, request);
                     return logs.save(locked);
                 });
+                giveOwedBack(tenantId, id, false);
             } else {
                 FeedDraw change = recordReturns(tenantId, key, Operation.UPDATE, requestJson, id, before.links(),
                         gives);
                 sendReturns(change.getId(), false);
             }
-            giveOwedBack(tenantId, id, owed);
             return requireLogNow(id);
         }
 
@@ -374,7 +374,7 @@ public class WarehouseFeedingService {
             return requireLogNow(id);
         }
         FeedDraw done = send(draw, right.token(), redrawn(request));
-        finishFollowUps(done);
+        finishFollowUps(done.getId(), id, false);
         return requireLogNow(id);
     }
 
@@ -415,13 +415,16 @@ public class WarehouseFeedingService {
         };
     }
 
-    /** Gives back what older accesses still hold of an edited log. The edit is saved whatever happens here. */
-    private void finishFollowUps(FeedDraw done) {
+    /**
+     * Gives back what older accesses still hold of an edited log, under a change already done. The user's change is
+     * saved whatever happens here.
+     */
+    private void finishFollowUps(String doneId, String feedLogId, boolean asSystem) {
         try {
-            sendReturns(done.getId(), false);
+            sendReturns(doneId, asSystem);
         } catch (RuntimeException e) {
             log.warn("Feed of an older access behind feed log {} could not be given back yet; it will be retried: "
-                    + "{}", done.getFeedLogId(), e.getMessage());
+                    + "{}", feedLogId, e.getMessage());
         }
     }
 
@@ -450,7 +453,6 @@ public class WarehouseFeedingService {
             return;
         }
         List<FeedLogIssue> counted = before.links().stream().filter(link -> !link.isGiveBack()).toList();
-        List<FeedLogIssue> owed = before.links().stream().filter(FeedLogIssue::isGiveBack).toList();
         if (counted.isEmpty()) {
             inTx(() -> {
                 FeedLog locked = lockLog(id);
@@ -459,12 +461,13 @@ public class WarehouseFeedingService {
                 logs.delete(locked);
                 return null;
             });
+            giveOwedBack(tenantId, id, false);
         } else {
+            // Owed feed is queued when the delete's last return is done, by this request or by recovery
             FeedDraw change = recordReturns(tenantId, key, Operation.DELETE, requestJson, id, before.links(),
                     counted.stream().map(link -> new Give(link, link.getKg())).toList());
             sendReturns(change.getId(), false);
         }
-        giveOwedBack(tenantId, id, owed);
     }
 
     /**
@@ -472,41 +475,47 @@ public class WarehouseFeedingService {
      * recorded on it ({@code recovery_error}) and the issue stays owed, even past the log's deletion, without
      * failing or undoing the user's change. Called once the user's change is saved.
      */
-    private void giveOwedBack(String tenantId, String logId, List<FeedLogIssue> owed) {
+    private void giveOwedBack(String tenantId, String logId, boolean asSystem) {
+        String queued = inTx(() -> queueOwed(tenantId, TenantContext.getEffectiveFeedTenantId(), logId));
+        if (queued != null) {
+            finishFollowUps(queued, logId, asSystem);
+        }
+    }
+
+    /**
+     * Records, in the caller's transaction, a done GIVE_BACK change with one return per issue the log still owes.
+     * The log (if it still exists) and the owed issues are locked first, and an issue whose return is already
+     * pending is left to it, so that two changes at once never give the same feed back twice.
+     *
+     * @return the change's id, or null when nothing is owed
+     */
+    private String queueOwed(String tenantId, String companyId, String logId) {
+        entityManager.find(FeedLog.class, logId, LockModeType.PESSIMISTIC_WRITE);
+        List<FeedLogIssue> owed = logIssues.lockOwed(tenantId, logId).stream()
+                .filter(link -> !returns.existsByTenantIdAndIssueIdAndState(tenantId, link.getIssueId(),
+                        ReturnState.PENDING))
+                .toList();
         if (owed.isEmpty()) {
-            return;
+            return null;
         }
-        FeedDraw change = inTx(() -> {
-            List<FeedLogIssue> still = owed.stream()
-                    .map(link -> logIssues.findByTenantIdAndIssueId(tenantId, link.getIssueId()))
-                    .flatMap(Optional::stream)
-                    .filter(FeedLogIssue::isGiveBack)
-                    .toList();
-            if (still.isEmpty()) {
-                return null;
-            }
-            Instant now = Instant.now();
-            FeedDraw giveBack = draws.saveAndFlush(FeedDraw.builder()
-                    .tenantId(tenantId)
-                    .companyId(TenantContext.getEffectiveFeedTenantId())
-                    .idemKey("give-back:" + UUID.randomUUID())
-                    .operation(Operation.GIVE_BACK)
-                    .request(JSON.writeValueAsString(Map.of("issueIds",
-                            still.stream().map(FeedLogIssue::getIssueId).toList())))
-                    .feedLogId(logId)
-                    .state(DrawState.DONE)
-                    .resultLogIds(logId)
-                    .createdAt(now)
-                    .finishedAt(now)
-                    .build());
-            for (int i = 0; i < still.size(); i++) {
-                returns.save(newReturn(giveBack, still.get(i), still.get(i).getKg(), now.plus(i, ChronoUnit.MICROS)));
-            }
-            return giveBack;
-        });
-        if (change != null) {
-            finishFollowUps(change);
+        Instant now = Instant.now();
+        FeedDraw giveBack = draws.saveAndFlush(FeedDraw.builder()
+                .tenantId(tenantId)
+                .companyId(companyId)
+                .idemKey("give-back:" + UUID.randomUUID())
+                .operation(Operation.GIVE_BACK)
+                .request(JSON.writeValueAsString(Map.of("issueIds",
+                        owed.stream().map(FeedLogIssue::getIssueId).toList())))
+                .feedLogId(logId)
+                .state(DrawState.DONE)
+                .resultLogIds(logId)
+                .createdAt(now)
+                .finishedAt(now)
+                .build());
+        for (int i = 0; i < owed.size(); i++) {
+            returns.save(newReturn(giveBack, owed.get(i), owed.get(i).getKg(), now.plus(i, ChronoUnit.MICROS)));
         }
+        return giveBack.getId();
     }
 
     // ---- Drawing: send, save, refuse ----
@@ -644,7 +653,7 @@ public class WarehouseFeedingService {
         }
         FeedDraw done = send(claimed, right.token(), applier);
         if (done.getOperation() == Operation.UPDATE) {
-            finishFollowUps(done);
+            finishFollowUps(done.getId(), done.getFeedLogId(), false);
         }
         return done;
     }
@@ -833,7 +842,10 @@ public class WarehouseFeedingService {
         } catch (WarehouseUnavailableException unavailable) {
             throw new BusinessException(RETURN_PENDING, unavailable);
         }
-        returnDone(give);
+        String queued = returnDone(give);
+        if (queued != null) {
+            finishFollowUps(queued, give.getFeedLogId(), asSystem);
+        }
     }
 
     /**
@@ -908,9 +920,9 @@ public class WarehouseFeedingService {
      * The warehouse took the feed back: the issue holds that much less, and the change is finished if it can be. If
      * the change was refused meanwhile, the log is lowered by what was taken back, so it matches the warehouse.
      */
-    private void returnDone(FeedReturn give) {
+    private String returnDone(FeedReturn give) {
         String tenantId = requireTenant();
-        inTx(() -> {
+        return inTx(() -> {
             FeedDraw change = draws.lock(tenantId, give.getDrawId()).orElseThrow();
             FeedReturn locked = returns.lock(tenantId, give.getId()).orElseThrow();
             if (locked.getState() != ReturnState.PENDING) {
@@ -935,21 +947,25 @@ public class WarehouseFeedingService {
                 log.info("Feed log {} lowered by {} kg given back late from issue {} of its refused {}; it shows {} kg",
                         change.getFeedLogId(), locked.getKg(), locked.getIssueId(), change.getOperation(), now);
             }
-            finishIfComplete(tenantId, locked.getDrawId());
-            return null;
+            return finishIfComplete(tenantId, locked.getDrawId());
         });
     }
 
-    /** Once every return of a pending edit or delete is done, the log is changed or deleted. */
-    private void finishIfComplete(String tenantId, String changeId) {
+    /**
+     * Once every return of a pending edit or delete is done, the log is changed or deleted, and the feed it still
+     * owes is queued to go back on its own.
+     *
+     * @return the GIVE_BACK change queued, or null
+     */
+    private String finishIfComplete(String tenantId, String changeId) {
         FeedDraw change = draws.lock(tenantId, changeId).orElseThrow();
         if (change.getState() != DrawState.PENDING || change.getWarehouseKey() != null) {
-            return;
+            return null;
         }
         boolean allDone = returns.findByTenantIdAndDrawIdOrderByCreatedAtAscIdAsc(tenantId, changeId).stream()
                 .allMatch(give -> give.getState() == ReturnState.DONE);
         if (!allDone) {
-            return;
+            return null;
         }
         FeedLog feedLog = entityManager.find(FeedLog.class, change.getFeedLogId(), LockModeType.PESSIMISTIC_WRITE);
         if (feedLog != null) {
@@ -968,6 +984,7 @@ public class WarehouseFeedingService {
         change.setFinishedAt(Instant.now());
         draws.save(change);
         log.info("{} of feed log {} finished after giving feed back", change.getOperation(), change.getFeedLogId());
+        return queueOwed(tenantId, change.getCompanyId(), change.getFeedLogId());
     }
 
     /**
