@@ -21,6 +21,7 @@ import com.aquagrow.api.warehouse.CompanyFeedStatusService;
 import com.aquagrow.api.warehouse.WarehouseApi;
 import com.aquagrow.api.warehouse.WarehouseCalls;
 import com.aquagrow.api.warehouse.WarehouseClient;
+import com.aquagrow.api.warehouse.WarehouseProperties;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.EntityManagerFactory;
 import jakarta.persistence.LockModeType;
@@ -38,9 +39,11 @@ import java.math.BigDecimal;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -51,6 +54,7 @@ import java.util.UUID;
 import java.util.function.Function;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 /**
  * Feed logs of a company that feeds from the warehouse: every feeding is drawn there first, and every edit or delete
@@ -63,8 +67,10 @@ import java.util.stream.Collectors;
  * draw under its key. A refusal saves nothing.
  * <p>
  * <b>Giving back.</b> A {@link FeedReturn} is committed before it is sent and is finished by sending it again under
- * the same key with the same kg, by the user's retry or by {@link FeedDrawRecovery}. The feed log changes only once
- * every return of the change is done; a refusal leaves it as it was.
+ * the same key with the same kg, by the user's retry or by {@link FeedDrawRecovery}. The feed log changes once every
+ * return of the change is done. If the warehouse refuses one, the returns not yet sent are never sent, and the log is
+ * lowered by just what the warehouse did take back, including returns already sent that it answers later, so that
+ * the log and its issues always match what the warehouse holds.
  * <p>
  * No database transaction or session is held while the warehouse is asked; every database step is a short
  * transaction of its own, with the tenant filter on and every query naming the tenant.
@@ -88,6 +94,10 @@ public class WarehouseFeedingService {
             + "feed log changed as soon as it answers.";
     static final String CHANGING = "This feed log is still being changed. Try again in a few minutes.";
     static final String KEY_REUSED = "This Idempotency-Key was already used for another request";
+    static final String OPERATOR = "This change has waited too long for the feed warehouse and can no longer be sent "
+            + "again. Ask the warehouse operator to check it.";
+    static final String NOT_SWITCHED_ON = "Your company does not feed from the warehouse now, so no more feed can be "
+            + "drawn for this log. Lower its amount or delete it to give feed back.";
 
     private static final JsonMapper JSON = JsonMapper.builder().build();
     private static final int MAX_KEY_LENGTH = 255;
@@ -99,6 +109,7 @@ public class WarehouseFeedingService {
     private final FeedAccessService feedAccess;
     private final CompanyFeedStatusService companyStatus;
     private final WarehouseClient warehouse;
+    private final WarehouseProperties properties;
     private final EntityManager entityManager;
     private final EntityManagerFactory entityManagerFactory;
     private final TransactionTemplate tx;
@@ -107,7 +118,7 @@ public class WarehouseFeedingService {
     public WarehouseFeedingService(FeedLogRepository logs, FeedLogIssueRepository logIssues, FeedDrawRepository draws,
                                    FeedReturnRepository returns, FeedAccessService feedAccess,
                                    CompanyFeedStatusService companyStatus, WarehouseClient warehouse,
-                                   EntityManager entityManager, EntityManagerFactory entityManagerFactory,
+                                   WarehouseProperties properties, EntityManager entityManager, EntityManagerFactory entityManagerFactory,
                                    PlatformTransactionManager transactionManager,
                                    @Value("${warehouse.draw-recovery-after:PT5M}") Duration recoveryAfter) {
         this.logs = logs;
@@ -117,6 +128,7 @@ public class WarehouseFeedingService {
         this.feedAccess = feedAccess;
         this.companyStatus = companyStatus;
         this.warehouse = warehouse;
+        this.properties = properties;
         this.entityManager = entityManager;
         this.entityManagerFactory = entityManagerFactory;
         this.tx = new TransactionTemplate(transactionManager);
@@ -141,6 +153,23 @@ public class WarehouseFeedingService {
     /** Whether the signed-in account's company feeds from the warehouse. Call it with no session open. */
     public boolean isSwitchedOn() {
         return companyStatus.isSwitchedOn();
+    }
+
+    /**
+     * Whether the log holds feed of the warehouse, or is being changed through it. Such a log is edited and deleted
+     * through the warehouse whatever the company's status, never against the farm's own stock. Without a warehouse
+     * URL nothing is read.
+     */
+    public boolean isDrawnFromWarehouse(String feedLogId) {
+        String tenantId = TenantContext.getTenantId();
+        if (!properties.isConfigured() || tenantId == null || feedLogId == null) {
+            return false;
+        }
+        return inTx(() -> logIssues.existsByTenantIdAndFeedLogId(tenantId, feedLogId)
+                || draws.findFirstByTenantIdAndFeedLogIdAndStateOrderByCreatedAtAsc(tenantId, feedLogId,
+                        DrawState.PENDING).isPresent()
+                || returns.findFirstByTenantIdAndFeedLogIdAndStateOrderByCreatedAtAsc(tenantId, feedLogId,
+                        ReturnState.PENDING).isPresent());
     }
 
     // ---- Logging feed ----
@@ -220,6 +249,7 @@ public class WarehouseFeedingService {
             for (int i = 0; i < request.lines().size(); i++) {
                 Line line = request.lines().get(i);
                 WarehouseApi.DrawResult.Issued issued = result.issues().get(i);
+                requireIssuedAsAsked(issued, kg(line.amount()));
                 FeedLog saved = logs.save(FeedLog.builder()
                         .tenantId(draw.getTenantId())
                         .batchId(request.batchId())
@@ -283,28 +313,35 @@ public class WarehouseFeedingService {
                     + "Delete the feed log to give its feed back.");
         }
         BigDecimal newKg = kg(request.amount());
-        BigDecimal held = held(before.links());
+        List<FeedLogIssue> counted = before.links().stream().filter(link -> !link.isGiveBack()).toList();
+        List<FeedLogIssue> owed = before.links().stream().filter(FeedLogIssue::isGiveBack).toList();
+        BigDecimal held = held(counted);
         boolean sameDraw = batchId.equals(current.getBatchId()) && date.equals(current.getDate())
                 && sameFeedType(request.feedType(), current.getFeedType());
 
-        if (sameDraw && newKg.compareTo(held) == 0) {
-            return inTx(() -> {
-                FeedLog locked = lockLog(id);
-                requireNoPendingChange(tenantId, id);
-                requireUnchanged(tenantId, id, before.links());
-                applyFields(locked, request);
-                return logs.save(locked);
-            });
-        }
-        if (sameDraw && newKg.compareTo(held) < 0) {
-            FeedDraw change = recordReturns(tenantId, key, Operation.UPDATE, requestJson, id, before.links(),
-                    giveBack(before.links(), held.subtract(newKg)));
+        if (sameDraw && newKg.compareTo(held) <= 0) {
+            // Less feed gives the difference back; feed still owed from an earlier edit goes back with it
+            List<Give> gives = new ArrayList<>(giveBack(counted, held.subtract(newKg)));
+            owed.forEach(link -> gives.add(new Give(link, link.getKg())));
+            if (gives.isEmpty()) {
+                return inTx(() -> {
+                    FeedLog locked = lockLog(id);
+                    requireNoPendingChange(tenantId, id);
+                    requireUnchanged(tenantId, id, before.links());
+                    applyFields(locked, request);
+                    return logs.save(locked);
+                });
+            }
+            FeedDraw change = recordReturns(tenantId, key, Operation.UPDATE, requestJson, id, before.links(), gives);
             sendReturns(change.getId(), false);
             return requireLogNow(id);
         }
 
+        if (!isSwitchedOn()) {
+            throw new BusinessException(NOT_SWITCHED_ON);
+        }
         FeedAccessService.DrawRight right = feedAccess.drawRight(batchId);
-        List<String> replaced = before.links().stream().filter(link -> link.getAccessId().equals(right.accessId()))
+        List<String> replaced = counted.stream().filter(link -> link.getAccessId().equals(right.accessId()))
                 .map(FeedLogIssue::getIssueId).toList();
         String body = JSON.writeValueAsString(new WarehouseApi.DrawRequest(right.accessId(), request.feedType(),
                 List.of(new WarehouseApi.DrawRequest.Line(date, newKg)), replaced));
@@ -350,14 +387,20 @@ public class WarehouseFeedingService {
                         + " issues for one feeding");
             }
             WarehouseApi.DrawRequest sent = JSON.readValue(draw.getDrawBody(), WarehouseApi.DrawRequest.class);
+            requireIssuedAsAsked(result.issues().get(0), kg(request.amount()));
             Set<String> replaced = Set.copyOf(sent.replacesIssueIds());
             FeedLog feedLog = lockLog(draw.getFeedLogId());
+            Instant now = Instant.now();
+            int n = 0;
             for (FeedLogIssue link : logIssues.findByTenantIdAndFeedLogIdOrderByCreatedAtAscIdAsc(
                     draw.getTenantId(), feedLog.getId())) {
                 if (replaced.contains(link.getIssueId())) {
                     logIssues.delete(link);
                 } else {
-                    returns.save(newReturn(draw, link, link.getKg()));
+                    // No longer counted in the log's amount: owed back until the warehouse takes it
+                    link.setGiveBack(true);
+                    logIssues.save(link);
+                    returns.save(newReturn(draw, link, link.getKg(), now.plus(n++, ChronoUnit.MICROS)));
                 }
             }
             logIssues.flush();
@@ -529,6 +572,9 @@ public class WarehouseFeedingService {
             if (locked.getState() == DrawState.UNDONE) {
                 throw new BusinessException(locked.getMessage() != null ? locked.getMessage() : NOT_SAVED);
             }
+            if (locked.getCreatedAt().isBefore(Instant.now().minus(KEY_LIFETIME))) {
+                throw new BusinessException(OPERATOR);
+            }
             if (locked.getCancelRequestedAt() != null
                     || locked.getCreatedAt().isBefore(Instant.now().minus(recoveryAfter))) {
                 throw new BusinessException(BEING_UNDONE);
@@ -656,8 +702,10 @@ public class WarehouseFeedingService {
                         .state(DrawState.PENDING)
                         .createdAt(Instant.now())
                         .build());
-                for (Give give : gives) {
-                    returns.save(newReturn(change, give.link(), give.kg()));
+                // Sent in this order: each a microsecond after the one before
+                for (int i = 0; i < gives.size(); i++) {
+                    returns.save(newReturn(change, gives.get(i).link(), gives.get(i).kg(),
+                            change.getCreatedAt().plus(i, ChronoUnit.MICROS)));
                 }
                 return change;
             });
@@ -667,7 +715,7 @@ public class WarehouseFeedingService {
         }
     }
 
-    private static FeedReturn newReturn(FeedDraw change, FeedLogIssue link, BigDecimal kg) {
+    private static FeedReturn newReturn(FeedDraw change, FeedLogIssue link, BigDecimal kg, Instant createdAt) {
         return FeedReturn.builder()
                 .tenantId(change.getTenantId())
                 .companyId(change.getCompanyId())
@@ -676,14 +724,16 @@ public class WarehouseFeedingService {
                 .issueId(link.getIssueId())
                 .returnKey(UUID.randomUUID().toString())
                 .kg(kg.setScale(3))
+                .fromOwed(link.isGiveBack())
                 .state(ReturnState.PENDING)
-                .createdAt(Instant.now())
+                .createdAt(createdAt)
                 .build();
     }
 
     /**
      * Sends every pending return of a change, each under its own key with its own kg. A decision of the warehouse
-     * refuses the change and leaves the feed log as it was; no answer leaves the return pending, to be sent again.
+     * refuses the change: the returns not yet sent are never sent, and the log is lowered by what was taken back. No
+     * answer leaves the return pending, to be sent again.
      *
      * @param asSystem with api's own login (recovery), or with the signed-in user's
      * @return the change as it stands after
@@ -697,7 +747,9 @@ public class WarehouseFeedingService {
                 throw new BusinessException("This change is too old to be sent to the warehouse again. Ask the "
                         + "warehouse operator to check feed issue " + give.getIssueId() + ".");
             }
-            sendReturn(give, asSystem);
+            if (markSent(give)) {
+                sendReturn(give, asSystem);
+            }
         }
         FeedDraw change = inTx(() -> draws.findById(changeId)).orElseThrow();
         if (change.getState() == DrawState.UNDONE) {
@@ -715,13 +767,49 @@ public class WarehouseFeedingService {
             }
         } catch (WarehouseRefusalException refused) {
             if (refused.isDecision()) {
-                returnRefused(give.getId(), refused.getMessage());
+                String told = returnRefused(give, refused.getMessage());
+                if (!told.equals(refused.getMessage())) {
+                    throw new WarehouseRefusalException(refused.getStatus(), told);
+                }
             }
             throw refused;
         } catch (WarehouseUnavailableException unavailable) {
             throw new BusinessException(RETURN_PENDING, unavailable);
         }
-        returnDone(give.getId());
+        returnDone(give);
+    }
+
+    /**
+     * Records that the return is being sent: from then on it is finished whatever happens to its change. A return
+     * not yet sent of a refused change is never sent.
+     *
+     * @return whether to send it
+     */
+    private boolean markSent(FeedReturn give) {
+        String tenantId = requireTenant();
+        return inTx(() -> {
+            FeedDraw change = draws.lock(tenantId, give.getDrawId()).orElseThrow();
+            FeedReturn locked = returns.lock(tenantId, give.getId()).orElseThrow();
+            if (locked.getState() != ReturnState.PENDING) {
+                return false;
+            }
+            if (locked.getSentAt() == null && change.getState() == DrawState.UNDONE) {
+                cancelUnsent(locked);
+                return false;
+            }
+            if (locked.getSentAt() == null) {
+                locked.setSentAt(Instant.now());
+                returns.save(locked);
+            }
+            return true;
+        });
+    }
+
+    private void cancelUnsent(FeedReturn locked) {
+        locked.setState(ReturnState.CANCELLED);
+        locked.setMessage("Not sent: the warehouse refused another return of this change");
+        locked.setFinishedAt(Instant.now());
+        returns.save(locked);
     }
 
     /**
@@ -755,11 +843,15 @@ public class WarehouseFeedingService {
         }
     }
 
-    /** The warehouse took the feed back: the log holds that much less, and the change is finished if it can be. */
-    private void returnDone(String returnId) {
+    /**
+     * The warehouse took the feed back: the issue holds that much less, and the change is finished if it can be. If
+     * the change was refused meanwhile, the log is lowered by what was taken back, so it matches the warehouse.
+     */
+    private void returnDone(FeedReturn give) {
         String tenantId = requireTenant();
         inTx(() -> {
-            FeedReturn locked = returns.lock(tenantId, returnId).orElseThrow();
+            FeedDraw change = draws.lock(tenantId, give.getDrawId()).orElseThrow();
+            FeedReturn locked = returns.lock(tenantId, give.getId()).orElseThrow();
             if (locked.getState() != ReturnState.PENDING) {
                 return null;
             }
@@ -777,6 +869,11 @@ public class WarehouseFeedingService {
                 }
             });
             logIssues.flush();
+            if (change.getState() == DrawState.UNDONE && !locked.isFromOwed()) {
+                BigDecimal now = lowerLog(change.getFeedLogId(), locked.getKg());
+                log.info("Feed log {} lowered by {} kg given back late from issue {} of its refused {}; it shows {} kg",
+                        change.getFeedLogId(), locked.getKg(), locked.getIssueId(), change.getOperation(), now);
+            }
             finishIfComplete(tenantId, locked.getDrawId());
             return null;
         });
@@ -811,30 +908,88 @@ public class WarehouseFeedingService {
         log.info("{} of feed log {} finished after giving feed back", change.getOperation(), change.getFeedLogId());
     }
 
-    /** The warehouse will not take the feed back: the change is undone and the log stays as it is. */
-    private void returnRefused(String returnId, String message) {
+    /**
+     * The warehouse will not take the feed back. An edit or delete is refused: its returns not yet sent are never
+     * sent, and the log is lowered by what the warehouse did take back. A return owed after an edit stays on the log,
+     * flagged on its change, to go back with the log's next change.
+     *
+     * @return what to tell the user
+     */
+    private String returnRefused(FeedReturn give, String message) {
         String tenantId = requireTenant();
-        inTx(() -> {
-            FeedReturn locked = returns.lock(tenantId, returnId).orElseThrow();
+        return inTx(() -> {
+            FeedDraw change = draws.lock(tenantId, give.getDrawId()).orElseThrow();
+            FeedReturn locked = returns.lock(tenantId, give.getId()).orElseThrow();
             if (locked.getState() != ReturnState.PENDING) {
-                return null;
+                return message;
             }
             locked.setState(ReturnState.REFUSED);
             locked.setMessage(message);
             locked.setFinishedAt(Instant.now());
             returns.save(locked);
-            draws.lock(tenantId, locked.getDrawId())
-                    .filter(change -> change.getState() == DrawState.PENDING)
-                    .ifPresent(change -> {
-                        change.setState(DrawState.UNDONE);
-                        change.setMessage(message);
-                        change.setFinishedAt(Instant.now());
-                        draws.save(change);
-                    });
-            log.warn("The warehouse refused to take back {} kg of issue {} (account {}): {}", locked.getKg(),
-                    locked.getIssueId(), tenantId, message);
-            return null;
+
+            if (change.getState() == DrawState.PENDING && change.getWarehouseKey() == null) {
+                BigDecimal given = BigDecimal.ZERO;
+                List<String> answerAwaited = new ArrayList<>();
+                for (FeedReturn other : returns.findByTenantIdAndDrawIdOrderByCreatedAtAscIdAsc(tenantId,
+                        change.getId())) {
+                    if (other.getId().equals(locked.getId())) {
+                        continue;
+                    }
+                    if (other.getState() == ReturnState.DONE && !other.isFromOwed()) {
+                        given = given.add(other.getKg());
+                    } else if (other.getState() == ReturnState.PENDING && other.getSentAt() == null) {
+                        cancelUnsent(other);
+                    } else if (other.getState() == ReturnState.PENDING && !other.isFromOwed()) {
+                        answerAwaited.add(other.getIssueId());
+                    }
+                }
+                String told = message;
+                if (given.signum() > 0) {
+                    BigDecimal now = lowerLog(change.getFeedLogId(), given);
+                    told += " " + plain(given) + " kg was already given back, so the feed log now shows "
+                            + plain(now) + " kg.";
+                }
+                if (!answerAwaited.isEmpty()) {
+                    told += " Feed already sent back from issue " + String.join(", ", answerAwaited)
+                            + " will be taken off the feed log once the warehouse answers.";
+                }
+                change.setState(DrawState.UNDONE);
+                change.setMessage(told);
+                change.setFinishedAt(Instant.now());
+                draws.save(change);
+                log.warn("The warehouse refused to take back {} kg of issue {} (account {}), so {} of feed log {} is "
+                        + "refused: {}", locked.getKg(), locked.getIssueId(), tenantId, change.getOperation(),
+                        change.getFeedLogId(), told);
+                return told;
+            }
+            if (change.getState() == DrawState.DONE) {
+                // Feed of an older access that an edit drew anew: it stays on the log, owed, until it goes back
+                change.setRecoveryError("Feed issue " + locked.getIssueId() + " (" + plain(locked.getKg())
+                        + " kg) could not be given back: " + message);
+                draws.save(change);
+            }
+            log.error("The warehouse refused to take back {} kg of issue {} of feed log {} (account {}): {}. The "
+                    + "issue stays on the log and goes back with its next change; it needs looking at.",
+                    locked.getKg(), locked.getIssueId(), locked.getFeedLogId(), tenantId, message);
+            return message;
         });
+    }
+
+    /** Lowers the log by feed the warehouse took back, inside the caller's transaction. @return what it shows now */
+    private BigDecimal lowerLog(String feedLogId, BigDecimal kg) {
+        FeedLog feedLog = entityManager.find(FeedLog.class, feedLogId, LockModeType.PESSIMISTIC_WRITE);
+        if (feedLog == null) {
+            return BigDecimal.ZERO;
+        }
+        BigDecimal now = BigDecimal.valueOf(feedLog.getAmount()).subtract(kg).max(BigDecimal.ZERO);
+        feedLog.setAmount(now.doubleValue());
+        logs.save(feedLog);
+        return now;
+    }
+
+    private static String plain(BigDecimal kg) {
+        return kg.stripTrailingZeros().toPlainString();
     }
 
     // ---- Helpers ----
@@ -877,10 +1032,25 @@ public class WarehouseFeedingService {
         }
     }
 
+    /** A change still waiting for the warehouse blocks another; one too old to be sent again needs the operator. */
     private void requireNoPendingChange(String tenantId, String logId) {
-        if (draws.existsByTenantIdAndFeedLogIdAndState(tenantId, logId, DrawState.PENDING)
-                || returns.existsByTenantIdAndFeedLogIdAndState(tenantId, logId, ReturnState.PENDING)) {
-            throw new BusinessException(CHANGING);
+        Optional<Instant> oldest = Stream.of(
+                        draws.findFirstByTenantIdAndFeedLogIdAndStateOrderByCreatedAtAsc(tenantId, logId,
+                                DrawState.PENDING).map(FeedDraw::getCreatedAt),
+                        returns.findFirstByTenantIdAndFeedLogIdAndStateOrderByCreatedAtAsc(tenantId, logId,
+                                ReturnState.PENDING).map(FeedReturn::getCreatedAt))
+                .flatMap(Optional::stream)
+                .min(Comparator.naturalOrder());
+        if (oldest.isPresent()) {
+            throw new BusinessException(oldest.get().isBefore(Instant.now().minus(KEY_LIFETIME)) ? OPERATOR : CHANGING);
+        }
+    }
+
+    /** The warehouse issued what the line asked for, or the draw is not saved and recovery gives it back. */
+    private static void requireIssuedAsAsked(WarehouseApi.DrawResult.Issued issued, BigDecimal asked) {
+        if (issued.kg() == null || issued.kg().compareTo(asked) != 0) {
+            throw new IllegalStateException("The warehouse issued " + issued.kg() + " kg in issue " + issued.issueId()
+                    + " for a feeding of " + asked + " kg");
         }
     }
 
@@ -941,7 +1111,8 @@ public class WarehouseFeedingService {
         return kg.setScale(3);
     }
 
-    private double availableKg(String feedType) {
+    /** What the company may still draw of the feed type, or null when the warehouse cannot say. */
+    private Double availableKg(String feedType) {
         try {
             return warehouse.availability().stream()
                     .filter(available -> sameFeedType(available.feedType(), feedType))
@@ -950,7 +1121,7 @@ public class WarehouseFeedingService {
                     .orElse(0.0);
         } catch (BusinessException e) {
             log.info("What is left of {} could not be read from the warehouse: {}", feedType, e.getMessage());
-            return 0.0;
+            return null;
         }
     }
 

@@ -24,7 +24,8 @@ import java.time.Instant;
 @org.hibernate.annotations.Filter(name = "tenantFilter", condition = "tenant_id = :tenantId")
 public class FeedReturn implements com.aquagrow.api.security.TenantOwned {
 
-    public enum ReturnState { PENDING, DONE, REFUSED }
+    /** CANCELLED: never sent, because another return of its change was refused. */
+    public enum ReturnState { PENDING, DONE, REFUSED, CANCELLED }
 
     @Id
     @GeneratedValue(strategy = GenerationType.UUID)
@@ -52,9 +53,17 @@ public class FeedReturn implements com.aquagrow.api.security.TenantOwned {
     @Column(name = "kg", nullable = false, precision = 14, scale = 3)
     private BigDecimal kg;
 
+    /** Taken from an issue the log no longer counted in its amount: finishing it does not lower the log. */
+    @Column(name = "from_owed", nullable = false)
+    private boolean fromOwed;
+
     @Enumerated(EnumType.STRING)
     @Column(name = "state", nullable = false, length = 16)
     private ReturnState state;
+
+    /** When it was first sent. One that was sent is always finished, even if its change was refused meanwhile. */
+    @Column(name = "sent_at")
+    private Instant sentAt;
 
     @Column(name = "message", columnDefinition = "text")
     private String message;

@@ -25,7 +25,9 @@ public interface FeedReturnRepository extends JpaRepository<FeedReturn, String> 
     @Query("SELECT r FROM FeedReturn r WHERE r.tenantId = :tenantId AND r.id = :id")
     Optional<FeedReturn> lock(@Param("tenantId") String tenantId, @Param("id") String id);
 
-    boolean existsByTenantIdAndFeedLogIdAndState(String tenantId, String feedLogId, FeedReturn.ReturnState state);
+    /** The log's oldest change in this state, if any. */
+    Optional<FeedReturn> findFirstByTenantIdAndFeedLogIdAndStateOrderByCreatedAtAsc(String tenantId, String feedLogId,
+                                                                             FeedReturn.ReturnState state);
 
     /**
      * Returns of every farm still pending after {@code cutoff}. Those older than {@code oldest} are left out: the

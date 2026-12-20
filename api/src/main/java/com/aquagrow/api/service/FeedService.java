@@ -96,8 +96,9 @@ public class FeedService {
         return updateFeedLog(id, updated, null);
     }
 
+    /** A log that holds warehouse feed is edited through the warehouse whatever the company's status. */
     public FeedLog updateFeedLog(String id, FeedLog updated, String idempotencyKey) {
-        if (feedsFromWarehouse()) {
+        if (feedsFromWarehouse() || drawnFromWarehouse(id)) {
             return warehouseFeeding.update(id, updated, idempotencyKey);
         }
         return local(() -> updateLocalFeedLog(id, updated));
@@ -107,8 +108,9 @@ public class FeedService {
         deleteFeedLog(id, null);
     }
 
+    /** A log that holds warehouse feed gives it back to the warehouse, never to the farm's own stock. */
     public void deleteFeedLog(String id, String idempotencyKey) {
-        if (feedsFromWarehouse()) {
+        if (feedsFromWarehouse() || drawnFromWarehouse(id)) {
             warehouseFeeding.delete(id, idempotencyKey);
             return;
         }
@@ -124,6 +126,11 @@ public class FeedService {
      */
     private boolean feedsFromWarehouse() {
         return warehouseFeeding != null && warehouseFeeding.isSwitchedOn();
+    }
+
+    /** Asked only when the company is not switched on; without a warehouse URL nothing is read. */
+    private boolean drawnFromWarehouse(String feedLogId) {
+        return warehouseFeeding != null && warehouseFeeding.isDrawnFromWarehouse(feedLogId);
     }
 
     /**

@@ -26,7 +26,9 @@ public interface FeedDrawRepository extends JpaRepository<FeedDraw, String> {
     @Query("SELECT d FROM FeedDraw d WHERE d.tenantId = :tenantId AND d.id = :id")
     Optional<FeedDraw> lock(@Param("tenantId") String tenantId, @Param("id") String id);
 
-    boolean existsByTenantIdAndFeedLogIdAndState(String tenantId, String feedLogId, FeedDraw.DrawState state);
+    /** The log's oldest change in this state, if any. */
+    Optional<FeedDraw> findFirstByTenantIdAndFeedLogIdAndStateOrderByCreatedAtAsc(String tenantId, String feedLogId,
+                                                                             FeedDraw.DrawState state);
 
     /**
      * Draws of every farm still pending: those older than {@code cutoff}, and those api already decided to cancel.

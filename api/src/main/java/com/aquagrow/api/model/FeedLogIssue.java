@@ -43,6 +43,13 @@ public class FeedLogIssue implements com.aquagrow.api.security.TenantOwned {
     @Column(name = "kg", nullable = false, precision = 14, scale = 3)
     private BigDecimal kg;
 
+    /**
+     * Owed back to the warehouse: an issue of an older access that an edit drew anew, whose return the warehouse
+     * refused. It is not counted in the log's amount and is given back with the log's next change or delete.
+     */
+    @Column(name = "give_back", nullable = false)
+    private boolean giveBack;
+
     @Column(name = "created_at", nullable = false)
     private Instant createdAt;
 }

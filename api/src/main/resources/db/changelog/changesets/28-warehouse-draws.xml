@@ -89,6 +89,10 @@
             <column name="kg" type="NUMERIC(14,3)">
                 <constraints nullable="false"/>
             </column>
+            <!-- Owed back to the warehouse: an older access's issue the log no longer counts in its amount -->
+            <column name="give_back" type="BOOLEAN" defaultValueBoolean="false">
+                <constraints nullable="false"/>
+            </column>
             <column name="created_at" type="TIMESTAMP WITH TIME ZONE">
                 <constraints nullable="false"/>
             </column>
@@ -128,10 +132,16 @@
             <column name="kg" type="NUMERIC(14,3)">
                 <constraints nullable="false"/>
             </column>
-            <!-- PENDING, DONE or REFUSED -->
+            <!-- Taken from an issue the log no longer counted in its amount -->
+            <column name="from_owed" type="BOOLEAN" defaultValueBoolean="false">
+                <constraints nullable="false"/>
+            </column>
+            <!-- PENDING, DONE, REFUSED, or CANCELLED: never sent, as another return of its change was refused -->
             <column name="state" type="VARCHAR(16)">
                 <constraints nullable="false"/>
             </column>
+            <!-- First sent: from then on it must be finished, whatever happens to its change -->
+            <column name="sent_at" type="TIMESTAMP WITH TIME ZONE"/>
             <column name="message" type="TEXT"/>
             <column name="recovery_error" type="TEXT"/>
             <column name="recovery_attempts" type="INTEGER" defaultValueNumeric="0">
