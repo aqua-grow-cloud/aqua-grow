@@ -61,18 +61,37 @@ example `https://warehouse.aqua-grow.cloud`. It needs no settings at run time.
 
 ### Database user
 
-The warehouse shares `api`'s PostgreSQL database and keeps its tables in the schema `warehouse`. Its Liquibase
-bookkeeping is in `public`, as `warehouse_databasechangelog` and `warehouse_databasechangeloglock`. As a database
-administrator:
+The warehouse shares `api`'s PostgreSQL database and keeps its tables in the schema `warehouse`, which its own user
+owns. Its Liquibase bookkeeping is in `public`, as `warehouse_databasechangelog` and `warehouse_databasechangeloglock`.
 
-```sql
-CREATE ROLE aquagrow_warehouse LOGIN PASSWORD '<from the secret>';
-CREATE SCHEMA IF NOT EXISTS warehouse AUTHORIZATION aquagrow_warehouse;
-GRANT CREATE ON SCHEMA public TO aquagrow_warehouse;   -- only for its two Liquibase tables
+Before the warehouse first starts, run `scripts/warehouse-db-user.sql` as `api`'s database user (the owner of the
+database and of `api`'s tables, with `CREATEROLE`; a superuser works too):
+
+```bash
+psql "$DATABASE_URL" -v warehouse_password=<from the secret> -f scripts/warehouse-db-user.sql
 ```
 
-It needs nothing of `api`'s tables. The copy in step 3 reads `api`'s tables and writes the warehouse's, so it runs
-as a user that can do both (the database owner).
+It runs, in one transaction:
+
+```sql
+CREATE ROLE aquagrow_warehouse LOGIN PASSWORD '<warehouse_password>';
+GRANT aquagrow_warehouse TO CURRENT_USER;          -- PostgreSQL 15: only a member may give a role a schema
+CREATE SCHEMA warehouse AUTHORIZATION aquagrow_warehouse;
+GRANT CREATE ON DATABASE <this database> TO aquagrow_warehouse;  -- its changelog's CREATE SCHEMA IF NOT EXISTS needs it
+GRANT CREATE ON SCHEMA public TO aquagrow_warehouse;             -- only for its two Liquibase tables
+GRANT SELECT ON public.suppliers, public.supplier_feed_types, public.feed_orders, public.feed_stock
+    TO aquagrow_warehouse;                                       -- only for the copy in step 3
+```
+
+`WarehouseDatabaseUserTest` checks this on PostgreSQL 15 with a database owner that is not a superuser: the
+warehouse's changelog and the copy run as `aquagrow_warehouse`, and fail without the membership or the database
+grant. The warehouse never changes `api`'s tables; it may only read the four the copy needs. After the copy you may
+take that back:
+
+```sql
+REVOKE SELECT ON public.suppliers, public.supplier_feed_types, public.feed_orders, public.feed_stock
+    FROM aquagrow_warehouse;
+```
 
 ### api
 
@@ -101,7 +120,7 @@ company is switched on, so a switch on or suspend takes effect within that time.
    service accounts on, standard flow off. Assign `warehouse-system` to its service account. Put its id and secret in
    `WAREHOUSE_SYSTEM_CLIENT_ID` and `WAREHOUSE_SYSTEM_CLIENT_SECRET`. It can only give feed back and close access,
    never draw.
-4. **Operator users.** Give `warehouse-admin` to the operator's people. Their tokens must carry
+4. **Operator users.** Give `warehouse-admin` to the operator's people. Their tokens should carry
    `tenant_id` = `WAREHOUSE_OPERATOR_TENANT_ID` (or that tenant as `parent_tenant_id`).
 
 Deploy the warehouse, the UI and the `api` settings now. Check that the operator can sign in to the warehouse UI.
@@ -109,12 +128,29 @@ Deploy the warehouse, the UI and the `api` settings now. Check that the operator
 ## 3. Copy the operator's records
 
 `scripts/warehouse-copy.sql` copies the operator tenant's suppliers, feed orders and feed stock from `api` into the
-warehouse. Run it after the warehouse has started once (its changelog creates the tables), at a quiet time, and
-tell the operator to keep their stock, suppliers and orders only in the warehouse from then on.
+warehouse.
 
-```bash
-psql "$DATABASE_URL" -v operator=<WAREHOUSE_OPERATOR_TENANT_ID> -f scripts/warehouse-copy.sql
-```
+**Until the copy has run, nobody uses Stock or Orders in the warehouse UI** (no orders received, no stock
+adjusted, no feed types created). The copy adds stock only for feed types the warehouse does not have yet, so stock
+entered there first is not merged with what it copies. From the copy on, the operator keeps their stock, suppliers
+and orders only in the warehouse, and no longer in Aqua Grow.
+
+1. **Confirm which account holds the operator's records.** In Aqua Grow the operator's stock, suppliers and orders
+   belong to one account's `tenant_id`, which may be a sub-account rather than the company. Look before copying:
+
+   ```sql
+   SELECT tenant_id, count(*) FROM feed_stock GROUP BY tenant_id;
+   SELECT tenant_id, count(*) FROM suppliers GROUP BY tenant_id;
+   SELECT tenant_id, count(*) FROM feed_orders GROUP BY tenant_id;
+   ```
+
+   The account with the operator's records is the one to pass as `operator`. It should be the same value as
+   `WAREHOUSE_OPERATOR_TENANT_ID`, which the warehouse stamps on everything it creates; if not, settle that first.
+2. Run the copy, after the warehouse has started once (its changelog creates the tables), as `aquagrow_warehouse`:
+
+   ```bash
+   psql "$WAREHOUSE_DATABASE_URL" -v operator=<tenant id> -f scripts/warehouse-copy.sql
+   ```
 
 - `api` stores its times without a zone, in the JVM's zone. The api image sets no `TZ`, so the script reads them as
   UTC. If `api`'s deployment sets `TZ` or `-Duser.timezone`, pass that zone: `-v source_tz=Africa/Johannesburg`.
@@ -124,9 +160,15 @@ psql "$DATABASE_URL" -v operator=<WAREHOUSE_OPERATOR_TENANT_ID> -f scripts/wareh
   their stock added up and the larger threshold.
 - It only adds what the warehouse does not have yet, so it is safe to run again: a second run adds suppliers,
   orders and feed types that are new in `api` and leaves every row already in the warehouse as it is, including
-  those the operator has changed. It does not carry over later changes to rows it already copied.
+  those the operator has changed. It does not carry over later changes to rows it already copied, and it brings
+  back any supplier or order the operator has deleted in the warehouse since.
 - Copied orders keep their status. Their stock is already in the copied stock, so a received order is not added
   twice; a pending or confirmed order adds its stock when the operator receives it in the warehouse.
+- **STOCK NOT COPIED.** If the warehouse already had a stock item for a feed type, the script copies none of that
+  feed type's stock and does not add it to the item. It lists each such feed type at the end, with its kg in Aqua
+  Grow (`api_kg`) and in the warehouse (`warehouse_kg`). For each one, count what is really on the shelf and correct
+  the warehouse with a stock adjustment (Stock, adjust, with a reason such as "Stock from Aqua Grow"). On a first run
+  this list should be empty; a second run lists every feed type the first one copied, which needs nothing.
 
 It prints the counts, including how many stock items have no selling price.
 
@@ -142,8 +184,9 @@ stock, and its batches can now ask the warehouse for feed in Aqua Grow.
 ## 5. Approve the running batches
 
 Each of the company's running batches requests feed access in Aqua Grow (the batch's feed access). In the warehouse
-UI, Access, approve each request with its feed types, daily maximum in kg and validity dates. Check that every running batch has approved
-access before the next step, or that batch cannot log feed once the company is switched on.
+UI, Access, approve each request with its feed types, daily maximum in kg and validity dates. Check that every
+running batch has approved access before the next step, or that batch cannot log feed once the company is switched
+on (see Running it).
 
 ## 6. Switch the company on
 
@@ -153,6 +196,29 @@ stay in Aqua Grow, unused. Feed logs from before the switch can still be edited 
 not move warehouse stock.
 
 Check by logging a small feeding for one batch and seeing the issue in the warehouse UI's usage and stock movements.
+
+## Running it
+
+A switched-on company logs feed only through access the operator approved. Without it, its feed logs are refused,
+so keep these up:
+
+- **Before switching a company on,** check for each of its running batches that its approved access is valid today
+  (validity is checked against each feeding's date) and covers every feed type the farm actually logs for it, and
+  that each of those feed types has stock in the warehouse and a selling price.
+- **New batches.** A batch stocked after switch-on has no access. A farm user requests it in Aqua Grow (the batch's
+  feed access) and the operator approves it in the warehouse UI before the batch's first feeding.
+- **Renewals.** Access ends after its last valid date. Before then, the farm requests access again for the batch and
+  the operator approves it, so feeding does not stop. Watch the validity dates in the warehouse UI, Access.
+- **Stock.** A feed type that runs out, or has no selling price, cannot be drawn. Keep thresholds set so low stock
+  shows in time, and price every new feed type before farms use it.
+- **Warehouse outage.** While the warehouse is down, switched-on companies cannot log feed. For a short outage, let
+  the farms log the missed feedings afterwards with their real dates: a past date is accepted when it lies within
+  the batch's access validity. For a longer one, suspend the switched-on companies so they can keep logging: a
+  suspend reaches `api` only through the warehouse, so do it before planned maintenance, or as soon as the warehouse
+  is back from an unexpected stop; it takes effect within 60 seconds. While suspended, their new logs come off their
+  own stock in Aqua Grow, not the warehouse's, so afterwards settle that feed between the warehouse and the company
+  (a stock adjustment in the warehouse, a correction of the company's own stock) and switch them on again. Unset
+  `WAREHOUSE_URL` only as the last resort described at the end.
 
 ## Switching a company back
 
