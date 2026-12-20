@@ -1,9 +1,13 @@
-# On every push to main: run CI, build and push the images of what changed, scan them, then open the cloudpe bump PR.
+# On every push to main: run CI, build and push the images of every service, scan them, then open the cloudpe bump PR.
+# Building everything means a failed publish loses nothing: the next one carries its changes. Only a run whose commit
+# is still the head of main opens the bump PR and the release, so an older or re-run one cannot take a deploy back.
+# Run it by hand to publish the current main.
 name: Publish
 
 on:
   push:
     branches: [main]
+  workflow_dispatch:
 
 concurrency:
   group: publish
@@ -15,6 +19,7 @@ permissions:
 
 jobs:
   ci:
+    if: github.ref == 'refs/heads/main'   # a manual run from another branch publishes nothing
     uses: ./.github/workflows/ci.yml
 
   prepare:
@@ -22,42 +27,14 @@ jobs:
     runs-on: ${{ vars.SELF_HOSTED == 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","aqua-grow-mac"]') || 'ubuntu-latest' }}
     outputs:
       tag: ${{ steps.tag.outputs.tag }}
-      services: ${{ steps.filter.outputs.changes }}
+      services: '["api","mcp","resource-monitor","frontend"]'
     steps:
       - uses: actions/checkout@v4
       - id: tag
         run: echo "tag=$(date -u +%Y%m%d)-${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
-      - id: filter
-        uses: dorny/paths-filter@v3
-        with:
-          filters: |
-            api:
-              - 'api/**'
-              - 'build-logic/**'
-              - 'gradle/**'
-              - '*.gradle'
-              - 'gradle.properties'
-              - 'docker/**'
-            mcp:
-              - 'mcp/**'
-              - 'build-logic/**'
-              - 'gradle/**'
-              - '*.gradle'
-              - 'gradle.properties'
-              - 'docker/**'
-            resource-monitor:
-              - 'resource-monitor/**'
-              - 'build-logic/**'
-              - 'gradle/**'
-              - '*.gradle'
-              - 'gradle.properties'
-              - 'docker/**'
-            frontend:
-              - 'frontend/**'
 
   images:
     needs: prepare
-    if: needs.prepare.outputs.services != '[]'
     runs-on: ${{ vars.SELF_HOSTED == 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","aqua-grow-mac"]') || 'ubuntu-latest' }}
     permissions:
       contents: read
@@ -132,6 +109,7 @@ jobs:
       tag: ${{ needs.prepare.outputs.tag }}
       services: ${{ needs.prepare.outputs.services }}
       source_sha: ${{ github.sha }}
+      only_head: true
     secrets:
       CONFIG_REPO_TOKEN: ${{ secrets.CONFIG_REPO_TOKEN }}
 
@@ -144,7 +122,14 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+      # Checked again here: a re-run of this job alone comes after the bump job's check.
+      - id: head
+        run: |
+          current="$(scripts/is-head-of-main.sh "$GITHUB_SHA")"
+          echo "current=$current" >> "$GITHUB_OUTPUT"
+          [ "$current" = true ] || echo "::notice::main has moved past $GITHUB_SHA, no release for this run"
       - name: GitHub Release with changelog
+        if: steps.head.outputs.current == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.prepare.outputs.tag }}
