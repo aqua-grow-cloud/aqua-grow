@@ -100,20 +100,15 @@ public class CompanyService {
         if (company.getStatus() == CompanyStatus.SUSPENDED) {
             throw new BusinessException("Your company is suspended from the warehouse");
         }
-        if (awaitsDecision(company)) {
+        if (!company.getStatus().isEnrolled()) {
             throw new BusinessException("Your company is not enrolled with the warehouse");
         }
         return company;
     }
 
-    /** Only asked to enrol, whether or not it has been turned down. */
-    private static boolean awaitsDecision(Company company) {
-        return company.getStatus() == CompanyStatus.REQUESTED || company.getStatus() == CompanyStatus.REJECTED;
-    }
-
     private Company enrolled(String companyId) {
         return companyRepository.findById(companyId)
-                .filter(company -> !awaitsDecision(company))
+                .filter(company -> company.getStatus().isEnrolled())
                 .orElseThrow(() -> new BusinessException("This company is not enrolled"));
     }
 

@@ -183,6 +183,20 @@ describe('StockPage', () => {
     expect(useNotifyStore().message).toContain('lower the reservations first')
   })
 
+  it('offers no reservation for a company that only asked to enrol, was rejected or is suspended', async () => {
+    serve({ 'GET /api/operator/companies': () => ({ body: [...COMPANIES,
+      { companyId: 'q', name: 'Asking Farm', status: 'REQUESTED' },
+      { companyId: 'r', name: 'Rejected Farm', status: 'REJECTED' },
+      { companyId: 'x', name: 'Suspended Farm', status: 'SUSPENDED' }] }) })
+    wrapper = await mountPage(StockPage)
+
+    find('[data-test="reserve-s1"]')!.click()
+    await flushPromises()
+
+    const offered = last(wrapper.findAllComponents({ name: 'VSelect' })).props('items') as { value: string }[]
+    expect(offered.map((option) => option.value)).toEqual(['c1', 'c2'])
+  })
+
   it('sets a reservation for a company', async () => {
     serve({ 'PUT /api/operator/reservations': () => ({ body: RESERVATIONS }) })
     wrapper = await mountPage(StockPage)

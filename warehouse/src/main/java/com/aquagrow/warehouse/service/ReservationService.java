@@ -52,7 +52,7 @@ public class ReservationService {
         if (kg.signum() < 0) {
             throw new BusinessException("The reserved weight must not be negative");
         }
-        if (companyId == null || !companies.existsById(companyId)) {
+        if (companyId == null || companies.findById(companyId).filter(c -> c.getStatus().isEnrolled()).isEmpty()) {
             throw new BusinessException("This company is not enrolled");
         }
         StockItem item = stock.lockByFeedType(feedType);

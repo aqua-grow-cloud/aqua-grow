@@ -195,7 +195,7 @@ public class StockService {
 
     public CompanyPrice setCompanyPrice(String companyId, String itemId, BigDecimal pricePerKg) {
         requirePrice(pricePerKg);
-        if (!companies.existsById(companyId)) {
+        if (companies.findById(companyId).filter(c -> c.getStatus().isEnrolled()).isEmpty()) {
             throw new BusinessException("This company is not enrolled");
         }
         StockItem item = requireItem(itemId);

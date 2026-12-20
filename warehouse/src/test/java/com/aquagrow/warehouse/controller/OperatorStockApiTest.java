@@ -185,4 +185,19 @@ class OperatorStockApiTest {
                         .contentType(MediaType.APPLICATION_JSON).content("{}"))
                 .andExpect(status().isForbidden());
     }
+
+    @Test
+    void aCompanyThatOnlyAskedGetsNoReservationOrPrice() throws Exception {
+        for (String status : new String[] {"REQUESTED", "REJECTED"}) {
+            jdbc.update("update warehouse.companies set status = ? where tenant_id = 'c1'", status);
+
+            mvc.perform(json(put("/api/operator/stock/" + id + "/company-prices/c1"), "{\"pricePerKg\":75.5}"))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.message").value("This company is not enrolled"));
+            mvc.perform(json(put("/api/operator/reservations"),
+                            "{\"companyId\":\"c1\",\"feedType\":\"Grower 3mm\",\"kg\":10}"))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.message").value("This company is not enrolled"));
+        }
+    }
 }

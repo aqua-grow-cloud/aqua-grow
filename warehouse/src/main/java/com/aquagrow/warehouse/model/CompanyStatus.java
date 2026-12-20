@@ -10,5 +10,10 @@ public enum CompanyStatus {
     /** Switched on: feeds from the warehouse. */
     ACTIVE,
     /** Back on its own stock; its requests are refused. */
-    SUSPENDED
+    SUSPENDED;
+
+    /** False for a company that only asked to enrol, whether or not it has been turned down. */
+    public boolean isEnrolled() {
+        return this != REQUESTED && this != REJECTED;
+    }
 }

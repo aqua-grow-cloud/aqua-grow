@@ -227,4 +227,17 @@ class CompanyApiTest {
         mvc.perform(post("/api/operator/companies/c1/approve").with(companyUser("c1")))
                 .andExpect(status().isForbidden());
     }
+
+    @Test
+    void twoUsersOfACompanyAskingAtOnceMakeOneRequest() throws Exception {
+        java.util.concurrent.Callable<Integer> asking = () -> ask("Blue Farm", companyUser("c1"))
+                .andReturn().getResponse().getStatus();
+        try (var pool = java.util.concurrent.Executors.newFixedThreadPool(8)) {
+            for (var answer : pool.invokeAll(java.util.Collections.nCopies(8, asking))) {
+                org.assertj.core.api.Assertions.assertThat(answer.get()).isEqualTo(200);
+            }
+        }
+        org.assertj.core.api.Assertions.assertThat(
+                jdbc.queryForObject("select count(*) from warehouse.companies", Integer.class)).isEqualTo(1);
+    }
 }
