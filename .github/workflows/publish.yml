@@ -27,11 +27,22 @@ jobs:
     runs-on: ${{ vars.SELF_HOSTED == 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","aqua-grow-mac"]') || 'ubuntu-latest' }}
     outputs:
       tag: ${{ steps.tag.outputs.tag }}
-      services: '["api","mcp","resource-monitor","frontend"]'
+      services: ${{ steps.services.outputs.services }}
     steps:
       - uses: actions/checkout@v4
       - id: tag
         run: echo "tag=$(date -u +%Y%m%d)-${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+      # The warehouse UI bakes the warehouse's address in at build time. Until the repository variable
+      # WAREHOUSE_PUBLIC_URL holds it, the UI is not published: an image without it would call localhost.
+      - id: services
+        env:
+          WAREHOUSE_PUBLIC_URL: ${{ vars.WAREHOUSE_PUBLIC_URL }}
+        run: |
+          services='["api","mcp","resource-monitor","frontend","warehouse"]'
+          if [ -n "$WAREHOUSE_PUBLIC_URL" ]; then
+            services="$(jq -c '. + ["warehouse-ui"]' <<<"$services")"
+          fi
+          echo "services=$services" >> "$GITHUB_OUTPUT"
 
   images:
     needs: prepare
@@ -46,6 +57,8 @@ jobs:
     env:
       IMAGE: ghcr.io/aqua-grow-cloud/aqua-grow-${{ matrix.service }}
       TAG: ${{ needs.prepare.outputs.tag }}
+      # The web apps are built by their own Dockerfile; the rest are Spring Boot jars in docker/jvm.Dockerfile
+      WEB: ${{ matrix.service == 'frontend' || matrix.service == 'warehouse-ui' }}
     steps:
       - uses: actions/checkout@v4
       - uses: docker/setup-buildx-action@v3
@@ -56,39 +69,40 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Build the jar
-        if: matrix.service != 'frontend'
+        if: env.WEB != 'true'
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '21'
-      - if: matrix.service != 'frontend'
+      - if: env.WEB != 'true'
         uses: gradle/actions/setup-gradle@v4
-      - if: matrix.service != 'frontend'
+      - if: env.WEB != 'true'
         run: ./gradlew :${{ matrix.service }}:bootJar --console=plain
 
       - name: Push JVM image
-        if: matrix.service != 'frontend'
+        if: env.WEB != 'true'
         uses: docker/build-push-action@v6
         with:
           context: ${{ matrix.service }}/build/libs
           file: docker/jvm.Dockerfile
-          build-args: PORT=${{ matrix.service == 'api' && '8080' || matrix.service == 'mcp' && '8090' || '8091' }}
+          build-args: PORT=${{ matrix.service == 'api' && '8080' || matrix.service == 'mcp' && '8090' || matrix.service == 'warehouse' && '8092' || '8091' }}
           push: true
           platforms: linux/amd64
           tags: ${{ env.IMAGE }}:${{ env.TAG }}
           cache-from: type=gha,scope=${{ matrix.service }}
           cache-to: type=gha,mode=max,scope=${{ matrix.service }}
 
-      - name: Push frontend image
-        if: matrix.service == 'frontend'
+      - name: Push web image
+        if: env.WEB == 'true'
         uses: docker/build-push-action@v6
         with:
-          context: frontend
+          context: ${{ matrix.service }}
+          build-args: ${{ matrix.service == 'warehouse-ui' && format('VITE_WAREHOUSE_URL={0}', vars.WAREHOUSE_PUBLIC_URL) || '' }}
           push: true
           platforms: linux/amd64
           tags: ${{ env.IMAGE }}:${{ env.TAG }}
-          cache-from: type=gha,scope=frontend
-          cache-to: type=gha,mode=max,scope=frontend
+          cache-from: type=gha,scope=${{ matrix.service }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.service }}
 
       - name: Scan image (Trivy)
         uses: aquasecurity/trivy-action@v0.36.0

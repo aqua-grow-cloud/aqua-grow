@@ -38,7 +38,9 @@ git -C "$TMP/checkout" remote set-url origin "file://$TMP/gone"
 head_check "an unreachable origin is an error"         "$NEW" error
 
 # The services publish.yml builds, so that this test follows the workflow.
-SERVICES="$(sed -n "s/^ *services: '\[\(.*\)\]'.*/\1/p" "$SCRIPTS/../.github/workflows/publish.yml" | tr -d '"' | tr ',' ' ')"
+SERVICES="$(sed -n "s/^ *services='\[\(.*\)\]'.*/\1/p" "$SCRIPTS/../.github/workflows/publish.yml" | tr -d '"' | tr ',' ' ')"
+# warehouse-ui is added only when WAREHOUSE_PUBLIC_URL is set; it must be bumped then too
+SERVICES="${SERVICES:+$SERVICES warehouse-ui}"
 
 # kustomize is not what is under test
 mkdir "$TMP/bin"
@@ -59,6 +61,17 @@ if [ -n "$SERVICES" ] && PATH="$TMP/bin:$PATH" bash "$SCRIPTS/bump-config.sh" "$
     ok "every service a publish builds is bumped"
 else
     fail "every service a publish builds is bumped"
+fi
+
+# Until the config repo has the warehouse's manifests, its two services are skipped and the others still bumped.
+rm -rf "$CONFIG/apps/warehouse" "$CONFIG/apps/warehouse-ui"
+TAG=20261221-fedcba9
+# shellcheck disable=SC2086 # one service per word
+if PATH="$TMP/bin:$PATH" bash "$SCRIPTS/bump-config.sh" "$CONFIG" "$TAG" $SERVICES > "$TMP/out" 2>&1 \
+    && [ "$(bumped)" = 4 ]; then
+    ok "services without a manifest yet do not hold back the others"
+else
+    fail "services without a manifest yet do not hold back the others"
 fi
 
 [ "$failures" = 0 ] || { echo "$failures failed"; exit 1; }
