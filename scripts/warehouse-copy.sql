@@ -22,7 +22,11 @@
 --     until the operator sets one.
 --   * It only adds rows the warehouse does not have yet: a supplier or order by id, a stock item by feed type.
 --     It never changes a row already in the warehouse, so a second run adds only what is new in the api and
---     leaves everything the operator has changed since. Running it twice is safe.
+--     leaves everything the operator has changed since. Running it twice is safe. A supplier or order the
+--     operator deleted in the warehouse comes back on a second run.
+--   * Stock of a feed type the warehouse already has an item for is not copied, nor added to that item. The
+--     script lists each such feed type at the end under STOCK NOT COPIED, with its kg in Aqua Grow and in the
+--     warehouse, for the operator to settle with a stock adjustment.
 
 \set ON_ERROR_STOP on
 
@@ -106,29 +110,35 @@ WHERE o.tenant_id = :'operator'
 ON CONFLICT (id) DO NOTHING;
 
 -- Stock: one item per feed type, compared trimmed and case-insensitively, with its opening movement
-WITH source AS (
-    SELECT lower(btrim(feed_type, E' \t\r\n')) AS feed_key,
-           (array_agg(btrim(feed_type, E' \t\r\n') ORDER BY last_updated NULLS LAST, id))[1] AS feed_type,
-           sum(round(current_stock::numeric, 3)) AS on_hand_kg,
-           round(max(threshold)::numeric, 3) AS threshold
-    FROM public.feed_stock
-    WHERE tenant_id = :'operator'
-    GROUP BY 1
-),
-items AS (
+CREATE TEMP TABLE copy_stock_source AS
+SELECT lower(btrim(feed_type, E' \t\r\n')) AS feed_key,
+       (array_agg(btrim(feed_type, E' \t\r\n') ORDER BY last_updated NULLS LAST, id))[1] AS feed_type,
+       sum(round(current_stock::numeric, 3)) AS on_hand_kg,
+       round(max(threshold)::numeric, 3) AS threshold
+FROM public.feed_stock
+WHERE tenant_id = :'operator'
+GROUP BY 1;
+
+CREATE TEMP TABLE copy_stock_copied (feed_key text PRIMARY KEY);
+
+WITH items AS (
     INSERT INTO warehouse.stock_items (id, tenant_id, feed_type, feed_key, on_hand_kg, selling_price, threshold,
                                        version)
     SELECT gen_random_uuid()::text, :'operator', feed_type, feed_key, on_hand_kg, NULL, threshold, 0
-    FROM source
+    FROM copy_stock_source
     ON CONFLICT (feed_key) DO NOTHING
-    RETURNING id, feed_type, on_hand_kg
+    RETURNING id, feed_type, feed_key, on_hand_kg
+),
+opening AS (
+    INSERT INTO warehouse.stock_movements (id, tenant_id, stock_item_id, feed_type, delta_kg, balance_kg, type,
+                                           reference, created_at)
+    SELECT gen_random_uuid()::text, :'operator', id, feed_type, on_hand_kg, on_hand_kg, 'ADJUSTMENT',
+           'Opening stock copied from Aqua Grow', now()
+    FROM items
+    WHERE on_hand_kg <> 0
 )
-INSERT INTO warehouse.stock_movements (id, tenant_id, stock_item_id, feed_type, delta_kg, balance_kg, type,
-                                       reference, created_at)
-SELECT gen_random_uuid()::text, :'operator', id, feed_type, on_hand_kg, on_hand_kg, 'ADJUSTMENT',
-       'Opening stock copied from Aqua Grow', now()
-FROM items
-WHERE on_hand_kg <> 0;
+INSERT INTO copy_stock_copied (feed_key)
+SELECT feed_key FROM items;
 
 COMMIT;
 
@@ -138,3 +148,20 @@ SELECT (SELECT count(*) FROM warehouse.suppliers WHERE tenant_id = :'operator') 
        (SELECT count(*) FROM warehouse.stock_items WHERE tenant_id = :'operator') AS stock_items,
        (SELECT count(*) FROM warehouse.stock_items
         WHERE tenant_id = :'operator' AND selling_price IS NULL) AS stock_items_without_selling_price;
+
+-- Stock the warehouse already had an item for is not copied, and not added to that item: nobody can tell from here
+-- whether the operator's count there already includes it. Report each, for the operator to settle by hand.
+SELECT EXISTS (SELECT 1 FROM copy_stock_source s
+               WHERE NOT EXISTS (SELECT 1 FROM copy_stock_copied c WHERE c.feed_key = s.feed_key)) AS stock_skipped
+\gset
+\if :stock_skipped
+    \echo ''
+    \echo 'STOCK NOT COPIED: the warehouse already had these feed types, so their stock in Aqua Grow (api_kg) was'
+    \echo 'not copied and was not added to the warehouse''s stock (warehouse_kg). Count each and correct the'
+    \echo 'warehouse with a stock adjustment if needed. On a second run this lists every feed type copied before.'
+    SELECT s.feed_type, s.on_hand_kg AS api_kg, i.on_hand_kg AS warehouse_kg
+    FROM copy_stock_source s
+    JOIN warehouse.stock_items i ON i.feed_key = s.feed_key
+    WHERE NOT EXISTS (SELECT 1 FROM copy_stock_copied c WHERE c.feed_key = s.feed_key)
+    ORDER BY s.feed_type;
+\endif

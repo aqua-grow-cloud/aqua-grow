@@ -271,12 +271,47 @@ class WarehouseCopyScriptTest {
         jdbc.update("insert into warehouse.stock_items (id, tenant_id, feed_type, feed_key, on_hand_kg, version) "
                 + "values (?, ?, 'GROWER 3mm', 'grower 3mm', 5, 2)", id, OPERATOR);
         apiStock("f1", OPERATOR, "Grower 3mm", 100, 50, "kg", LocalDateTime.of(2026, 3, 1, 8, 0));
+        apiStock("f2", OPERATOR, "grower 3mm ", 20.25, 50, "kg", LocalDateTime.of(2026, 3, 2, 8, 0));
+        apiStock("f3", OPERATOR, "Starter 1mm", 10, 5, "kg", LocalDateTime.of(2026, 3, 1, 8, 0));
 
+        ExecResult result = copy();
+
+        assertThat(result.getExitCode()).isZero();
+        assertThat(jdbc.queryForMap("select feed_type, on_hand_kg, version from warehouse.stock_items "
+                + "where feed_key = 'grower 3mm'"))
+                .containsEntry("feed_type", "GROWER 3mm").containsEntry("version", 2L);
+        assertThat(jdbc.queryForObject("select on_hand_kg from warehouse.stock_items where feed_key = 'grower 3mm'",
+                BigDecimal.class)).isEqualByComparingTo("5");
+        assertThat(jdbc.queryForObject("select count(*) from warehouse.stock_movements m "
+                + "join warehouse.stock_items i on i.id = m.stock_item_id where i.feed_key = 'grower 3mm'",
+                Long.class)).isZero();
+        // The skip is reported with the api's stock, which nobody has counted into the warehouse
+        assertThat(result.getStdout() + result.getStderr())
+                .contains("NOT COPIED")
+                .containsPattern("Grower 3mm\\s*\\|\\s*120\\.250");
+        assertThat(result.getStdout() + result.getStderr()).doesNotContainPattern("Starter 1mm\\s*\\|");
+    }
+
+    @Test
+    void aRunThatSkipsNothingReportsNoSkippedStock() {
+        apiStock("f1", OPERATOR, "Grower 3mm", 100, 50, "kg", LocalDateTime.of(2026, 3, 1, 8, 0));
+
+        ExecResult result = copy();
+
+        assertThat(result.getExitCode()).isZero();
+        assertThat(result.getStdout() + result.getStderr()).doesNotContain("NOT COPIED");
+    }
+
+    @Test
+    void aSecondRunReportsTheStockItLeftAlone() {
+        apiStock("f1", OPERATOR, "Grower 3mm", 100, 50, "kg", LocalDateTime.of(2026, 3, 1, 8, 0));
         assertThat(copy().getExitCode()).isZero();
 
-        assertThat(jdbc.queryForMap("select feed_type, on_hand_kg, version from warehouse.stock_items"))
-                .containsEntry("feed_type", "GROWER 3mm").containsEntry("version", 2L);
-        assertThat(count("warehouse.stock_movements")).isZero();
+        ExecResult second = copy();
+
+        assertThat(second.getExitCode()).isZero();
+        assertThat(second.getStdout() + second.getStderr())
+                .contains("NOT COPIED").containsPattern("Grower 3mm\\s*\\|\\s*100\\.000");
     }
 
     // --- stopping ---
