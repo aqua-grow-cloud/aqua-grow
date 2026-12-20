@@ -13,6 +13,7 @@ import org.springframework.web.client.RestClient;
 import org.springframework.web.client.RestClientException;
 
 import java.io.IOException;
+import java.util.Map;
 import java.util.function.Supplier;
 
 /**
@@ -60,9 +61,14 @@ class ApiHttp {
     }
 
     <T> T post(Object body, Class<T> type, String uriTemplate, Object... vars) {
+        return post(body, Map.of(), type, uriTemplate, vars);
+    }
+
+    <T> T post(Object body, Map<String, String> headers, Class<T> type, String uriTemplate, Object... vars) {
         return call(true, () -> restClient.post()
                 .uri(uriTemplate, vars)
                 .header(HttpHeaders.AUTHORIZATION, "Bearer " + CurrentUser.bearerToken())
+                .headers(h -> headers.forEach(h::set))
                 .contentType(MediaType.APPLICATION_JSON)
                 .accept(MediaType.APPLICATION_JSON)
                 .body(body)

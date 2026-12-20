@@ -4,6 +4,7 @@ import com.aquagrow.mcp.client.AquaGrowApiClient;
 import com.aquagrow.mcp.client.BulkFeedLogRequest;
 import com.aquagrow.mcp.client.BulkFeedLogResponse;
 import com.aquagrow.mcp.client.FarmDataClient;
+import com.aquagrow.mcp.client.FeedAccessOverview;
 import com.aquagrow.mcp.client.ToolUserException;
 import com.aquagrow.mcp.config.FeedingProperties;
 import com.aquagrow.mcp.confirm.PreviewTokenService;
@@ -83,7 +84,7 @@ public class FeedingWriteMcpService {
             String endDate,
             int logsCreated,
             double totalKg,
-            double remainingStockKg) {
+            Double remainingStockKg) {
     }
 
     /** What a preview stores server-side and a confirm later executes. */
@@ -93,7 +94,8 @@ public class FeedingWriteMcpService {
             String feedType,
             List<BulkFeedLogRequest.Entry> entries,
             double totalKg,
-            boolean allowOverlap) {
+            boolean allowOverlap,
+            boolean fromWarehouse) {
     }
 
     private final ResolverService resolver;
@@ -121,7 +123,9 @@ public class FeedingWriteMcpService {
                   + "endDate inclusive (e.g. '11 bags per day from 2026-10-01 to 2026-10-12' = 12 daily entries). "
                   + "Give either bagsPerDay or kgPerDay, not both. If the user names a feeding time, pass it as time "
                   + "(HH:mm, 24-hour); otherwise leave it out and the entries are saved without a time. Never guess the batch, feed type or quantity: ask "
-                  + "the user if anything is missing or ambiguous. Show the returned plan to the user and wait for "
+                  + "the user if anything is missing or ambiguous. A farm that feeds from the feed warehouse needs "
+                  + "approved feed access for the batch, and the stock shown is what the warehouse has available to it. "
+                  + "Show the returned plan to the user and wait for "
                   + "their explicit approval before calling confirm_feeding.")
     public FeedingPreview previewFeeding(
             @ToolParam(description = "Batch name, batch id, or pond name (e.g. 'Pond 3')") String batch,
@@ -181,15 +185,35 @@ public class FeedingWriteMcpService {
 
         // ---- resolve what the user meant ----
         ResolvedBatch resolvedBatch = resolver.resolveBatch(batch);
-        String resolvedFeed = resolver.resolveFeedType(feedType);
-
-        FeedStock stock = farmData.feedStock().stream()
-                .filter(s -> resolvedFeed.equals(s.getFeedType())).findFirst()
-                .orElseThrow(() -> new ToolUserException("Feed type '" + resolvedFeed + "' is not in stock."));
-
         BigDecimal total = perDay.multiply(BigDecimal.valueOf(dayCount));
         double totalKg = total.doubleValue();
-        double before = stock.getCurrentStock() == null ? 0.0 : stock.getCurrentStock();
+
+        FeedAccessOverview access = farmData.feedAccess();
+        String resolvedFeed;
+        double before;
+        Double threshold = null;
+        if (access.switchedOn()) {
+            String noAccess = warehouseProblem(access, resolvedBatch);
+            if (noAccess != null) {
+                return new FeedingPreview(BLOCKED, "Nothing has been saved and this plan cannot be confirmed. " + noAccess,
+                        resolvedBatch.id(), resolvedBatch.name(), resolvedBatch.pondNames(), feedType,
+                        from.toString(), to.toString(), feedingTime, (int) dayCount,
+                        bagsPerDay, bagSize, perDay.doubleValue(), totalKg, round2(totalKg / bagSize),
+                        null, null, List.of(), List.of(), List.of(), null, null);
+            }
+            resolvedFeed = resolver.resolveFeedType(feedType, warehouseFeedTypes(access, resolvedBatch.id()));
+            String wanted = resolvedFeed;
+            before = access.availability().stream().filter(a -> a.feedType().equalsIgnoreCase(wanted))
+                    .mapToDouble(FeedAccessOverview.Availability::availableKg).sum();
+        } else {
+            String named = resolver.resolveFeedType(feedType);
+            resolvedFeed = named;
+            FeedStock stock = farmData.feedStock().stream()
+                    .filter(s -> named.equals(s.getFeedType())).findFirst()
+                    .orElseThrow(() -> new ToolUserException("Feed type '" + named + "' is not in stock."));
+            before = stock.getCurrentStock() == null ? 0.0 : stock.getCurrentStock();
+            threshold = stock.getThreshold();
+        }
         double after = round2(before - totalKg);
         boolean enoughStock = before >= totalKg;
 
@@ -208,9 +232,9 @@ public class FeedingWriteMcpService {
         if (!enoughStock) {
             problems.add("Insufficient stock of " + resolvedFeed + ": " + fmt(before) + " kg available, "
                     + fmt(totalKg) + " kg needed (short by " + fmt(totalKg - before) + " kg).");
-        } else if (stock.getThreshold() != null && after < stock.getThreshold()) {
+        } else if (threshold != null && after < threshold) {
             warnings.add("Stock of " + resolvedFeed + " will be low afterwards: " + fmt(after)
-                    + " kg left (reorder threshold " + fmt(stock.getThreshold()) + " kg).");
+                    + " kg left (reorder threshold " + fmt(threshold) + " kg).");
         }
         if (!conflicts.isEmpty()) {
             String dates = String.join(", ", conflicts.stream().map(Conflict::date).distinct().toList());
@@ -228,7 +252,7 @@ public class FeedingWriteMcpService {
         String token = null;
         if (ready) {
             FeedingPlan plan = new FeedingPlan(resolvedBatch.id(), resolvedBatch.name(), resolvedFeed,
-                    List.copyOf(entries), totalKg, allowOverlap);
+                    List.copyOf(entries), totalKg, allowOverlap, access.switchedOn());
             token = previewTokens.issue(tenantId, CurrentUser.subject(), CONFIRM_TOOL, plan);
         }
 
@@ -272,7 +296,8 @@ public class FeedingWriteMcpService {
 
         BulkFeedLogResponse response;
         try {
-            response = apiClient.bulkFeed(new BulkFeedLogRequest(plan.batchId(), plan.feedType(), plan.entries()));
+            response = apiClient.bulkFeed(
+                    new BulkFeedLogRequest(plan.batchId(), plan.feedType(), plan.entries()), previewToken);
         } catch (ToolUserException e) {
             log.warn("AUDIT feeding rejected tenant={} user={} batch={} totalKg={}: {}",
                     tenantId, subject, plan.batchId(), plan.totalKg(), e.getMessage());
@@ -288,9 +313,41 @@ public class FeedingWriteMcpService {
                 "Saved " + created + " feed logs for " + (plan.batchName() == null ? plan.batchId() : plan.batchName())
                         + " (" + plan.feedType() + ", " + from + " to " + to
                         + (plan.entries().get(0).time() == null ? "" : ", at " + plan.entries().get(0).time()) + "): " + fmt(response.totalKg())
-                        + " kg deducted from stock, " + fmt(response.remainingStockKg()) + " kg left.",
+                        + taken(plan.fromWarehouse(), response.remainingStockKg()),
                 plan.batchName(), plan.feedType(), from.toString(), to.toString(), created,
                 response.totalKg(), response.remainingStockKg());
+    }
+
+    /** Why the batch cannot be fed from the warehouse now, or null if it can. */
+    private static String warehouseProblem(FeedAccessOverview access, ResolvedBatch batch) {
+        if (!access.reachable()) {
+            return "The feed warehouse cannot be reached. Try again in a few minutes.";
+        }
+        if (access.accesses().stream().anyMatch(a -> batch.id().equals(a.batchId()) && a.canFeed())) {
+            return null;
+        }
+        return "This farm feeds from the feed warehouse, and batch " + batch.name() + " has no approved feed access. "
+                + "Request it on the batch's page in Aqua Grow and wait for the warehouse to approve it.";
+    }
+
+    /** What is available, plus what the batch is approved for, so that a type with none left is still recognised. */
+    private static List<String> warehouseFeedTypes(FeedAccessOverview access, String batchId) {
+        List<String> types = new ArrayList<>(access.availability().stream()
+                .map(FeedAccessOverview.Availability::feedType).toList());
+        access.accesses().stream()
+                .filter(a -> batchId.equals(a.batchId()) && a.canFeed() && a.feedTypes() != null)
+                .flatMap(a -> a.feedTypes().stream())
+                .filter(type -> types.stream().noneMatch(type::equalsIgnoreCase))
+                .forEach(types::add);
+        return types;
+    }
+
+    private static String taken(boolean fromWarehouse, Double remainingKg) {
+        if (!fromWarehouse) {
+            return " kg deducted from stock" + (remainingKg == null ? "." : ", " + fmt(remainingKg) + " kg left.");
+        }
+        return " kg drawn from the feed warehouse"
+                + (remainingKg == null ? "." : ", " + fmt(remainingKg) + " kg still available to you.");
     }
 
     private static String currentTenant() {

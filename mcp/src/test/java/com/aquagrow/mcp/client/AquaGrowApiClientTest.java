@@ -58,6 +58,7 @@ class AquaGrowApiClientTest {
         server.expect(requestTo(BASE + "/api/feed-logs/bulk"))
                 .andExpect(method(HttpMethod.POST))
                 .andExpect(header("Authorization", "Bearer the-token"))
+                .andExpect(header("Idempotency-Key", "key-1"))
                 .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_JSON))
                 .andExpect(jsonPath("$.batchId").value("batch-1"))
                 .andExpect(jsonPath("$.entries[0].date").value("2026-10-01"))
@@ -66,12 +67,20 @@ class AquaGrowApiClientTest {
                         "{\"createdIds\":[\"a\"],\"totalKg\":440.0,\"remainingStockKg\":4560.0,\"extra\":1}",
                         MediaType.APPLICATION_JSON));
 
-        BulkFeedLogResponse response = client.bulkFeed(feedRequest());
+        BulkFeedLogResponse response = client.bulkFeed(feedRequest(), "key-1");
 
         assertThat(response.createdIds()).containsExactly("a");
         assertThat(response.totalKg()).isEqualTo(440.0);
         assertThat(response.remainingStockKg()).isEqualTo(4560.0);
         server.verify();
+    }
+
+    @Test
+    void bulkFeed_leavesAnAbsentRemainingStockAbsent() {
+        server.expect(requestTo(BASE + "/api/feed-logs/bulk"))
+                .andRespond(withSuccess("{\"createdIds\":[\"a\"],\"totalKg\":440.0}", MediaType.APPLICATION_JSON));
+
+        assertThat(client.bulkFeed(feedRequest(), "key-1").remainingStockKg()).isNull();
     }
 
     @Test
@@ -98,7 +107,7 @@ class AquaGrowApiClientTest {
                         .body("{\"message\":\"Insufficient global feed stock for 'X': available 10.00 kg, "
                                 + "requested 20.00 kg\",\"type\":\"BUSINESS_ERROR\"}"));
 
-        assertThatThrownBy(() -> client.bulkFeed(feedRequest()))
+        assertThatThrownBy(() -> client.bulkFeed(feedRequest(), "key-1"))
                 .isInstanceOf(ToolUserException.class)
                 .hasMessageContaining("Insufficient global feed stock");
     }
@@ -108,7 +117,7 @@ class AquaGrowApiClientTest {
         server.expect(requestTo(BASE + "/api/feed-logs/bulk"))
                 .andRespond(withStatus(HttpStatus.UNPROCESSABLE_ENTITY));
 
-        assertThatThrownBy(() -> client.bulkFeed(feedRequest()))
+        assertThatThrownBy(() -> client.bulkFeed(feedRequest(), "key-1"))
                 .isInstanceOf(ToolUserException.class)
                 .hasMessageContaining("HTTP 422");
     }
@@ -118,7 +127,7 @@ class AquaGrowApiClientTest {
         server.expect(requestTo(BASE + "/api/feed-logs/bulk"))
                 .andRespond(withStatus(HttpStatus.UNAUTHORIZED).body("secret detail the-token"));
 
-        assertThatThrownBy(() -> client.bulkFeed(feedRequest()))
+        assertThatThrownBy(() -> client.bulkFeed(feedRequest(), "key-1"))
                 .isInstanceOf(ToolUserException.class)
                 .hasMessageContaining("credentials")
                 .satisfies(e -> assertThat(e.getMessage()).doesNotContain("the-token").doesNotContain("secret"));
@@ -131,7 +140,7 @@ class AquaGrowApiClientTest {
                         .contentType(MediaType.APPLICATION_JSON)
                         .body("{\"message\":\"NullPointerException at FeedService.java:123\"}"));
 
-        assertThatThrownBy(() -> client.bulkFeed(feedRequest()))
+        assertThatThrownBy(() -> client.bulkFeed(feedRequest(), "key-1"))
                 .isInstanceOf(ToolUserException.class)
                 .satisfies(e -> assertThat(e.getMessage()).doesNotContain("NullPointer").contains("Nothing was saved"));
     }
@@ -143,7 +152,7 @@ class AquaGrowApiClientTest {
                     throw new java.io.IOException("connection refused to 10.0.0.5");
                 });
 
-        assertThatThrownBy(() -> client.bulkFeed(feedRequest()))
+        assertThatThrownBy(() -> client.bulkFeed(feedRequest(), "key-1"))
                 .isInstanceOf(ToolUserException.class)
                 .satisfies(e -> assertThat(e.getMessage()).contains("unavailable").doesNotContain("10.0.0.5"));
     }
@@ -152,7 +161,7 @@ class AquaGrowApiClientTest {
     void noAuthenticatedUser_failsBeforeAnyRequest() {
         SecurityContextHolder.clearContext();
 
-        assertThatThrownBy(() -> client.bulkFeed(feedRequest()))
+        assertThatThrownBy(() -> client.bulkFeed(feedRequest(), "key-1"))
                 .isInstanceOf(ToolUserException.class)
                 .hasMessageContaining("No authenticated user");
         server.verify();

@@ -103,6 +103,19 @@ public class FarmDataClient {
         return list(FeedOrder.class, "/api/feed-orders");
     }
 
+    /**
+     * The company's standing with the feed warehouse. If it cannot be read, feeding works as it does without a
+     * warehouse; the API still refuses whatever a switched-on company may not do.
+     */
+    public FeedAccessOverview feedAccess() {
+        try {
+            return http.get(FeedAccessOverview.class, "/api/feed-access");
+        } catch (ToolUserException e) {
+            log.warn("Feed access could not be read: {}", e.getMessage());
+            return FeedAccessOverview.OFF;
+        }
+    }
+
     // ---- water quality, growth, harvest, fish stock ----
 
     public List<MonitoringLog> monitoringLogs() {

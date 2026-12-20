@@ -4,6 +4,9 @@ import com.aquagrow.mcp.client.AquaGrowApiClient;
 import com.aquagrow.mcp.client.BulkFeedLogRequest;
 import com.aquagrow.mcp.client.BulkFeedLogResponse;
 import com.aquagrow.mcp.client.FarmDataClient;
+import com.aquagrow.mcp.client.FeedAccessOverview;
+import com.aquagrow.mcp.client.FeedAccessOverview.Access;
+import com.aquagrow.mcp.client.FeedAccessOverview.Availability;
 import com.aquagrow.mcp.client.ToolUserException;
 import com.aquagrow.mcp.config.FeedingProperties;
 import com.aquagrow.mcp.confirm.PreviewTokenService;
@@ -62,6 +65,7 @@ class FeedingWriteMcpServiceTest {
                 tokens, clock, new FeedingProperties(40.0, 5000.0, 62));
         TenantContext.setTenantId(TENANT);
         loginAs("user-1");
+        lenient().when(farmData.feedAccess()).thenReturn(FeedAccessOverview.OFF);
     }
 
     @AfterEach
@@ -124,7 +128,7 @@ class FeedingWriteMcpServiceTest {
         assertThat(p.feedType()).isEqualTo(FEED);
         assertThat(p.previewToken()).isNotBlank();
         assertThat(p.message()).containsIgnoringCase("nothing has been saved").contains("confirm_feeding");
-        verify(apiClient, never()).bulkFeed(any());
+        verify(apiClient, never()).bulkFeed(any(), any());
     }
 
     @Test
@@ -316,12 +320,12 @@ class FeedingWriteMcpServiceTest {
     void confirm_sendsTheTimeWithEveryEntry() {
         givenFarm(10000.0);
         String token = service.previewFeeding("pond 3", "king fish", "2026-10-01", "2026-10-03", 4.0, null, null, null, "09:00").previewToken();
-        when(apiClient.bulkFeed(any())).thenReturn(new BulkFeedLogResponse(List.of("a", "b", "c"), 480.0, 9520.0));
+        when(apiClient.bulkFeed(any(), any())).thenReturn(new BulkFeedLogResponse(List.of("a", "b", "c"), 480.0, 9520.0));
 
         FeedingResult result = service.confirmFeeding(token);
 
         ArgumentCaptor<BulkFeedLogRequest> captor = ArgumentCaptor.forClass(BulkFeedLogRequest.class);
-        verify(apiClient).bulkFeed(captor.capture());
+        verify(apiClient).bulkFeed(captor.capture(), any());
         assertThat(captor.getValue().entries()).hasSize(3).allSatisfy(e -> assertThat(e.time()).isEqualTo("09:00"));
         assertThat(result.message()).contains("09:00");
     }
@@ -330,12 +334,12 @@ class FeedingWriteMcpServiceTest {
     void confirm_withoutATime_sendsNullTimes_andSaysNothingAboutATime() {
         givenFarm(10000.0);
         String token = previewExample().previewToken();
-        when(apiClient.bulkFeed(any())).thenReturn(new BulkFeedLogResponse(List.of("a"), 5280.0, 4720.0));
+        when(apiClient.bulkFeed(any(), any())).thenReturn(new BulkFeedLogResponse(List.of("a"), 5280.0, 4720.0));
 
         FeedingResult result = service.confirmFeeding(token);
 
         ArgumentCaptor<BulkFeedLogRequest> captor = ArgumentCaptor.forClass(BulkFeedLogRequest.class);
-        verify(apiClient).bulkFeed(captor.capture());
+        verify(apiClient).bulkFeed(captor.capture(), any());
         assertThat(captor.getValue().entries()).allSatisfy(e -> assertThat(e.time()).isNull());
         assertThat(result.message()).doesNotContain(" at ");
     }
@@ -365,12 +369,12 @@ class FeedingWriteMcpServiceTest {
     void confirm_callsBulkEndpointOnceWithPreviewedRows() {
         givenFarm(10000.0);
         String token = previewExample().previewToken();
-        when(apiClient.bulkFeed(any())).thenReturn(new BulkFeedLogResponse(List.of("a", "b"), 5280.0, 4720.0));
+        when(apiClient.bulkFeed(any(), any())).thenReturn(new BulkFeedLogResponse(List.of("a", "b"), 5280.0, 4720.0));
 
         FeedingResult result = service.confirmFeeding(token);
 
         ArgumentCaptor<BulkFeedLogRequest> captor = ArgumentCaptor.forClass(BulkFeedLogRequest.class);
-        verify(apiClient).bulkFeed(captor.capture());
+        verify(apiClient).bulkFeed(captor.capture(), any());
         BulkFeedLogRequest sent = captor.getValue();
         assertThat(sent.batchId()).isEqualTo("b-3");
         assertThat(sent.feedType()).isEqualTo(FEED);
@@ -387,11 +391,11 @@ class FeedingWriteMcpServiceTest {
     void confirm_tokenWorksOnlyOnce() {
         givenFarm(10000.0);
         String token = previewExample().previewToken();
-        when(apiClient.bulkFeed(any())).thenReturn(new BulkFeedLogResponse(List.of("a"), 5280.0, 4720.0));
+        when(apiClient.bulkFeed(any(), any())).thenReturn(new BulkFeedLogResponse(List.of("a"), 5280.0, 4720.0));
         service.confirmFeeding(token);
 
         assertThatThrownBy(() -> service.confirmFeeding(token)).isInstanceOf(ToolUserException.class);
-        verify(apiClient, org.mockito.Mockito.times(1)).bulkFeed(any());
+        verify(apiClient, org.mockito.Mockito.times(1)).bulkFeed(any(), any());
     }
 
     @Test
@@ -399,7 +403,7 @@ class FeedingWriteMcpServiceTest {
 
         assertThatThrownBy(() -> service.confirmFeeding("made-up")).isInstanceOf(ToolUserException.class);
         assertThatThrownBy(() -> service.confirmFeeding(null)).isInstanceOf(ToolUserException.class);
-        verify(apiClient, never()).bulkFeed(any());
+        verify(apiClient, never()).bulkFeed(any(), any());
     }
 
     @Test
@@ -409,7 +413,7 @@ class FeedingWriteMcpServiceTest {
         loginAs("someone-else");
 
         assertThatThrownBy(() -> service.confirmFeeding(token)).isInstanceOf(ToolUserException.class);
-        verify(apiClient, never()).bulkFeed(any());
+        verify(apiClient, never()).bulkFeed(any(), any());
     }
 
     @Test
@@ -417,7 +421,7 @@ class FeedingWriteMcpServiceTest {
         String foreign = tokens.issue(TENANT, "user-1", "confirm_sample", "not a feeding plan");
 
         assertThatThrownBy(() -> service.confirmFeeding(foreign)).isInstanceOf(ToolUserException.class);
-        verify(apiClient, never()).bulkFeed(any());
+        verify(apiClient, never()).bulkFeed(any(), any());
     }
 
     @Test
@@ -428,7 +432,7 @@ class FeedingWriteMcpServiceTest {
 
         assertThatThrownBy(() -> service.confirmFeeding(token))
                 .isInstanceOf(ToolUserException.class).hasMessageContaining("2026-10-07").hasMessageContaining("preview_feeding");
-        verify(apiClient, never()).bulkFeed(any());
+        verify(apiClient, never()).bulkFeed(any(), any());
     }
 
     @Test
@@ -436,22 +440,110 @@ class FeedingWriteMcpServiceTest {
         givenFarm(10000.0);
         givenExistingLogs("2026-10-05");
         String token = service.previewFeeding("pond 3", "king fish", "2026-10-01", "2026-10-12", 11.0, null, null, "add", null).previewToken();
-        when(apiClient.bulkFeed(any())).thenReturn(new BulkFeedLogResponse(List.of("a"), 5280.0, 4720.0));
+        when(apiClient.bulkFeed(any(), any())).thenReturn(new BulkFeedLogResponse(List.of("a"), 5280.0, 4720.0));
 
         service.confirmFeeding(token);
 
-        verify(apiClient).bulkFeed(any());
+        verify(apiClient).bulkFeed(any(), any());
     }
 
     @Test
     void confirm_apiFailureTellsUserToPreviewAgain() {
         givenFarm(10000.0);
         String token = previewExample().previewToken();
-        when(apiClient.bulkFeed(any())).thenThrow(new ToolUserException("Insufficient global feed stock for 'X'"));
+        when(apiClient.bulkFeed(any(), any())).thenThrow(new ToolUserException("Insufficient global feed stock for 'X'"));
 
         assertThatThrownBy(() -> service.confirmFeeding(token))
                 .isInstanceOf(ToolUserException.class)
                 .hasMessageContaining("Insufficient global feed stock")
                 .hasMessageContaining("preview_feeding again");
+    }
+
+    // ---- feed warehouse ----
+
+    private static Access access(String status, boolean expired, boolean closing) {
+        return new Access("b-3", List.of(FEED), status, expired, closing);
+    }
+
+    private void givenWarehouse(boolean reachable, double availableKg, Access... accesses) {
+        when(resolver.resolveBatch("pond 3"))
+                .thenReturn(new ResolvedBatch("b-3", "Oct Catfish", List.of("Pond 3"), LocalDate.of(2026, 9, 1)));
+        lenient().when(resolver.resolveFeedType("king fish", List.of(FEED))).thenReturn(FEED);
+        when(farmData.feedAccess()).thenReturn(new FeedAccessOverview(true, reachable,
+                reachable ? List.of(new Availability(FEED, availableKg)) : List.of(), List.of(accesses)));
+        givenExistingLogs();
+    }
+
+    @Test
+    void preview_switchedOnWithApprovedAccess_usesWhatTheWarehouseHasAvailable() {
+        givenWarehouse(true, 6000.0, access("APPROVED", false, false));
+
+        FeedingPreview p = previewExample();
+
+        assertThat(p.status()).isEqualTo("READY_TO_CONFIRM");
+        assertThat(p.stockBeforeKg()).isEqualTo(6000.0);
+        assertThat(p.stockAfterKg()).isEqualTo(720.0);
+        verify(farmData, never()).feedStock();
+    }
+
+    @Test
+    void preview_switchedOnWithoutApprovedAccess_isBlocked() {
+        for (Access[] accesses : List.of(new Access[0], new Access[]{access("PENDING", false, false)},
+                new Access[]{access("REVOKED", false, false)}, new Access[]{access("APPROVED", true, false)},
+                new Access[]{access("APPROVED", false, true)},
+                new Access[]{new Access("another-batch", List.of(FEED), "APPROVED", false, false)})) {
+            givenWarehouse(true, 6000.0, accesses);
+
+            FeedingPreview p = previewExample();
+
+            assertThat(p.status()).isEqualTo("BLOCKED");
+            assertThat(p.previewToken()).isNull();
+            assertThat(p.message()).containsIgnoringCase("nothing has been saved").contains("feed access");
+            assertThat(p.stockBeforeKg()).isNull();
+        }
+    }
+
+    @Test
+    void preview_switchedOnWithTheWarehouseDown_isBlockedAndSaysSo() {
+        givenWarehouse(false, 0);
+
+        FeedingPreview p = previewExample();
+
+        assertThat(p.status()).isEqualTo("BLOCKED");
+        assertThat(p.message()).contains("warehouse cannot be reached");
+    }
+
+    @Test
+    void preview_switchedOnWithTooLittleAvailable_isBlocked() {
+        givenWarehouse(true, 100.0, access("APPROVED", false, false));
+
+        FeedingPreview p = previewExample();
+
+        assertThat(p.status()).isEqualTo("BLOCKED");
+        assertThat(p.message()).contains("Insufficient").contains("100");
+    }
+
+    @Test
+    void confirm_sendsThePreviewTokenAsTheIdempotencyKey() {
+        givenFarm(10000.0);
+        String token = previewExample().previewToken();
+        when(apiClient.bulkFeed(any(), any())).thenReturn(new BulkFeedLogResponse(List.of("a"), 5280.0, 4720.0));
+
+        service.confirmFeeding(token);
+
+        verify(apiClient).bulkFeed(any(), eq(token));
+    }
+
+    @Test
+    void confirm_fromTheWarehouseWithoutARemainder_doesNotClaimNoneIsLeft() {
+        givenWarehouse(true, 6000.0, access("APPROVED", false, false));
+        String token = previewExample().previewToken();
+        when(apiClient.bulkFeed(any(), any())).thenReturn(new BulkFeedLogResponse(List.of("a"), 5280.0, null));
+
+        FeedingResult result = service.confirmFeeding(token);
+
+        assertThat(result.remainingStockKg()).isNull();
+        assertThat(result.message()).contains("drawn from the feed warehouse").doesNotContain("0 kg left")
+                .doesNotContain("available");
     }
 }
