@@ -2,6 +2,9 @@
   <v-card>
     <v-card-title>Daily Feed Log</v-card-title>
     <v-card-text>
+      <v-alert v-if="switchedOn && !reachable" type="warning" variant="tonal" density="compact" class="mb-4">
+        The feed warehouse cannot be reached. Feeding cannot be logged until it answers.
+      </v-alert>
       <v-form @submit.prevent="save">
         <v-row>
           <v-col cols="12" sm="6">
@@ -74,6 +77,9 @@
             </v-btn-toggle>
           </v-col>
         </v-row>
+        <v-alert v-if="logRefusal" type="error" variant="tonal" density="compact" class="mb-4">
+          {{ logRefusal }}
+        </v-alert>
         <v-btn color="primary" type="submit" :disabled="!isValid">Log Feed</v-btn>
       </v-form>
 
@@ -113,6 +119,9 @@
     <v-card>
       <v-card-title>Edit Feed Log</v-card-title>
       <v-card-text>
+        <v-alert v-if="updateRefusal" type="error" variant="tonal" density="compact" class="mb-4">
+          {{ updateRefusal }}
+        </v-alert>
         <v-form @submit.prevent="saveEdit" ref="editForm">
           <v-row>
             <v-col cols="12" sm="6">
@@ -190,7 +199,11 @@
       <v-card-text>
         Are you sure? The <strong>{{ logToDelete?.amount }} kg</strong> of
         <strong>{{ logToDelete?.feedType }}</strong> logged on
-        <strong>{{ logToDelete?.date }}</strong> will be restored to inventory.
+        <strong>{{ logToDelete?.date }}</strong>
+        {{ switchedOn ? 'will be returned to the feed warehouse.' : 'will be restored to inventory.' }}
+        <v-alert v-if="deleteRefusal" type="error" variant="tonal" density="compact" class="mt-4">
+          {{ deleteRefusal }}
+        </v-alert>
       </v-card-text>
       <v-card-actions>
         <v-spacer></v-spacer>
@@ -203,7 +216,6 @@
 
 <script setup lang="ts">
 import {computed, ref, watch} from 'vue';
-import {useQueryClient} from '@tanstack/vue-query';
 import {useBatches} from '../../batches/composables/useBatches';
 import {usePonds} from '../../ponds/composables/usePonds';
 import {feedLogService} from '../api/feedLogService';
@@ -211,8 +223,8 @@ import {feedStockService} from '../../inventory/api/feedStockService';
 import {fishTypeService} from '../../settings/api/fishTypeService';
 import type {Batch, FeedLog} from '@/api/generated/model';
 import {useApiAction} from '@/composables/useApiAction.ts';
-
-const queryClient = useQueryClient();
+import {useActionKey} from '@/composables/useActionKey';
+import {useFeedAccess} from '../../batches/api/feedAccess';
 
 // Use composables
 const { batches, getBatchById } = useBatches();
@@ -220,17 +232,15 @@ const { getPondById } = usePonds();
 const { data: feedLogs } = feedLogService.useGetAll();
 const { data: feedStock } = feedStockService.useGetAll();
 const { data: fishTypes } = fishTypeService.useGetAll();
+const { enrolled, switchedOn, reachable, availability } = useFeedAccess();
 const logFeedMutation = feedLogService.useLog();
 const updateMutation = feedLogService.useUpdate();
 const deleteMutation = feedLogService.useDelete();
 
-const { execute: executeLogFeed, isLoading: isLogging, error: logError } = useApiAction(
-    () => logFeedMutation.mutateAsync({ data: form.value } as any),
-    { successMessage: 'Feed logged successfully' }
-);
-
+// A switched-on company draws from the warehouse, so its own stock no longer says what can be fed
 const inventoryItems = computed(() => {
-  return feedStock.value?.map(s => s.feedType).filter(Boolean) || [];
+  if (switchedOn.value) return availability.value.map(a => a.feedType);
+  return feedStock.value?.map(s => s.feedType).filter((type): type is string => !!type) || [];
 });
 
 const latestActiveBatchId = computed(() => {
@@ -280,6 +290,11 @@ watch(latestActiveBatchId, (id) => {
   if (id && !form.value.batchId) form.value.batchId = id;
 }, { immediate: true });
 
+// The options change from local stock to the warehouse's once feed access is known
+watch(switchedOn, (on) => {
+  if (on && !inventoryItems.value.includes(form.value.feedType)) form.value.feedType = defaultFeedType.value ?? '';
+});
+
 // Auto-select feed type when there is only one option
 watch(defaultFeedType, (ft) => {
   if (ft && !form.value.feedType) form.value.feedType = ft;
@@ -311,21 +326,28 @@ function getBatchLabel(batchId?: string) {
     return `${batch.name} (${pondNames})`;
 }
 
+// The server's reason, shown beside the form for companies the warehouse knows
+type ApiError = ReturnType<typeof useApiAction>['error'];
+const refusalOf = (error: ApiError) => computed(() => enrolled.value ? error.value?.response?.data?.message : undefined);
+
+const logKey = useActionKey();
+const { execute: executeLogFeed, error: logError } = useApiAction(
+    async () => {
+      const data = { ...form.value };
+      await logKey.send(data, (idempotencyKey) => logFeedMutation.mutateAsync({ data, idempotencyKey }));
+      // Reset amount
+      displayAmount.value = 0;
+      form.value.amount = 0;
+    },
+    { successMessage: 'Feed logged successfully' }
+);
+const logRefusal = refusalOf(logError);
+
 async function save() {
   // Convert bags to kg if needed (1 bag = 40kg)
-  form.value.amount = unit.value === 'bags' ? displayAmount.value * 40 : displayAmount.value;
+  form.value.amount = unit.value === 'bags' ? displayAmount.value * BAGS_TO_KG : displayAmount.value;
 
   await executeLogFeed();
-
-  if (!logError.value) {
-    // Invalidate queries regardless of success/fail to be safe, but usually on success
-    queryClient.invalidateQueries({ queryKey: ['api', 'feed-logs'] });
-    queryClient.invalidateQueries({ queryKey: ['api', 'feed-stock'] });
-
-    // Reset amount
-    displayAmount.value = 0;
-    form.value.amount = 0;
-  }
 }
 
 // --- Edit ---
@@ -334,47 +356,48 @@ const editData = ref<FeedLog>({});
 const editUnit = ref<'kg' | 'bags'>('kg');
 const editDisplayAmount = ref(0);
 
+const updateKey = useActionKey();
+const { execute: saveEdit, error: updateError } = useApiAction(
+    async () => {
+      const id = editData.value.id!;
+      const data = {
+        ...editData.value,
+        amount: editUnit.value === 'bags' ? editDisplayAmount.value * BAGS_TO_KG : editDisplayAmount.value
+      };
+      await updateKey.send({ id, data }, (idempotencyKey) => updateMutation.mutateAsync({ id, data, idempotencyKey }));
+      editDialog.value = false;
+    },
+    { successMessage: 'Feed log updated' }
+);
+const updateRefusal = refusalOf(updateError);
+
 function startEdit(log: FeedLog) {
   editData.value = { ...log };
   editDisplayAmount.value = log.amount ?? 0;
   editUnit.value = 'kg';
+  updateError.value = null;
   editDialog.value = true;
-}
-
-const { execute: executeUpdate, error: updateError } = useApiAction(
-    () => updateMutation.mutateAsync({
-        id: editData.value.id!,
-        data: { ...editData.value, amount: editUnit.value === 'bags' ? editDisplayAmount.value * 40 : editDisplayAmount.value }
-    }),
-    { successMessage: 'Feed log updated' }
-);
-
-async function saveEdit() {
-  await executeUpdate();
-  if (!updateError.value) {
-    editDialog.value = false;
-  }
 }
 
 // --- Delete ---
 const deleteDialog = ref(false);
 const logToDelete = ref<FeedLog | null>(null);
 
-function confirmDelete(log: FeedLog) {
-  logToDelete.value = log;
-  deleteDialog.value = true;
-}
-
-const { execute: executeDelete, error: deleteError } = useApiAction(
-    () => deleteMutation.mutateAsync(logToDelete.value!.id!),
+const deleteKey = useActionKey();
+const { execute: doDelete, error: deleteError } = useApiAction(
+    async () => {
+      const id = logToDelete.value!.id!;
+      await deleteKey.send({ id }, (idempotencyKey) => deleteMutation.mutateAsync({ id, idempotencyKey }));
+      deleteDialog.value = false;
+      logToDelete.value = null;
+    },
     { successMessage: 'Feed log deleted' }
 );
+const deleteRefusal = refusalOf(deleteError);
 
-async function doDelete() {
-  await executeDelete();
-  if (!deleteError.value) {
-    deleteDialog.value = false;
-    logToDelete.value = null;
-  }
+function confirmDelete(log: FeedLog) {
+  logToDelete.value = log;
+  deleteError.value = null;
+  deleteDialog.value = true;
 }
 </script>

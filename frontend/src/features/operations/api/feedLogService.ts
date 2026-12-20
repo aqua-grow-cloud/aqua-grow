@@ -2,10 +2,9 @@ import {
     type GetAllFeedLogsQueryResult,
     type LogFeedMutationResult,
     useGetAllFeedLogs,
-    useGetFeedLogsByBatch,
-    useLogFeed
+    useGetFeedLogsByBatch
 } from '@/api/generated/feed-log-controller/feed-log-controller.ts';
-import {useDeleteFeedLog, useUpdateFeedLog} from '@/api/manual/hooks.ts';
+import {useCreateFeedLog, useDeleteFeedLog, useUpdateFeedLog} from '@/api/manual/hooks.ts';
 import type {FeedLog} from '@/api/generated/model';
 
 /**
@@ -22,7 +21,7 @@ export const feedLogService = {
     },
 
     useLog() {
-        return useLogFeed();
+        return useCreateFeedLog();
     },
 
     useUpdate() {

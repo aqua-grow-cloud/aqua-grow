@@ -1,7 +1,7 @@
 import {useMutation, useQuery, useQueryClient} from '@tanstack/vue-query';
 import {AXIOS_INSTANCE} from '../axios-instance';
 import type {Batch, FeedOrder, FeedStock, OrderMessageResponse, Supplier} from './types';
-import type {GetAllBatchesParams} from '../generated/model';
+import type {FeedLog, GetAllBatchesParams} from '../generated/model';
 import {computed, type MaybeRef, unref} from 'vue';
 
 // --- Suppliers ---
@@ -452,29 +452,31 @@ export const useUpdateEmployee = () => {
 
 // --- Feed Logs ---
 
-export const useUpdateFeedLog = () => {
+// Every write carries an Idempotency-Key, so that a retried click stays one feeding (composables/useActionKey).
+// The list is refreshed after a failure too: the warehouse can refuse a change part of the way through.
+const useFeedLogMutation = <T>(mutationFn: (variables: T) => Promise<unknown>) => {
     const queryClient = useQueryClient();
     return useMutation({
-        mutationFn: async (payload: { id: string; data: any }) => {
-            const { data } = await AXIOS_INSTANCE.put(`/api/feed-logs/${payload.id}`, payload.data);
-            return data;
-        },
-        onSuccess: () => {
+        mutationFn,
+        onSettled: () => {
             queryClient.invalidateQueries({ queryKey: ['api', 'feed-logs'] });
             queryClient.invalidateQueries({ queryKey: ['api', 'feed-stock'] });
+            queryClient.invalidateQueries({ queryKey: ['feed-access'] });
         }
     });
 };
 
-export const useDeleteFeedLog = () => {
-    const queryClient = useQueryClient();
-    return useMutation({
-        mutationFn: async (id: string) => {
-            await AXIOS_INSTANCE.delete(`/api/feed-logs/${id}`);
-        },
-        onSuccess: () => {
-            queryClient.invalidateQueries({ queryKey: ['api', 'feed-logs'] });
-            queryClient.invalidateQueries({ queryKey: ['api', 'feed-stock'] });
-        }
+const idempotent = (key: string) => ({ headers: { 'Idempotency-Key': key } });
+
+export const useCreateFeedLog = () =>
+    useFeedLogMutation(async ({ data, idempotencyKey }: { data: FeedLog; idempotencyKey: string }) =>
+        (await AXIOS_INSTANCE.post<FeedLog>('/api/feed-logs', data, idempotent(idempotencyKey))).data);
+
+export const useUpdateFeedLog = () =>
+    useFeedLogMutation(async ({ id, data, idempotencyKey }: { id: string; data: FeedLog; idempotencyKey: string }) =>
+        (await AXIOS_INSTANCE.put<FeedLog>(`/api/feed-logs/${id}`, data, idempotent(idempotencyKey))).data);
+
+export const useDeleteFeedLog = () =>
+    useFeedLogMutation(async ({ id, idempotencyKey }: { id: string; idempotencyKey: string }) => {
+        await AXIOS_INSTANCE.delete(`/api/feed-logs/${id}`, idempotent(idempotencyKey));
     });
-};

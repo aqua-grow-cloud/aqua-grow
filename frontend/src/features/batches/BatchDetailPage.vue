@@ -117,6 +117,9 @@
         </v-col>
       </v-row>
 
+      <!-- Warehouse feed access; shows nothing unless the company is enrolled -->
+      <FeedAccessCard :batch-id="batchId" :batch-status="batch.status" />
+
       <!-- Growth for one fish type, from this batch's samples only -->
       <v-row class="mt-4">
         <v-col cols="12">
@@ -195,6 +198,7 @@ import {useGetFishStockEventsByBatch} from '@/api/manual/hooks';
 import FishStockChart from '../batches/components/FishStockChart.vue';
 import BatchFishTypeGrowthCard from '../batches/components/BatchFishTypeGrowthCard.vue';
 import BatchMonthlyFeedCard from '../batches/components/BatchMonthlyFeedCard.vue';
+import FeedAccessCard from '../batches/components/FeedAccessCard.vue';
 import SeedMortalityDialog from '../batches/components/SeedMortalityDialog.vue';
 import {fishTypeService} from '../settings/api/fishTypeService';
 import {FishStockEventType} from '@/api/manual/types';
