@@ -31,7 +31,8 @@ CREATE SCHEMA warehouse AUTHORIZATION aquagrow_warehouse;
 -- The changelog's CREATE SCHEMA IF NOT EXISTS is refused without the right to create schemas, even when it exists
 GRANT CREATE ON DATABASE :"DBNAME" TO aquagrow_warehouse;
 
-GRANT CREATE ON SCHEMA public TO aquagrow_warehouse;
+-- USAGE as well as CREATE: without it the user can create its two tables there but not read them, or the api's
+GRANT USAGE, CREATE ON SCHEMA public TO aquagrow_warehouse;
 
 GRANT SELECT ON public.suppliers, public.supplier_feed_types, public.feed_orders, public.feed_stock
     TO aquagrow_warehouse;

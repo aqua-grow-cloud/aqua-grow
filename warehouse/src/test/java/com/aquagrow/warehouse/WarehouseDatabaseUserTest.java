@@ -50,6 +50,10 @@ class WarehouseDatabaseUserTest {
         superuser("CREATE ROLE " + API_USER + " LOGIN CREATEROLE NOSUPERUSER PASSWORD '" + PASSWORD + "'");
         superuser("CREATE DATABASE " + DB + " OWNER " + API_USER);
         update(Path.of("../api/src/main/resources"), API_USER, false);
+        // As in production: not every role may use the schema public, so the script has to grant it
+        ExecResult revoke = postgres.execInContainer("psql", "-X", "-v", "ON_ERROR_STOP=1", "-U",
+                postgres.getUsername(), "-d", DB, "-c", "REVOKE ALL ON SCHEMA public FROM PUBLIC");
+        assertThat(revoke.getExitCode()).as(revoke.getStderr()).isZero();
     }
 
     @AfterAll
