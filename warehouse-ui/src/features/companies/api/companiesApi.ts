@@ -18,6 +18,16 @@ export async function enrolCompany(request: EnrolCompanyRequest): Promise<Compan
   return data
 }
 
+export async function approveCompany(companyId: string): Promise<Company> {
+  const { data } = await client.post<Company>(`${BASE}/${encodeURIComponent(companyId)}/approve`)
+  return data
+}
+
+export async function rejectCompany(companyId: string): Promise<Company> {
+  const { data } = await client.post<Company>(`${BASE}/${encodeURIComponent(companyId)}/reject`)
+  return data
+}
+
 export async function switchOnCompany(companyId: string): Promise<Company> {
   const { data } = await client.post<Company>(`${BASE}/${encodeURIComponent(companyId)}/switch-on`)
   return data

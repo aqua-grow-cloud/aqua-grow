@@ -18,7 +18,8 @@
 
     <p class="text-body-2 text-grey-darken-1 mb-4">
       An enrolled company may ask for feed access while it still feeds from its own stock. Switched on, it feeds
-      from the warehouse. Suspended, it is back on its own stock and its requests are refused.
+      from the warehouse. Suspended, it is back on its own stock and its requests are refused. A company that asked
+      to enrol waits until you approve or reject it.
     </p>
 
     <v-alert v-if="loadError" type="error" variant="tonal" class="mb-4">{{ loadError }}</v-alert>
@@ -45,6 +46,29 @@
               <v-chip :color="statusColor(company.status)" size="small" label>{{ statusLabel(company.status) }}</v-chip>
             </td>
             <td class="text-right text-no-wrap">
+              <template v-if="company.status === 'REQUESTED'">
+                <v-btn
+                  :data-test="`approve-${company.companyId}`"
+                  size="small"
+                  color="success"
+                  variant="flat"
+                  class="mr-2"
+                  :disabled="busy"
+                  @click="approve(company)"
+                >
+                  Approve
+                </v-btn>
+                <v-btn
+                  :data-test="`reject-${company.companyId}`"
+                  size="small"
+                  color="error"
+                  variant="outlined"
+                  :disabled="busy"
+                  @click="reject(company)"
+                >
+                  Reject
+                </v-btn>
+              </template>
               <v-btn
                 v-if="company.status === 'ENROLLED'"
                 :data-test="`switch-on-${company.companyId}`"
@@ -58,7 +82,7 @@
                 Switch on
               </v-btn>
               <v-btn
-                v-if="company.status !== 'SUSPENDED'"
+                v-if="company.status === 'ENROLLED' || company.status === 'ACTIVE'"
                 :data-test="`suspend-${company.companyId}`"
                 size="small"
                 color="error"
@@ -69,7 +93,7 @@
                 Suspend
               </v-btn>
               <v-btn
-                v-else
+                v-else-if="company.status === 'SUSPENDED' || company.status === 'REJECTED'"
                 :data-test="`re-enrol-${company.companyId}`"
                 size="small"
                 color="primary"
@@ -130,7 +154,9 @@ import { errorMessage } from '@/api/client'
 import type { Company, CompanyStatus } from '@/api/types'
 import PageHeader from '@/components/PageHeader.vue'
 import { useApiAction } from '@/composables/useApiAction'
-import { enrolCompany, suspendCompany, switchOnCompany, useCompanies, useRefreshCompanies } from './api/companiesApi'
+import {
+  approveCompany, enrolCompany, rejectCompany, suspendCompany, switchOnCompany, useCompanies, useRefreshCompanies,
+} from './api/companiesApi'
 
 const { data, isLoading, error } = useCompanies()
 const refresh = useRefreshCompanies()
@@ -140,7 +166,10 @@ const loadError = computed(() => (error.value ? errorMessage(error.value) : null
 const enrolAction = useApiAction(enrolCompany, { successMessage: 'Company enrolled' })
 const switchOnAction = useApiAction(switchOnCompany, { successMessage: 'Company switched on' })
 const suspendAction = useApiAction(suspendCompany, { successMessage: 'Company suspended' })
-const busy = computed(() => switchOnAction.pending.value || suspendAction.pending.value)
+const approveAction = useApiAction(approveCompany, { successMessage: 'Company enrolled' })
+const rejectAction = useApiAction(rejectCompany, { successMessage: 'Request rejected' })
+const busy = computed(() => switchOnAction.pending.value || suspendAction.pending.value
+  || approveAction.pending.value || rejectAction.pending.value)
 
 const enrolDialog = ref(false)
 const reEnrolling = ref(false)
@@ -150,6 +179,8 @@ function statusLabel(status: CompanyStatus): string {
   switch (status) {
     case 'ACTIVE': return 'Switched on'
     case 'ENROLLED': return 'Enrolled'
+    case 'REQUESTED': return 'Requested'
+    case 'REJECTED': return 'Rejected'
     default: return 'Suspended'
   }
 }
@@ -158,6 +189,8 @@ function statusColor(status: CompanyStatus): string {
   switch (status) {
     case 'ACTIVE': return 'success'
     case 'ENROLLED': return 'info'
+    case 'REQUESTED': return 'warning'
+    case 'REJECTED': return 'grey'
     default: return 'error'
   }
 }
@@ -172,6 +205,24 @@ async function enrol() {
   const result = await enrolAction.execute({ companyId: form.value.companyId.trim(), name: form.value.name.trim() })
   if (result) {
     enrolDialog.value = false
+    await refresh()
+  }
+}
+
+async function approve(company: Company) {
+  if (busy.value || !confirm(`Approve ${company.name}? It may then ask for feed access.`)) {
+    return
+  }
+  if (await approveAction.execute(company.companyId)) {
+    await refresh()
+  }
+}
+
+async function reject(company: Company) {
+  if (busy.value || !confirm(`Reject the request from ${company.name}?`)) {
+    return
+  }
+  if (await rejectAction.execute(company.companyId)) {
     await refresh()
   }
 }

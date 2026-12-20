@@ -77,4 +77,42 @@ describe('CompaniesPage', () => {
     expect(warehouse.to('POST', `${BASE}/e/switch-on`)).toHaveLength(1)
     expect(useNotifyStore().message).toBe('This company is not enrolled')
   })
+
+  const ASKED: Company[] = [
+    { companyId: 'q', name: 'Asking Farm', status: 'REQUESTED' },
+    { companyId: 'r', name: 'Rejected Farm', status: 'REJECTED' },
+  ]
+
+  it('offers only approve and reject for a request, and only enrol for a rejected company', async () => {
+    warehouse = fakeWarehouse({ [`GET ${BASE}`]: () => ({ body: ASKED }) })
+    wrapper = await mountPage(CompaniesPage)
+
+    expect(wrapper.text()).toContain('Requested')
+    expect(wrapper.text()).toContain('Rejected')
+    expect(find('[data-test="approve-q"]')).not.toBeNull()
+    expect(find('[data-test="reject-q"]')).not.toBeNull()
+    expect(find('[data-test="switch-on-q"]')).toBeNull()
+    expect(find('[data-test="suspend-q"]')).toBeNull()
+    expect(find('[data-test="re-enrol-r"]')).not.toBeNull()
+    expect(find('[data-test="suspend-r"]')).toBeNull()
+    expect(find('[data-test="approve-r"]')).toBeNull()
+  })
+
+  it.each(['approve', 'reject'])('can %s a request after confirmation', async (decision) => {
+    warehouse = fakeWarehouse({
+      [`GET ${BASE}`]: () => ({ body: ASKED }),
+      [`POST ${BASE}/q/${decision}`]: () => ({ body: ASKED[0] }),
+    })
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
+    wrapper = await mountPage(CompaniesPage)
+
+    find(`[data-test="${decision}-q"]`)!.click()
+    await flushPromises()
+    expect(warehouse.to('POST', `${BASE}/q/${decision}`)).toHaveLength(0)
+
+    confirm.mockReturnValue(true)
+    find(`[data-test="${decision}-q"]`)!.click()
+    await flushPromises()
+    expect(warehouse.to('POST', `${BASE}/q/${decision}`)).toHaveLength(1)
+  })
 })

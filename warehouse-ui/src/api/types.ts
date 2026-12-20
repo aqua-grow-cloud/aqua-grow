@@ -10,7 +10,7 @@ export interface ErrorResponse {
 
 // --- Companies ---
 
-export type CompanyStatus = 'ENROLLED' | 'ACTIVE' | 'SUSPENDED'
+export type CompanyStatus = 'REQUESTED' | 'REJECTED' | 'ENROLLED' | 'ACTIVE' | 'SUSPENDED'
 
 export interface Company {
   companyId: string
