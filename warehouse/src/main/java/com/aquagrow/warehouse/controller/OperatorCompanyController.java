@@ -33,6 +33,16 @@ public class OperatorCompanyController {
                 () -> CompanyResponse.of(companyService.enrol(request.companyId(), request.name())));
     }
 
+    @PostMapping("/{companyId}/approve")
+    public CompanyResponse approve(@PathVariable String companyId) {
+        return OperatorScope.call(() -> CompanyResponse.of(companyService.approve(companyId)));
+    }
+
+    @PostMapping("/{companyId}/reject")
+    public CompanyResponse reject(@PathVariable String companyId) {
+        return OperatorScope.call(() -> CompanyResponse.of(companyService.reject(companyId)));
+    }
+
     @PostMapping("/{companyId}/switch-on")
     public CompanyResponse switchOn(@PathVariable String companyId) {
         return OperatorScope.call(() -> CompanyResponse.of(companyService.switchOn(companyId)));
