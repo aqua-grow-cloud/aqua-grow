@@ -24,8 +24,10 @@ export interface FeedAccess {
 }
 
 export interface FeedAccessOverview {
+  configured: boolean
   reachable: boolean
-  companyStatus: 'NOT_ENROLLED' | 'ENROLLED' | 'ACTIVE' | 'SUSPENDED' | null
+  companyStatus: 'NOT_ENROLLED' | 'REQUESTED' | 'REJECTED' | 'ENROLLED' | 'ACTIVE' | 'SUSPENDED' | null
+  companyName?: string | null
   enrolled: boolean
   switchedOn: boolean
   availability: FeedAvailability[]
@@ -60,6 +62,8 @@ export function useFeedAccess(batchId?: string) {
   })
 
   return {
+    configured: computed(() => data.value?.configured === true),
+    companyName: computed(() => data.value?.companyName ?? null),
     enrolled: computed(() => data.value?.enrolled === true),
     switchedOn: computed(() => data.value?.switchedOn === true),
     reachable: computed(() => data.value?.reachable !== false),
@@ -76,6 +80,17 @@ export function useRequestFeedAccess() {
       const response = await AXIOS_INSTANCE.post<FeedAccess>('/api/feed-access', data, {
         headers: { 'Idempotency-Key': idempotencyKey },
       })
+      return response.data
+    },
+    onSettled: () => queryClient.invalidateQueries({ queryKey: ['feed-access'] }),
+  })
+}
+
+export function useRequestEnrolment() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: async (name: string) => {
+      const response = await AXIOS_INSTANCE.post<FeedAccessOverview>('/api/feed-access/enrolment', { name })
       return response.data
     },
     onSettled: () => queryClient.invalidateQueries({ queryKey: ['feed-access'] }),
