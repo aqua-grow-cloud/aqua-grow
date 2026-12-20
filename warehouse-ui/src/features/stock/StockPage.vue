@@ -275,7 +275,7 @@ const historyOptions = computed(() => [
 ])
 
 const companyOptions = computed(() => (companyData.value ?? [])
-  .filter((company) => company.status !== 'SUSPENDED')
+  .filter((company) => company.status === 'ENROLLED' || company.status === 'ACTIVE')
   .map((company) => ({ title: company.name, value: company.companyId })))
 
 function reservationsOf(item: StockItem) {

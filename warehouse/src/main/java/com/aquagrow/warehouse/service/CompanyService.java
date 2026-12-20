@@ -27,13 +27,16 @@ public class CompanyService {
 
     private final CompanyRepository companyRepository;
 
-    /** Enrols a company. One that was suspended comes back as enrolled, under the name given now. */
+    /**
+     * Enrols a company. One that was suspended, asked to enrol or was rejected becomes enrolled, under the name
+     * given now.
+     */
     public Company enrol(String companyId, String name) {
         String id = companyId.trim();
         Company company = companyRepository.findById(id).orElse(null);
         if (company == null) {
             company = Company.builder().tenantId(id).build();
-        } else if (company.getStatus() != CompanyStatus.SUSPENDED) {
+        } else if (company.getStatus() == CompanyStatus.ENROLLED || company.getStatus() == CompanyStatus.ACTIVE) {
             throw new BusinessException("This company is already enrolled");
         }
         log.info("Enrolling company {}", id);
@@ -43,12 +46,35 @@ public class CompanyService {
         return companyRepository.saveAndFlush(company);
     }
 
+    /** The caller's company asks to enrol. Asking again while it waits changes nothing. */
+    public Company request(String name) {
+        String companyId = CallerContext.get().companyId();
+        companyRepository.recordRequest(companyId, name.trim());
+        Company company = companyRepository.findById(companyId).orElseThrow();
+        if (company.getStatus() == CompanyStatus.SUSPENDED) {
+            throw new BusinessException("Your company is suspended from the warehouse");
+        }
+        if (company.getStatus() != CompanyStatus.REQUESTED) {
+            throw new BusinessException("This company is already enrolled");
+        }
+        log.info("Company {} asks to enrol", companyId);
+        return company;
+    }
+
+    public Company approve(String companyId) {
+        return decide(companyId, CompanyStatus.ENROLLED);
+    }
+
+    public Company reject(String companyId) {
+        return decide(companyId, CompanyStatus.REJECTED);
+    }
+
     public Company switchOn(String companyId) {
-        return changeStatus(companyId, CompanyStatus.ACTIVE);
+        return changeStatus(enrolled(companyId), CompanyStatus.ACTIVE);
     }
 
     public Company suspend(String companyId) {
-        return changeStatus(companyId, CompanyStatus.SUSPENDED);
+        return changeStatus(enrolled(companyId), CompanyStatus.SUSPENDED);
     }
 
     @Transactional(readOnly = true)
@@ -74,13 +100,27 @@ public class CompanyService {
         if (company.getStatus() == CompanyStatus.SUSPENDED) {
             throw new BusinessException("Your company is suspended from the warehouse");
         }
+        if (!company.getStatus().isEnrolled()) {
+            throw new BusinessException("Your company is not enrolled with the warehouse");
+        }
         return company;
     }
 
-    private Company changeStatus(String companyId, CompanyStatus status) {
-        Company company = companyRepository.findById(companyId)
+    private Company enrolled(String companyId) {
+        return companyRepository.findById(companyId)
+                .filter(company -> company.getStatus().isEnrolled())
                 .orElseThrow(() -> new BusinessException("This company is not enrolled"));
-        log.info("Company {} changes from {} to {}", companyId, company.getStatus(), status);
+    }
+
+    private Company decide(String companyId, CompanyStatus decision) {
+        Company company = companyRepository.findById(companyId)
+                .filter(found -> found.getStatus() == CompanyStatus.REQUESTED)
+                .orElseThrow(() -> new BusinessException("This company has not asked to enrol"));
+        return changeStatus(company, decision);
+    }
+
+    private Company changeStatus(Company company, CompanyStatus status) {
+        log.info("Company {} changes from {} to {}", company.getTenantId(), company.getStatus(), status);
         company.setStatus(status);
         // Flushed so that a refused or conflicting update fails here, not after the caller has the result
         return companyRepository.saveAndFlush(company);

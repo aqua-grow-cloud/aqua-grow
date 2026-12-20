@@ -202,6 +202,9 @@ the warehouse shows more than is on the shelf. Once the prices are set:
 
 ## 4. Enrol each company
 
+A company's Admin or Manager can ask from the dashboard in Aqua Grow (**Feed warehouse**); approve or reject it in the
+warehouse UI under Companies. Or enrol it yourself:
+
 In the warehouse UI, Companies: enter the company's tenant id and name. The company id is the account's
 `parent_tenant_id`, or its `tenant_id` when it has no parent. Once enrolled, the company still feeds from its own
 stock, and its batches can now ask the warehouse for feed in Aqua Grow.

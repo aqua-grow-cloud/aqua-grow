@@ -46,7 +46,7 @@ class FeedAccessControllerTest {
     @WithMockUser
     void getReturnsTheOverview() throws Exception {
         when(service.overview("b1")).thenReturn(new FeedAccessOverview(true, true, "ACTIVE", true, true,
-                List.of(new WarehouseApi.Availability("Grower", new BigDecimal("120"))), List.of(view())));
+                List.of(new WarehouseApi.Availability("Grower", new BigDecimal("120"))), List.of(view()), null));
 
         mockMvc.perform(get("/api/feed-access").param("batchId", "b1"))
                 .andExpect(status().isOk())

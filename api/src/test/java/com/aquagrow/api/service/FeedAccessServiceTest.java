@@ -127,6 +127,43 @@ class FeedAccessServiceTest {
     }
 
     @Test
+    void askingToEnrolShowsAtOnceThoughTheStatusWasJustChecked() {
+        when(warehouse.me()).thenReturn("NOT_ENROLLED");
+        assertThat(service.overview(null).companyStatus()).isEqualTo("NOT_ENROLLED");
+        when(warehouse.requestEnrolment("Blue Farm")).thenReturn("REQUESTED");
+
+        FeedAccessOverview asked = service.requestEnrolment("Blue Farm");
+
+        assertThat(asked.companyStatus()).isEqualTo("REQUESTED");
+        assertThat(service.overview(null).companyStatus()).isEqualTo("REQUESTED");
+    }
+
+    @Test
+    void aCompanyThatOnlyAskedOrWasRejectedIsNotEnrolled() {
+        for (String status : List.of("REQUESTED", "REJECTED")) {
+            jdbcTemplate.execute("TRUNCATE feed_company_statuses");
+            when(warehouse.me()).thenReturn(status);
+
+            FeedAccessOverview overview = service.overview(null);
+
+            assertThat(overview.companyStatus()).isEqualTo(status);
+            assertThat(overview.enrolled()).isFalse();
+            assertThat(overview.switchedOn()).isFalse();
+            assertThat(overview.availability()).isEmpty();
+        }
+        verify(warehouse, never()).availability();
+        verify(warehouse, never()).myAccesses();
+    }
+
+    @Test
+    void askingToEnrolNeedsAWarehouse() {
+        properties.setUrl("");
+
+        assertThatThrownBy(() -> service.requestEnrolment("Blue Farm")).isInstanceOf(BusinessException.class);
+        verify(warehouse, never()).requestEnrolment(anyString());
+    }
+
+    @Test
     void batchAndPondNamesAreReadFromTheApisOwnRecords() throws Exception {
         FeedAccessView view = service.request("k-1", request(batchId));
 

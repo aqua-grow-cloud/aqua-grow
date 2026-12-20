@@ -56,6 +56,7 @@
         <PondUtilisationWidget />
       </v-col>
       <v-col cols="12" md="4">
+        <WarehouseEnrolmentCard />
         <FeedStockAlertsWidget />
       </v-col>
     </v-row>
@@ -222,6 +223,7 @@ import SampleLogPivot from './components/SampleLogPivot.vue';
 import BiomassByFishType from './components/BiomassByFishType.vue';
 import WaterQualityWidget from './components/WaterQualityWidget.vue';
 import FeedStockAlertsWidget from './components/FeedStockAlertsWidget.vue';
+import WarehouseEnrolmentCard from './components/WarehouseEnrolmentCard.vue';
 import SurvivalRateWidget from './components/SurvivalRateWidget.vue';
 import ABWGrowthWidget from './components/ABWGrowthWidget.vue';
 import BatchProfitabilityWidget from './components/BatchProfitabilityWidget.vue';

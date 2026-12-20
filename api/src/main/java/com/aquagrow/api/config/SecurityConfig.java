@@ -56,6 +56,7 @@ public class SecurityConfig {
                         .requestMatchers("/actuator/**").denyAll()
                         .requestMatchers("/v3/api-docs/**", "/swagger-ui/**", "/swagger-ui.html").permitAll()
                         .requestMatchers("/api/admin/**").hasRole("Admin")
+                        .requestMatchers("/api/feed-access/enrolment").hasAnyRole("Admin", "Manager")
                         .requestMatchers(HARVEST_LOG_PATHS, "/error").authenticated()
                         .requestMatchers(GET, HARVESTER_READ_PATHS).authenticated()
                         .anyRequest().access(notHarvesterOnly()))

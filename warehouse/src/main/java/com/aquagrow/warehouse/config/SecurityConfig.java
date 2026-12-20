@@ -59,6 +59,9 @@ public class SecurityConfig {
                         .requestMatchers("/api/operator/**")
                         .access(AuthorizationManagers.allOf(
                                 AuthorityAuthorizationManager.hasRole("warehouse-admin"), notSystem()))
+                        .requestMatchers("/api/enrolment")
+                        .access(AuthorizationManagers.allOf(
+                                AuthorityAuthorizationManager.hasAnyRole("Admin", "Manager"), notSystem()))
                         .anyRequest().access(notSystem()))
                 .oauth2ResourceServer(
                         oauth2 -> oauth2.jwt(jwt -> jwt.jwtAuthenticationConverter(jwtAuthenticationConverter())));

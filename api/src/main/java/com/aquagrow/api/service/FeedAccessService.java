@@ -22,6 +22,9 @@ import com.aquagrow.api.warehouse.WarehouseCalls;
 import com.aquagrow.api.warehouse.WarehouseProperties;
 import jakarta.persistence.EntityManagerFactory;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.security.oauth2.jwt.Jwt;
+import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.security.core.Authentication;
 import org.springframework.context.event.EventListener;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
@@ -93,15 +96,16 @@ public class FeedAccessService {
      */
     public FeedAccessOverview overview(String batchId) {
         if (!properties.isConfigured()) {
-            return new FeedAccessOverview(false, false, null, false, false, List.of(), List.of());
+            return new FeedAccessOverview(false, false, null, false, false, List.of(), List.of(), null);
         }
         WarehouseCalls.requireNoOpenSession(entityManagerFactory);
         String tenantId = requireTenant();
         CompanyFeedStatusService.Status status = companyStatus.current();
-        boolean enrolled = status.status() != null && !CompanyFeedStatusService.NOT_ENROLLED.equals(status.status());
+        // A company that has only asked, or was rejected, is not enrolled
+        boolean enrolled = status.mayRequest() || CompanyFeedStatusService.SUSPENDED.equals(status.status());
         if (!status.reachable() || !enrolled) {
             return new FeedAccessOverview(true, status.reachable(), status.status(), enrolled, status.switchedOn(),
-                    List.of(), List.of());
+                    List.of(), List.of(), loginCompanyName());
         }
         List<WarehouseApi.Availability> availability;
         List<WarehouseApi.Access> accesses;
@@ -121,14 +125,37 @@ public class FeedAccessService {
                     .toList();
         } catch (WarehouseUnavailableException e) {
             return new FeedAccessOverview(true, false, status.status(), true, status.switchedOn(), List.of(),
-                    List.of());
+                    List.of(), loginCompanyName());
         }
         Map<String, FeedAccessLink> held = accesses.isEmpty() ? Map.of()
                 : links.findByTenantIdAndAccessIdIn(tenantId, accesses.stream().map(WarehouseApi.Access::id)
                         .toList()).stream()
                 .collect(Collectors.toMap(FeedAccessLink::getAccessId, Function.identity(), (a, b) -> a));
         return new FeedAccessOverview(true, true, status.status(), true, status.switchedOn(), availability,
-                accesses.stream().map(access -> view(access, held.get(access.id()))).toList());
+                accesses.stream().map(access -> view(access, held.get(access.id()))).toList(), loginCompanyName());
+    }
+
+    /** Asks the warehouse to enrol the signed-in user's company, and answers where the company now stands. */
+    public FeedAccessOverview requestEnrolment(String name) {
+        if (!properties.isConfigured()) {
+            throw new BusinessException("The feed warehouse is not set up");
+        }
+        WarehouseCalls.requireNoOpenSession(entityManagerFactory);
+        requireTenant();
+        companyStatus.remember(warehouse.requestEnrolment(name.trim()));
+        return overview(null);
+    }
+
+    /** The company's name as the login states it, or null. A branch's company is its parent. */
+    private static String loginCompanyName() {
+        Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
+        if (authentication == null || !(authentication.getPrincipal() instanceof Jwt jwt)) {
+            return null;
+        }
+        String claim = StringUtils.hasText(jwt.getClaimAsString("parent_tenant_id"))
+                ? "parent_tenant_name" : "tenant_name";
+        String name = jwt.getClaimAsString(claim);
+        return StringUtils.hasText(name) ? name : null;
     }
 
     // ---- Asking ----

@@ -16,6 +16,10 @@ public final class WarehouseApi {
     public record Me(String status) {
     }
 
+    /** {@code POST /api/enrolment}: the company asks to enrol under this name. */
+    public record EnrolmentRequest(String name) {
+    }
+
     /** What the company may draw of one feed type. */
     public record Availability(String feedType, BigDecimal availableKg) {
     }
