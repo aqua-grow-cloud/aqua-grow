@@ -24,6 +24,5 @@ jobs:
       tag: ${{ inputs.tag }}
       services: ${{ inputs.services }}
       source_sha: ${{ github.sha }}
-      allow_downgrade: true   # an older tag is deliberate here
     secrets:
       CONFIG_REPO_TOKEN: ${{ secrets.CONFIG_REPO_TOKEN }}
