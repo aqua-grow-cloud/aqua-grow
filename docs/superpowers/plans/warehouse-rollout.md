@@ -65,10 +65,11 @@ The warehouse shares `api`'s PostgreSQL database and keeps its tables in the sch
 owns. Its Liquibase bookkeeping is in `public`, as `warehouse_databasechangelog` and `warehouse_databasechangeloglock`.
 
 Before the warehouse first starts, run `scripts/warehouse-db-user.sql` as `api`'s database user (the owner of the
-database and of `api`'s tables, with `CREATEROLE`; a superuser works too):
+database and of `api`'s tables, with `CREATEROLE`; a superuser works too). `$API_DATABASE_URL` is a libpq
+connection URI for that user, for example `postgresql://<api user>:<password>@<host>:5432/<database>`:
 
 ```bash
-psql "$DATABASE_URL" -v warehouse_password=<from the secret> -f scripts/warehouse-db-user.sql
+psql "$API_DATABASE_URL" -v warehouse_password=<from the secret> -f scripts/warehouse-db-user.sql
 ```
 
 It runs, in one transaction:
@@ -83,9 +84,8 @@ GRANT SELECT ON public.suppliers, public.supplier_feed_types, public.feed_orders
     TO aquagrow_warehouse;                                       -- only for the copy in step 3
 ```
 
-`WarehouseDatabaseUserTest` checks this on PostgreSQL 15 with a database owner that is not a superuser: the
-warehouse's changelog and the copy run as `aquagrow_warehouse`, and fail without the membership or the database
-grant. The warehouse never changes `api`'s tables; it may only read the four the copy needs. After the copy you may
+`WarehouseDatabaseUserTest` checks this on PostgreSQL 15 with a database owner that is not a superuser: after the
+script, the warehouse's changelog and the copy both run as `aquagrow_warehouse`. The warehouse never changes `api`'s tables; it may only read the four the copy needs. After the copy you may
 take that back:
 
 ```sql
@@ -146,7 +146,10 @@ and orders only in the warehouse, and no longer in Aqua Grow.
 
    The account with the operator's records is the one to pass as `operator`. It should be the same value as
    `WAREHOUSE_OPERATOR_TENANT_ID`, which the warehouse stamps on everything it creates; if not, settle that first.
-2. Run the copy, after the warehouse has started once (its changelog creates the tables), as `aquagrow_warehouse`:
+2. Run the copy, after the warehouse has started once (its changelog creates the tables), as `aquagrow_warehouse`.
+   `$WAREHOUSE_DATABASE_URL` is a libpq connection URI for that user, the same database and password as the
+   warehouse's `SPRING_DATASOURCE_*` settings, for example
+   `postgresql://aquagrow_warehouse:<password>@<host>:5432/<database>`:
 
    ```bash
    psql "$WAREHOUSE_DATABASE_URL" -v operator=<tenant id> -f scripts/warehouse-copy.sql
@@ -207,13 +210,26 @@ so keep these up:
   that each of those feed types has stock in the warehouse and a selling price.
 - **New batches.** A batch stocked after switch-on has no access. A farm user requests it in Aqua Grow (the batch's
   feed access) and the operator approves it in the warehouse UI before the batch's first feeding.
-- **Renewals.** Access ends after its last valid date. Before then, the farm requests access again for the batch and
-  the operator approves it, so feeding does not stop. Watch the validity dates in the warehouse UI, Access.
+- **Renewals and changes.** A batch can have only one open access: while its approved access is unexpired, the
+  warehouse refuses a new request ("This batch already has an open request for feed") and Aqua Grow does not offer
+  the button. As soon as a new request is made, `api` draws for the batch only through it, so the batch cannot log
+  feed again until the operator approves it, and only for dates the new access covers. There are two ways:
+  - *After it ends.* The day after the last valid date (in `WAREHOUSE_TIME_ZONE`) the access counts as expired and
+    the farm can request again. Log every feeding up to the last valid date first. The operator approves the new
+    request before that day's feeding is logged; until then the farm's feed logs are refused.
+  - *Before it ends, or to add a feed type or raise the daily maximum.* An approved access cannot be changed. The
+    operator revokes it in the warehouse UI (Access), the farm requests access again with what it needs, and the
+    operator approves. The batch cannot draw between the revoke and the approval, so do it when no feeding is
+    being logged, with all feedings up to then already logged.
+
+  Watch the validity dates in the warehouse UI, Access, and plan each renewal with the farm.
 - **Stock.** A feed type that runs out, or has no selling price, cannot be drawn. Keep thresholds set so low stock
   shows in time, and price every new feed type before farms use it.
 - **Warehouse outage.** While the warehouse is down, switched-on companies cannot log feed. For a short outage, let
-  the farms log the missed feedings afterwards with their real dates: a past date is accepted when it lies within
-  the batch's access validity. For a longer one, suspend the switched-on companies so they can keep logging: a
+  the farms log the missed feedings afterwards with their real dates. A past date is accepted only when it lies
+  within the batch's access validity and that access is still unexpired on the day of logging (its last valid date
+  is that day or later) and has not been replaced by a new request; otherwise those feedings cannot be logged
+  through the warehouse. For a longer one, suspend the switched-on companies so they can keep logging: a
   suspend reaches `api` only through the warehouse, so do it before planned maintenance, or as soon as the warehouse
   is back from an unexpected stop; it takes effect within 60 seconds. While suspended, their new logs come off their
   own stock in Aqua Grow, not the warehouse's, so afterwards settle that feed between the warehouse and the company
