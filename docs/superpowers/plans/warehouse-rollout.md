@@ -78,7 +78,7 @@ CREATE ROLE aquagrow_warehouse LOGIN PASSWORD '<warehouse_password>';
 GRANT aquagrow_warehouse TO CURRENT_USER;          -- PostgreSQL 15: only a member may give a role a schema
 CREATE SCHEMA warehouse AUTHORIZATION aquagrow_warehouse;
 GRANT CREATE ON DATABASE <this database> TO aquagrow_warehouse;  -- its changelog's CREATE SCHEMA IF NOT EXISTS needs it
-GRANT CREATE ON SCHEMA public TO aquagrow_warehouse;             -- only for its two Liquibase tables
+GRANT USAGE, CREATE ON SCHEMA public TO aquagrow_warehouse;      -- only for its two Liquibase tables
 GRANT SELECT ON public.suppliers, public.supplier_feed_types, public.feed_orders, public.feed_stock
     TO aquagrow_warehouse;                                       -- only for the copy in step 3
 ```
