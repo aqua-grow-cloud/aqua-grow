@@ -21,7 +21,7 @@ import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
 @Configuration(proxyBeanMethods = false)
 public class LocalFeedStockGuardConfig {
 
-    static final String REFUSAL = "Your company's feed stock, orders and suppliers are kept by the feed warehouse";
+    static final String REFUSAL = "Your company's feed stock and orders are kept by the feed warehouse";
 
     @Bean
     public WebMvcConfigurer localFeedStockGuardConfigurer(ObjectProvider<CompanyFeedStatusService> companyStatus) {

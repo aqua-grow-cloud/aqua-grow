@@ -320,7 +320,8 @@ class FeedAccessServiceTest {
 
         long started = System.nanoTime();
         assertThatThrownBy(() -> service.tokenFor(batchId)).isInstanceOf(BusinessException.class)
-                .hasMessageContaining("still being collected");
+                .hasMessageContaining("still being collected")
+                .matches(e -> ((BusinessException) e).isRetryable());
 
         assertThat(Duration.ofNanos(System.nanoTime() - started)).isLessThan(Duration.ofSeconds(5));
         verify(warehouse, never()).collectToken(anyString());

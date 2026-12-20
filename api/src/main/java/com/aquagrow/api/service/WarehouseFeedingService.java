@@ -3,6 +3,7 @@ package com.aquagrow.api.service;
 import com.aquagrow.api.dto.BulkFeedLogRequest;
 import com.aquagrow.api.dto.BulkFeedLogResponse;
 import com.aquagrow.api.exception.BusinessException;
+import com.aquagrow.api.exception.RetryableException;
 import com.aquagrow.api.exception.WarehouseRefusalException;
 import com.aquagrow.api.exception.WarehouseUnavailableException;
 import com.aquagrow.api.model.FeedDraw;
@@ -570,7 +571,7 @@ public class WarehouseFeedingService {
         } catch (RuntimeException e) {
             log.error("Feed drawn under warehouse key of draw {} could not be recorded; recovery will give it back",
                     drawId, e);
-            throw new BusinessException(SAVE_FAILED);
+            throw new RetryableException(SAVE_FAILED);
         }
     }
 
@@ -773,7 +774,7 @@ public class WarehouseFeedingService {
                 for (int i = 0; i < gives.size(); i++) {
                     if (addReturn(change, gives.get(i).link().getIssueId(), gives.get(i).kg(),
                             change.getCreatedAt().plus(i, ChronoUnit.MICROS)) == null) {
-                        throw new BusinessException(CHANGING);
+                        throw new RetryableException(CHANGING);
                     }
                 }
                 return change;
@@ -877,7 +878,7 @@ public class WarehouseFeedingService {
             }
             throw refused;
         } catch (WarehouseUnavailableException unavailable) {
-            throw new BusinessException(RETURN_PENDING, unavailable);
+            throw new RetryableException(RETURN_PENDING, unavailable);
         }
         String queued = returnDone(give);
         if (queued != null) {
@@ -1158,7 +1159,10 @@ public class WarehouseFeedingService {
                 .flatMap(Optional::stream)
                 .min(Comparator.naturalOrder());
         if (oldest.isPresent()) {
-            throw new BusinessException(oldest.get().isBefore(Instant.now().minus(KEY_LIFETIME)) ? OPERATOR : CHANGING);
+            if (oldest.get().isBefore(Instant.now().minus(KEY_LIFETIME))) {
+                throw new BusinessException(OPERATOR);
+            }
+            throw new RetryableException(CHANGING);
         }
     }
 

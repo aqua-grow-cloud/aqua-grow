@@ -34,7 +34,7 @@ async function mountApp(path = '/') {
 const answer = (switchedOn: boolean, enrolled = true) =>
   http.get.mockResolvedValue({ data: { enrolled, switchedOn, availability: [], accesses: [] } })
 
-const PAGES = ['Feed Stock', 'Feed Orders', 'Suppliers', 'INVENTORY']
+const PAGES = ['Feed Stock', 'Feed Orders']
 
 describe('App navigation', () => {
   beforeEach(() => {
@@ -49,19 +49,28 @@ describe('App navigation', () => {
   ])('keeps the inventory pages when feed access is %s', async (_, arrange) => {
     arrange()
     const wrapper = await mountApp('/feed-stock')
-    for (const page of PAGES) expect(wrapper.text()).toContain(page)
+    for (const page of [...PAGES, 'Suppliers', 'INVENTORY']) expect(wrapper.text()).toContain(page)
     expect(replace).not.toHaveBeenCalled()
   })
 
-  it('hides the inventory pages once switched on', async () => {
+  it('hides stock and orders, but not suppliers, once switched on', async () => {
     answer(true)
     const wrapper = await mountApp()
     for (const page of PAGES) expect(wrapper.text()).not.toContain(page)
+    // Suppliers are also the fish seed vendors
+    expect(wrapper.text()).toContain('Suppliers')
+    expect(wrapper.text()).toContain('INVENTORY')
     expect(wrapper.text()).toContain('Batches')
     expect(replace).not.toHaveBeenCalled()
   })
 
-  it.each(['/feed-stock', '/feed-orders', '/suppliers'])('leaves %s once switched on', async (path) => {
+  it('stays on suppliers once switched on', async () => {
+    answer(true)
+    await mountApp('/suppliers')
+    expect(replace).not.toHaveBeenCalled()
+  })
+
+  it.each(['/feed-stock', '/feed-orders'])('leaves %s once switched on', async (path) => {
     answer(true)
     await mountApp(path)
     expect(replace).toHaveBeenCalledWith('/')

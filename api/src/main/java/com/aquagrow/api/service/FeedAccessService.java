@@ -4,6 +4,7 @@ import com.aquagrow.api.dto.FeedAccessOverview;
 import com.aquagrow.api.dto.FeedAccessRequest;
 import com.aquagrow.api.dto.FeedAccessView;
 import com.aquagrow.api.exception.BusinessException;
+import com.aquagrow.api.exception.RetryableException;
 import com.aquagrow.api.exception.WarehouseRefusalException;
 import com.aquagrow.api.exception.WarehouseUnavailableException;
 import com.aquagrow.api.model.Batch;
@@ -372,7 +373,7 @@ public class FeedAccessService {
                 }
             }
             if (Instant.now().isAfter(giveUpAt)) {
-                throw new BusinessException("The feed token is still being collected. Try again.");
+                throw new RetryableException("The feed token is still being collected. Try again.");
             }
             pause();
         }
@@ -383,7 +384,7 @@ public class FeedAccessService {
             Thread.sleep(TOKEN_POLL.toMillis());
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
-            throw new BusinessException("Interrupted while waiting for the feed token");
+            throw new RetryableException("Interrupted while waiting for the feed token");
         }
     }
 

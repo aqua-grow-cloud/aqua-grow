@@ -140,6 +140,19 @@ describe('FeedLogForm', () => {
     expect(third).not.toBe(first)
   })
 
+  it('keeps the key when the api says the same request may still get through', async () => {
+    http.post.mockRejectedValue({
+      response: { status: 400, data: { type: 'BUSINESS_ERROR', code: 'RETRYABLE', message: 'Not now' } },
+    })
+    const wrapper = await mountForm()
+    await amount(wrapper, '80')
+    await submit(wrapper)
+    await submit(wrapper)
+
+    expect(wrapper.text()).toContain('Not now')
+    expect(keyOf(http.post.mock.calls[1]!)).toBe(keyOf(http.post.mock.calls[0]!))
+  })
+
   it('edits under a key, showing a refusal in the dialog', async () => {
     http.put.mockRejectedValueOnce(refusal('This access was revoked')).mockResolvedValue({ data: {} })
     const wrapper = await mountForm()

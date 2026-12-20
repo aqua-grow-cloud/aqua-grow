@@ -1,5 +1,6 @@
 package com.aquagrow.api.dto;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Data;
@@ -15,6 +16,12 @@ public class ErrorResponse {
     private String message;
     private ErrorType type;
     private Map<String, String> fieldErrors;
+    /** {@link #RETRYABLE}, or absent. */
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    private String code;
+
+    /** Not refused: the same request, under the same Idempotency-Key, may still get through. */
+    public static final String RETRYABLE = "RETRYABLE";
 
     public enum ErrorType {
         VALIDATION_ERROR,

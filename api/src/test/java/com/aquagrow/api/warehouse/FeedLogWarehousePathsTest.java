@@ -173,17 +173,14 @@ class FeedLogWarehousePathsTest {
     }
 
     @Test
-    void localStockOrdersAndSuppliersAreRefusedOnceSwitchedOn() throws Exception {
+    void localStockAndOrdersAreRefusedOnceSwitchedOn() throws Exception {
         switchedOn(true);
 
         mockMvc.perform(signedIn(post("/api/feed-stock")).contentType(MediaType.APPLICATION_JSON)
                         .content(NEW_STOCK))
                 .andExpect(status().isBadRequest())
-                .andExpect(jsonPath("$.message", is("Your company's feed stock, orders and suppliers are kept by "
-                        + "the feed warehouse")));
-        mockMvc.perform(signedIn(post("/api/suppliers")).contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"name\":\"Acme\"}"))
-                .andExpect(status().isBadRequest());
+                .andExpect(jsonPath("$.message", is("Your company's feed stock and orders are kept by the "
+                        + "feed warehouse")));
         mockMvc.perform(signedIn(delete("/api/feed-orders/x")))
                 .andExpect(status().isBadRequest());
         // Reading stays as it was
@@ -191,6 +188,23 @@ class FeedLogWarehousePathsTest {
 
         assertThat(connectionsDuringCalls).isNotEmpty().containsOnly(0);
         assertThat(feedStocks.findAll()).extracting(FeedStock::getFeedType).containsOnly(FEED);
+    }
+
+    /** Suppliers are also the farm's fish seed vendors, so the warehouse does not take them over. */
+    @Test
+    void suppliersAreStillWrittenOnceSwitchedOn() throws Exception {
+        switchedOn(true);
+
+        String body = mockMvc.perform(signedIn(post("/api/suppliers")).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"id\":\"supplier-1\",\"name\":\"Acme\"}"))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        String id = com.jayway.jsonpath.JsonPath.read(body, "$.id");
+        mockMvc.perform(signedIn(put("/api/suppliers/" + id)).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"name\":\"Acme Seeds\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.name", is("Acme Seeds")));
+        mockMvc.perform(signedIn(delete("/api/suppliers/" + id))).andExpect(status().isOk());
     }
 
     @Test

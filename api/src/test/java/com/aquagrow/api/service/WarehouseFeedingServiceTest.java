@@ -233,7 +233,8 @@ class WarehouseFeedingServiceTest {
         refuseFeedLogInserts();
 
         assertThatThrownBy(() -> feedService.createFeedLog(feeding(40), "k-1"))
-                .hasMessage(WarehouseFeedingService.SAVE_FAILED);
+                .hasMessage(WarehouseFeedingService.SAVE_FAILED)
+                .matches(WarehouseFeedingServiceTest::retryable);
 
         jdbcTemplate.execute("DROP TRIGGER refuse_feed_logs ON feed_logs");
         assertThat(feedLogs.findAll()).isEmpty();
@@ -309,7 +310,8 @@ class WarehouseFeedingServiceTest {
         age(onlyDraw(), 6);
 
         assertThatThrownBy(() -> feedService.createFeedLog(feeding(40), "k-1"))
-                .hasMessage(WarehouseFeedingService.BEING_UNDONE);
+                .hasMessage(WarehouseFeedingService.BEING_UNDONE)
+                .matches(WarehouseFeedingServiceTest::isFinal);
         verify(warehouse, times(1)).draw(anyString(), anyString(), anyString());
     }
 
@@ -434,7 +436,8 @@ class WarehouseFeedingServiceTest {
                 new BigDecimal("4.000"), BigDecimal.ONE)))).when(warehouse).draw(anyString(), anyString(), anyString());
 
         assertThatThrownBy(() -> feedService.createFeedLog(feeding(40), "k-1"))
-                .hasMessage(WarehouseFeedingService.SAVE_FAILED);
+                .hasMessage(WarehouseFeedingService.SAVE_FAILED)
+                .matches(WarehouseFeedingServiceTest::retryable);
 
         assertThat(feedLogs.findAll()).isEmpty();
         assertThat(onlyDraw().getState()).isEqualTo(FeedDraw.DrawState.PENDING);
@@ -585,11 +588,13 @@ class WarehouseFeedingServiceTest {
         when(warehouse.returnFeed(anyString(), anyString(), any())).thenThrow(new WarehouseUnavailableException());
 
         assertThatThrownBy(() -> feedService.deleteFeedLog(log.getId(), "k-2"))
-                .hasMessage(WarehouseFeedingService.RETURN_PENDING);
+                .hasMessage(WarehouseFeedingService.RETURN_PENDING)
+                .matches(WarehouseFeedingServiceTest::retryable);
         assertThat(feedLogs.findById(log.getId())).isPresent();
         // Another change of the log waits until this one is finished
         assertThatThrownBy(() -> feedService.updateFeedLog(log.getId(), edit(log, DAY, FEED, 30.0), "k-3"))
-                .hasMessage(WarehouseFeedingService.CHANGING);
+                .hasMessage(WarehouseFeedingService.CHANGING)
+                .matches(WarehouseFeedingServiceTest::retryable);
 
         FeedReturn pending = returns.findAll().get(0);
         jdbcTemplate.update("UPDATE feed_returns SET created_at = now() - interval '6 minutes'");
@@ -725,7 +730,8 @@ class WarehouseFeedingServiceTest {
         String id = logWithIssues("i-a", "10", "i-b", "12.5", "i-c", "40");
         doThrow(new WarehouseUnavailableException()).when(warehouse).returnFeed(anyString(), anyString(), any());
         assertThatThrownBy(() -> feedService.deleteFeedLog(id, "k-1"))
-                .hasMessage(WarehouseFeedingService.RETURN_PENDING);
+                .hasMessage(WarehouseFeedingService.RETURN_PENDING)
+                .matches(WarehouseFeedingServiceTest::retryable);
         jdbcTemplate.update("UPDATE feed_returns SET created_at = now() - interval '6 minutes'");
         AtomicInteger aAnswered = new AtomicInteger();
         doAnswer(call -> {
@@ -785,7 +791,8 @@ class WarehouseFeedingServiceTest {
         String id = logWithIssues("i-a", "10", "i-b", "12.5", "i-c", "40");
         doThrow(new WarehouseUnavailableException()).when(warehouse).returnFeed(anyString(), anyString(), any());
         assertThatThrownBy(() -> feedService.deleteFeedLog(id, "k-1"))
-                .hasMessage(WarehouseFeedingService.RETURN_PENDING);
+                .hasMessage(WarehouseFeedingService.RETURN_PENDING)
+                .matches(WarehouseFeedingServiceTest::retryable);
         jdbcTemplate.update("UPDATE feed_returns SET created_at = created_at - interval '6 minutes'");
         doThrow(new WarehouseRefusalException(400, "Only 2 kg of this issue can be returned"))
                 .when(warehouse).returnFeed(anyString(), anyString(), any());
@@ -823,7 +830,8 @@ class WarehouseFeedingServiceTest {
         String id = logWithIssues("i-a", "10", "i-b", "12.5", "i-c", "40");
         doThrow(new WarehouseUnavailableException()).when(warehouse).returnFeed(anyString(), anyString(), any());
         assertThatThrownBy(() -> feedService.deleteFeedLog(id, "k-1"))
-                .hasMessage(WarehouseFeedingService.RETURN_PENDING);
+                .hasMessage(WarehouseFeedingService.RETURN_PENDING)
+                .matches(WarehouseFeedingServiceTest::retryable);
         jdbcTemplate.update("UPDATE feed_returns SET created_at = created_at - interval '6 minutes'");
         doThrow(new WarehouseUnavailableException())
                 .when(warehouse).systemReturn(anyString(), anyString(), anyString(), any());
@@ -1023,7 +1031,8 @@ class WarehouseFeedingServiceTest {
         FeedLog log = logOwingFeed();
         doThrow(new WarehouseUnavailableException()).when(warehouse).returnFeed(anyString(), anyString(), any());
         assertThatThrownBy(() -> feedService.deleteFeedLog(log.getId(), "k-5"))
-                .hasMessage(WarehouseFeedingService.RETURN_PENDING);
+                .hasMessage(WarehouseFeedingService.RETURN_PENDING)
+                .matches(WarehouseFeedingServiceTest::retryable);
         jdbcTemplate.update("UPDATE feed_returns SET created_at = created_at - interval '6 minutes' "
                 + "WHERE state = 'PENDING'");
         doAnswer(call -> new WarehouseApi.ReturnResult(call.getArgument(2), call.getArgument(3), BigDecimal.ZERO))
@@ -1291,5 +1300,13 @@ class WarehouseFeedingServiceTest {
         if (parent != null) {
             TenantContext.setParentTenantId(parent);
         }
+    }
+
+    private static boolean retryable(Throwable error) {
+        return error instanceof BusinessException refusal && refusal.isRetryable();
+    }
+
+    private static boolean isFinal(Throwable error) {
+        return !retryable(error);
     }
 }

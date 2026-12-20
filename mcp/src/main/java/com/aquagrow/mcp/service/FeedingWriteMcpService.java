@@ -26,6 +26,7 @@ import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.Optional;
 
 /**
  * Feeding writes behind a preview, then explicit confirmation.
@@ -323,20 +324,23 @@ public class FeedingWriteMcpService {
         if (!access.reachable()) {
             return "The feed warehouse cannot be reached. Try again in a few minutes.";
         }
-        if (access.accesses().stream().anyMatch(a -> batch.id().equals(a.batchId()) && a.canFeed())) {
+        if (newestAccess(access, batch.id()).filter(FeedAccessOverview.Access::canFeed).isPresent()) {
             return null;
         }
         return "This farm feeds from the feed warehouse, and batch " + batch.name() + " has no approved feed access. "
                 + "Request it on the batch's page in Aqua Grow and wait for the warehouse to approve it.";
     }
 
+    /** The batch's latest answered request, the only one the API draws under. The overview lists newest first. */
+    private static Optional<FeedAccessOverview.Access> newestAccess(FeedAccessOverview access, String batchId) {
+        return access.accesses().stream().filter(a -> batchId.equals(a.batchId())).findFirst();
+    }
+
     /** What is available, plus what the batch is approved for, so that a type with none left is still recognised. */
     private static List<String> warehouseFeedTypes(FeedAccessOverview access, String batchId) {
         List<String> types = new ArrayList<>(access.availability().stream()
                 .map(FeedAccessOverview.Availability::feedType).toList());
-        access.accesses().stream()
-                .filter(a -> batchId.equals(a.batchId()) && a.canFeed() && a.feedTypes() != null)
-                .flatMap(a -> a.feedTypes().stream())
+        newestAccess(access, batchId).map(FeedAccessOverview.Access::feedTypes).orElseGet(List::of).stream()
                 .filter(type -> types.stream().noneMatch(type::equalsIgnoreCase))
                 .forEach(types::add);
         return types;

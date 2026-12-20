@@ -15,4 +15,9 @@ public class WarehouseUnavailableException extends BusinessException {
     public WarehouseUnavailableException(Throwable cause) {
         super(MESSAGE, cause);
     }
+
+    @Override
+    public boolean isRetryable() {
+        return true;
+    }
 }

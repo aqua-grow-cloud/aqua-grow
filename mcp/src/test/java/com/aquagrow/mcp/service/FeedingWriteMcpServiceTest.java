@@ -504,6 +504,22 @@ class FeedingWriteMcpServiceTest {
     }
 
     @Test
+    void preview_judgesOnlyTheNewestAccessOfTheBatch_asTheApiDrawsUnderIt() {
+        // The overview lists the newest first
+        givenWarehouse(true, 6000.0, access("PENDING", false, false), access("APPROVED", false, false));
+
+        FeedingPreview p = previewExample();
+
+        assertThat(p.status()).isEqualTo("BLOCKED");
+        assertThat(p.previewToken()).isNull();
+
+        givenWarehouse(true, 6000.0, new Access("another-batch", List.of(FEED), "REVOKED", false, false),
+                access("APPROVED", false, false), access("REVOKED", false, false));
+
+        assertThat(previewExample().status()).isEqualTo("READY_TO_CONFIRM");
+    }
+
+    @Test
     void preview_switchedOnWithTheWarehouseDown_isBlockedAndSaysSo() {
         givenWarehouse(false, 0);
 

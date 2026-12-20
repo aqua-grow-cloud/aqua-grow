@@ -24,4 +24,9 @@ public class WarehouseRefusalException extends BusinessException {
     public boolean isDecision() {
         return status == 400 || status == 422;
     }
+
+    @Override
+    public boolean isRetryable() {
+        return !isDecision();
+    }
 }
