@@ -64,19 +64,9 @@ const router = createRouter({
             component: () => import('../features/settings/SettingsPage.vue')
         },
         {
-            path: '/suppliers',
-            name: 'suppliers',
-            component: () => import('../features/inventory/SuppliersPage.vue')
-        },
-        {
-            path: '/feed-stock',
-            name: 'feed-stock',
-            component: () => import('../features/inventory/FeedStockPage.vue')
-        },
-        {
-            path: '/feed-orders',
-            name: 'feed-orders',
-            component: () => import('../features/inventory/FeedOrdersPage.vue')
+            // Bookmarks of the removed inventory pages
+            path: '/:removed(suppliers|feed-stock|feed-orders)',
+            redirect: '/'
         }
     ]
 })

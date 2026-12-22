@@ -200,7 +200,7 @@
         Are you sure? The <strong>{{ logToDelete?.amount }} kg</strong> of
         <strong>{{ logToDelete?.feedType }}</strong> logged on
         <strong>{{ logToDelete?.date }}</strong>
-        {{ switchedOn ? 'will be returned to the feed warehouse.' : 'will be restored to inventory.' }}
+        will be returned to the feed warehouse.
         <v-alert v-if="deleteRefusal" type="error" variant="tonal" density="compact" class="mt-4">
           {{ deleteRefusal }}
         </v-alert>
@@ -219,7 +219,6 @@ import {computed, ref, watch} from 'vue';
 import {useBatches} from '../../batches/composables/useBatches';
 import {usePonds} from '../../ponds/composables/usePonds';
 import {feedLogService} from '../api/feedLogService';
-import {feedStockService} from '../../inventory/api/feedStockService';
 import {fishTypeService} from '../../settings/api/fishTypeService';
 import type {Batch, FeedLog} from '@/api/generated/model';
 import {useApiAction} from '@/composables/useApiAction.ts';
@@ -230,18 +229,14 @@ import {useFeedAccess} from '../../batches/api/feedAccess';
 const { batches, getBatchById } = useBatches();
 const { getPondById } = usePonds();
 const { data: feedLogs } = feedLogService.useGetAll();
-const { data: feedStock } = feedStockService.useGetAll();
 const { data: fishTypes } = fishTypeService.useGetAll();
 const { enrolled, switchedOn, reachable, availability } = useFeedAccess();
 const logFeedMutation = feedLogService.useLog();
 const updateMutation = feedLogService.useUpdate();
 const deleteMutation = feedLogService.useDelete();
 
-// A switched-on company draws from the warehouse, so its own stock no longer says what can be fed
-const inventoryItems = computed(() => {
-  if (switchedOn.value) return availability.value.map(a => a.feedType);
-  return feedStock.value?.map(s => s.feedType).filter((type): type is string => !!type) || [];
-});
+// A company draws its feed from the warehouse
+const inventoryItems = computed(() => availability.value.map(a => a.feedType));
 
 const latestActiveBatchId = computed(() => {
   const active = batches.value?.filter((b: Batch) => b.status === 'Active') || [];
@@ -289,11 +284,6 @@ const form = ref({ ...defaultForm });
 watch(latestActiveBatchId, (id) => {
   if (id && !form.value.batchId) form.value.batchId = id;
 }, { immediate: true });
-
-// The options change from local stock to the warehouse's once feed access is known
-watch(switchedOn, (on) => {
-  if (on && !inventoryItems.value.includes(form.value.feedType)) form.value.feedType = defaultFeedType.value ?? '';
-});
 
 // Auto-select feed type when there is only one option
 watch(defaultFeedType, (ft) => {

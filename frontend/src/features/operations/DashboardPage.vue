@@ -214,7 +214,6 @@ import {usePonds} from '../ponds/composables/usePonds';
 import {useBatches} from '../batches/composables/useBatches';
 import {feedLogService} from './api/feedLogService';
 import {harvestLogService} from '../harvesting/api/harvestLogService';
-import {feedStockService} from '../inventory/api/feedStockService';
 import {fishTypeService} from '../settings/api/fishTypeService';
 import {expenditureService} from '../finance/api/expenditureService';
 import {getGetSampleLogsByBatchQueryOptions} from '@/api/generated/sample-log-controller/sample-log-controller.ts';
@@ -237,7 +236,6 @@ const store = useAquaStore();
 const { ponds } = usePonds();
 const { batches } = useBatches();
 const { data: feedLogs } = feedLogService.useGetAll();
-const { data: lowStockItems } = feedStockService.useGetLowStock();
 const { data: harvestLogs } = harvestLogService.useGetAll();
 const { data: fishTypes } = fishTypeService.useGetAll();
 
@@ -246,10 +244,6 @@ const { data: expendituresData, isLoading: expendituresLoading } = expenditureSe
 const expenditures = computed<Expenditure[]>(() => (expendituresData.value as Expenditure[]) || []);
 
 const referenceDate = ref(new Date().toISOString().substr(0, 10));
-
-const lowStockCount = computed(() => {
-    return lowStockItems.value?.length || 0;
-});
 
 const activePondsCount = computed(() => {
   return ponds.value?.filter((p: Pond) => p.status === 'Active').length || 0;
