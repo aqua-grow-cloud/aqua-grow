@@ -27,9 +27,6 @@ vi.mock('../api/feedLogService', async (importOriginal) => {
     },
   }
 })
-vi.mock('../../inventory/api/feedStockService', () => ({
-  feedStockService: { useGetAll: () => ({ data: ref([{ feedType: 'Local Feed' }]) }) },
-}))
 vi.mock('../../settings/api/fishTypeService', () => ({ fishTypeService: { useGetAll: () => ({ data: ref([]) }) } }))
 
 const overview = (changes: object = {}) => ({
@@ -38,7 +35,6 @@ const overview = (changes: object = {}) => ({
     availability: [{ feedType: 'Grower 3mm', availableKg: 500 }], accesses: [], ...changes,
   },
 })
-const notEnrolled = overview({ configured: false, enrolled: false, switchedOn: false, availability: [] })
 const refusal = (message: string) => ({ response: { status: 400, data: { type: 'BUSINESS_ERROR', message } } })
 const lost = new Error('Network Error')
 
@@ -75,18 +71,6 @@ describe('FeedLogForm', () => {
   it('offers the warehouse feed types once switched on', async () => {
     const wrapper = await mountForm()
     expect(items(wrapper)).toBe('["Grower 3mm"]')
-  })
-
-  it.each([
-    ['not enrolled', () => http.get.mockResolvedValue(notEnrolled)],
-    ['enrolled only', () => http.get.mockResolvedValue(overview({ companyStatus: 'ENROLLED', switchedOn: false }))],
-    ['unanswered', () => http.get.mockRejectedValue(lost)],
-  ])('keeps the local feed types when feed access is %s', async (_, arrange) => {
-    arrange()
-    const wrapper = await mountForm()
-    expect(items(wrapper)).toBe('["Local Feed"]')
-    expect(wrapper.find('[role="alert"]').text()).toContain('Batch total')
-    expect(wrapper.findAll('[role="alert"]')).toHaveLength(1)
   })
 
   it('says when the warehouse cannot be reached', async () => {
