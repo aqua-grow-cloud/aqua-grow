@@ -105,16 +105,13 @@
             </v-col>
 
             <v-col cols="12">
-              <v-select
-                v-model="form.vendor"
-                :items="supplierOptions"
-                item-title="name"
-                item-value="id"
-                label="Vendor / Supplier"
+              <v-text-field
+                v-model.trim="form.vendor"
+                label="Seller"
                 variant="outlined"
                 density="compact"
                 clearable
-              ></v-select>
+              ></v-text-field>
             </v-col>
           </v-row>
         </v-container>
@@ -135,14 +132,13 @@
 
 <script setup lang="ts">
 import { ref, computed } from 'vue';
-import type { Batch, Pond, Supplier, FishSeed } from '../../../api/generated/model';
+import type { Batch, Pond, FishSeed } from '../../../api/generated/model';
 import { fishTypeService } from '../../settings/api/fishTypeService';
 
 const props = defineProps<{
   modelValue: boolean;
   batches: Batch[];
   ponds: Pond[];
-  suppliers?: Supplier[];
 }>();
 
 const { data: fishTypes } = fishTypeService.useGetAll();
@@ -176,8 +172,6 @@ const activeBatchOptions = computed(() => {
 });
 
 const pondOptions = computed(() => props.ponds || []);
-
-const supplierOptions = computed(() => props.suppliers || []);
 
 const isValid = computed(() => {
   return !!form.value.batchId && 
