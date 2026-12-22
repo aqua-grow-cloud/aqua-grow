@@ -176,7 +176,6 @@
       v-model="seedDialog"
       :batches="batches || []"
       :ponds="ponds || []"
-      :suppliers="suppliers || []"
       @save="handleAddSeed"
     />
 
@@ -237,7 +236,6 @@ import ExpenditureDialog from '../finance/components/ExpenditureDialog.vue';
 import PageHeader from '../../components/PageHeader.vue';
 import {useBatches} from './composables/useBatches';
 import {usePonds} from '../ponds/composables/usePonds';
-import {useSuppliers} from '../inventory/composables/useSuppliers';
 import {fishTypeService} from '../settings/api/fishTypeService';
 import {useExpenditures} from '../finance/composables/useExpenditures';
 import type {Batch as ApiBatch, Expenditure, FishSeed as ApiFishSeed} from '../../api/generated/model';
@@ -266,7 +264,6 @@ const { batches, create: createBatch, update: updateBatch, addSeed: addBatchSeed
     fishTypeId: fishTypeIdFilter.value || undefined
 })));
 const { ponds, getPondById } = usePonds();
-const { suppliers } = useSuppliers();
 const { data: fishTypes } = fishTypeService.useGetAll();
 const { create: createExpenditure } = useExpenditures();
 

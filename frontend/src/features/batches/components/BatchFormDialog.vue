@@ -130,17 +130,13 @@
               ></v-text-field>
             </v-col>
             <v-col cols="12">
-              <v-select
-                v-model="form.vendor"
-                :items="suppliers || []"
-                item-title="name"
-                item-value="name"
-                label="Vendor / Supplier"
+              <v-text-field
+                v-model.trim="form.vendor"
+                label="Seller"
                 variant="outlined"
                 density="compact"
                 clearable
-                placeholder="Select supplier..."
-              ></v-select>
+              ></v-text-field>
             </v-col>
           </v-row>
         </v-container>
@@ -162,7 +158,6 @@
 <script setup lang="ts">
 import {computed, ref, watch} from 'vue';
 import type {Batch, FishSeed, Pond} from '@/api/generated/model';
-import {supplierService} from '../../inventory/api/supplierService';
 import {fishTypeService} from '../../settings/api/fishTypeService';
 
 interface Props {
@@ -183,7 +178,6 @@ const emit = defineEmits<{
   (e: 'add-seed', payload: { batchId: string; seed: FishSeed }): void;
 }>();
 
-const { data: suppliers } = supplierService.useGetAll();
 const { data: fishTypes } = fishTypeService.useGetAll();
 
 // Filter ponds that don't have an active batch and are active themselves
