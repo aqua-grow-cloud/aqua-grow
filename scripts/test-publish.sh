@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Tests scripts/is-head-of-main.sh, and that scripts/bump-config.sh takes every service a publish builds, in both
-# layouts of the config repo. Needs kustomize.
+# Tests scripts/is-head-of-main.sh, that scripts/bump-config.sh takes every service a publish builds, in both
+# layouts of the config repo, and that scripts/changed-services.sh picks what to publish. Needs kustomize and jq.
 set -euo pipefail
 
 SCRIPTS="$(cd "$(dirname "$0")" && pwd)"
@@ -120,5 +120,48 @@ if bump warehouse; then
 else
     ok "an image with no tag to set is an error"
 fi
+
+# What to publish. The source repo's first commit is what the fixtures' image tags name.
+SRC="$TMP/src"
+git init -q -b main "$SRC"
+git -C "$SRC" config user.email test@example.com
+git -C "$SRC" config user.name test
+change() {
+    local f
+    for f in "$@"; do mkdir -p "$SRC/$(dirname "$f")"; echo x >> "$SRC/$f"; done
+    git -C "$SRC" add -A && git -C "$SRC" commit -qm change
+}
+change README.md
+DEPLOYED="$(git -C "$SRC" rev-parse --short=7 HEAD)"
+ALL_SERVICES="api mcp resource-monitor frontend warehouse warehouse-ui"
+EVERY='["api","mcp","resource-monitor","frontend","warehouse","warehouse-ui"]'
+# publishes <name> <expected JSON> <changed file>...: from the deployed commit, change the files and ask
+publishes() {
+    local name="$1" want="$2" got
+    shift 2
+    git -C "$SRC" reset -q --hard "$DEPLOYED"
+    change "$@"
+    got="$(cd "$SRC" && bash "$SCRIPTS/changed-services.sh" "$CONFIG" $ALL_SERVICES 2> "$TMP/out")" || got=error
+    if [ "$got" = "$want" ]; then ok "$name"; else echo "got: $got" >> "$TMP/out"; fail "$name"; fi
+}
+
+for layout in tagged kustomize; do
+    fixture "$layout" $ALL_SERVICES
+    find "$CONFIG" -type f -name '*.yaml' -exec sed -i.bak "s/20261001-0945/20261001-$DEPLOYED/" {} +
+    publishes "$layout: a docs change publishes nothing"        '[]' docs/a.md
+    publishes "$layout: a frontend change publishes only it"    '["frontend"]' frontend/a.ts
+    publishes "$layout: a backend change publishes only it"     '["mcp"]' mcp/A.java
+    publishes "$layout: shared build files publish every jar"   '["api","mcp","resource-monitor","warehouse"]' gradle/a.toml
+    publishes "$layout: a workflow change publishes nothing"    '[]' .github/workflows/publish.yml
+done
+# Two pushes, the first never deployed: both of their services go out
+git -C "$SRC" reset -q --hard "$DEPLOYED"
+change api/A.java
+change frontend/a.ts
+got="$(cd "$SRC" && bash "$SCRIPTS/changed-services.sh" "$CONFIG" $ALL_SERVICES 2> "$TMP/out")" || got=error
+if [ "$got" = '["api","frontend"]' ]; then ok "undeployed changes are carried forward"; else fail "undeployed changes are carried forward"; fi
+
+fixture kustomize $WITHOUT_WAREHOUSE
+publishes "a service with no deployed commit is published" "$EVERY" docs/a.md
 
 [ "$failures" = 0 ] || { echo "$failures failed"; exit 1; }

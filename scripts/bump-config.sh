@@ -27,17 +27,7 @@ set_new_tag() {
   mv "$1.new" "$1"
 }
 
-overlay_for() {
-  case "$1" in
-    api)              echo "apps/api/overlays/cloudpe/api" ;;
-    resource-monitor) echo "apps/api/overlays/cloudpe/resource-monitor" ;;
-    mcp)              echo "apps/mcp/overlays/cloudpe" ;;
-    frontend)         echo "apps/frontend/overlays/cloudpe" ;;
-    warehouse)        echo "apps/warehouse/overlays/cloudpe" ;;
-    warehouse-ui)     echo "apps/warehouse-ui/overlays/cloudpe" ;;
-    *) echo "unknown service: $1" >&2; return 1 ;;
-  esac
-}
+. "$(dirname "$0")/overlay-for.sh"
 
 for svc in "$@"; do
   overlay="$(overlay_for "$svc")"
