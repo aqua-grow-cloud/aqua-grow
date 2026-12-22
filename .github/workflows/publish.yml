@@ -1,13 +1,20 @@
-# On every push to main: run CI, build and push the images of every service, scan them, then open the cloudpe bump PR.
-# Building everything means a failed publish loses nothing: the next one carries its changes. Only a run whose commit
-# is still the head of main opens the bump PR and the release, so an older or re-run one cannot take a deploy back.
-# Run it by hand to publish the current main.
+# On every push to main: run CI, build and push the images of the services that differ from what cloudpe runs, scan
+# them, then open the cloudpe bump PR. Comparing with the deployed commit means a failed publish loses nothing: the next
+# one carries its changes. Only a run whose commit is still the head of main opens the bump PR and the release, so an
+# older or re-run one cannot take a deploy back.
+# Run it by hand to publish the current main. Tick "all" to rebuild unchanged services too: needed after changing a
+# build argument here or a repository variable such as WAREHOUSE_PUBLIC_URL, and to pick up base image fixes.
 name: Publish
 
 on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      all:
+        description: 'Publish every service, changed or not'
+        type: boolean
+        default: false
 
 concurrency:
   group: publish
@@ -30,6 +37,13 @@ jobs:
       services: ${{ steps.services.outputs.services }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0   # compares with the deployed commits
+      - uses: actions/checkout@v4
+        with:
+          repository: aqua-grow-cloud/aqua-grow-config
+          token: ${{ secrets.CONFIG_REPO_TOKEN }}
+          path: config
       - id: tag
         run: echo "tag=$(date -u +%Y%m%d)-${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
       # The warehouse UI bakes the warehouse's address in at build time. Until the repository variable
@@ -37,15 +51,23 @@ jobs:
       - id: services
         env:
           WAREHOUSE_PUBLIC_URL: ${{ vars.WAREHOUSE_PUBLIC_URL }}
+          ALL: ${{ inputs.all }}
         run: |
           services='["api","mcp","resource-monitor","frontend","warehouse"]'
           if [ -n "$WAREHOUSE_PUBLIC_URL" ]; then
             services="$(jq -c '. + ["warehouse-ui"]' <<<"$services")"
           fi
+          if [ "$ALL" != true ]; then
+            names=()
+            while IFS= read -r svc; do names+=("$svc"); done < <(jq -r '.[]' <<<"$services")
+            services="$(scripts/changed-services.sh config "${names[@]}")"
+          fi
+          [ "$services" != '[]' ] || echo "::notice::nothing differs from what cloudpe runs, nothing to publish"
           echo "services=$services" >> "$GITHUB_OUTPUT"
 
   images:
     needs: prepare
+    if: needs.prepare.outputs.services != '[]'
     runs-on: ${{ vars.SELF_HOSTED == 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","aqua-grow-mac"]') || 'ubuntu-latest' }}
     permissions:
       contents: read
