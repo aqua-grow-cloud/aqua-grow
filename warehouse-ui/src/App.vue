@@ -1,6 +1,6 @@
 <template>
   <v-app>
-    <template v-if="isOperator">
+    <template v-if="mayUse">
       <v-navigation-drawer v-model="drawer" color="#0F172A" theme="dark" :mobile-breakpoint="960" width="240">
         <v-list-item class="py-4 px-4">
           <template #prepend>
@@ -43,7 +43,8 @@
       </v-app-bar>
 
       <v-main>
-        <router-view />
+        <!-- Not mounted while being sent on to the orders: it would ask for what is refused -->
+        <router-view v-if="isAdmin || route.path === ORDERS" />
       </v-main>
     </template>
 
@@ -63,7 +64,7 @@
         <v-card variant="outlined" class="pa-8 text-center" max-width="480">
           <v-icon size="48" color="grey" class="mb-4">mdi-lock-outline</v-icon>
           <div class="text-h6 mb-2">You don't have access to the warehouse.</div>
-          <p class="text-body-2 text-grey-darken-1 mb-6">Ask an administrator for the warehouse-admin role.</p>
+          <p class="text-body-2 text-grey-darken-1 mb-6">Ask an administrator for the warehouse-admin or wh-operator role.</p>
           <v-btn variant="outlined" @click="logout">Sign out</v-btn>
         </v-card>
       </v-container>
@@ -84,23 +85,29 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 
 import { clearFrozenWrites } from '@/composables/useIdempotentWrite'
 import { authState, keycloak } from '@/plugins/keycloak'
-import { hasWarehouseAdmin } from '@/plugins/roles'
+import { hasWarehouseAdmin, mayOrderFeed } from '@/plugins/roles'
 import { useNotifyStore } from '@/stores/useNotifyStore'
 
 const notifyStore = useNotifyStore()
 const drawer = ref(true)
 
-const isOperator = computed(() => !authState.failed && hasWarehouseAdmin(keycloak.tokenParsed))
+const ORDERS = '/orders'
+const route = useRoute()
+const router = useRouter()
+
+const mayUse = computed(() => !authState.failed && mayOrderFeed(keycloak.tokenParsed))
+const isAdmin = computed(() => hasWarehouseAdmin(keycloak.tokenParsed))
 const userName = computed(() => {
   const name = keycloak.tokenParsed?.preferred_username
   return typeof name === 'string' ? name : ''
 })
 
-const screens = [
+const allScreens = [
   { title: 'Usage', icon: 'mdi-chart-box-outline', to: '/' },
   { title: 'Access requests', icon: 'mdi-key-chain-variant', to: '/access' },
   { title: 'Stock', icon: 'mdi-package-variant-closed', to: '/stock' },
@@ -108,6 +115,14 @@ const screens = [
   { title: 'Suppliers', icon: 'mdi-truck-outline', to: '/suppliers' },
   { title: 'Companies', icon: 'mdi-domain', to: '/companies' },
 ]
+
+const screens = computed(() => (isAdmin.value ? allScreens : allScreens.filter((screen) => screen.to === ORDERS)))
+
+watch(() => route.path, (path) => {
+  if (mayUse.value && !isAdmin.value && path !== ORDERS) {
+    router.replace(ORDERS)
+  }
+}, { immediate: true })
 
 function retrySignIn() {
   window.location.reload()

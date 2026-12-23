@@ -1,0 +1,22 @@
+// The client of the feed warehouse: a library, so it has a plain jar and no boot jar.
+plugins {
+    id 'aquagrow.spring-service'
+    id 'java-library'
+}
+
+tasks.named('bootJar') {
+    enabled = false
+}
+
+tasks.named('jar') {
+    enabled = true
+}
+
+dependencies {
+    implementation 'org.springframework:spring-web'
+    implementation 'org.springframework.boot:spring-boot'
+    implementation 'org.slf4j:slf4j-api'
+    implementation 'tools.jackson.core:jackson-databind'
+
+    testImplementation 'org.springframework:spring-test'
+}

@@ -116,6 +116,22 @@ class OperatorProcurementApiTest {
     }
 
     @Test
+    void whOperatorWithNoCompanyOrdersFeed() throws Exception {
+        String supplier = idFrom(keyed(json(post("/api/operator/suppliers"), "{\"name\":\"Feed Mill\"}")));
+        RequestPostProcessor buyer = jwt().authorities(new SimpleGrantedAuthority("ROLE_wh-operator"));
+
+        mvc.perform(post("/api/operator/orders").with(buyer).header("Idempotency-Key", "buy-1")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"supplierId\":\"" + supplier
+                                + "\",\"feedType\":\"Grower\",\"quantity\":80,\"pricePerKg\":1}"))
+                .andExpect(status().isOk());
+        mvc.perform(get("/api/operator/orders").with(buyer)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(1));
+        mvc.perform(get("/api/operator/suppliers").with(buyer)).andExpect(status().isOk());
+        mvc.perform(get("/api/operator/stock").with(buyer)).andExpect(status().isOk());
+    }
+
+    @Test
     void creatingAndReceivingNeedAnIdempotencyKey() throws Exception {
         String supplier = idFrom(keyed(json(post("/api/operator/suppliers"), "{\"name\":\"Feed Mill\"}")));
         String order = idFrom(keyed(json(post("/api/operator/orders"),

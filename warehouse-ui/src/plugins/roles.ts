@@ -1,26 +1,31 @@
-/** The warehouse's Keycloak client. Its roles, besides realm roles, are the only ones that grant warehouse-admin. */
+/** The warehouse's Keycloak client. Its roles, besides realm roles, are the only ones that grant warehouse roles. */
 export const WAREHOUSE_CLIENT_ID = 'aqua-grow-warehouse'
 
 export const WAREHOUSE_ADMIN = 'warehouse-admin'
 
-/** The api's own service login. The backend refuses it everywhere but /api/system, warehouse-admin or not. */
-export const WAREHOUSE_SYSTEM = 'warehouse-system'
+/** Orders feed and nothing else. */
+export const WAREHOUSE_OPERATOR = 'wh-operator'
 
 export interface RoleClaims {
   realm_access?: { roles?: string[] }
   resource_access?: Record<string, { roles?: string[] } | undefined>
 }
 
-/**
- * Whether the signed-in user may operate the warehouse, read as the backend reads it: warehouse-admin, and not the
- * system login. Of client roles, only the warehouse client's count.
- */
+/** Realm roles and the warehouse client's roles, as the backend reads them. */
+function warehouseRoles(token: RoleClaims | undefined): string[] {
+  return [
+    ...(token?.realm_access?.roles ?? []),
+    ...(token?.resource_access?.[WAREHOUSE_CLIENT_ID]?.roles ?? []),
+  ]
+}
+
+/** Whether the signed-in user may use every operator screen. */
 export function hasWarehouseAdmin(token: RoleClaims | undefined): boolean {
-  if (!token) {
-    return false
-  }
-  const realmRoles = token.realm_access?.roles ?? []
-  const clientRoles = token.resource_access?.[WAREHOUSE_CLIENT_ID]?.roles ?? []
-  const roles = [...realmRoles, ...clientRoles]
-  return roles.includes(WAREHOUSE_ADMIN) && !roles.includes(WAREHOUSE_SYSTEM)
+  return warehouseRoles(token).includes(WAREHOUSE_ADMIN)
+}
+
+/** Whether the signed-in user may order feed. */
+export function mayOrderFeed(token: RoleClaims | undefined): boolean {
+  const roles = warehouseRoles(token)
+  return roles.includes(WAREHOUSE_ADMIN) || roles.includes(WAREHOUSE_OPERATOR)
 }

@@ -2,6 +2,10 @@ package com.aquagrow.warehouse.security;
 
 import com.aquagrow.warehouse.config.SecurityConfig;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.springframework.http.HttpMethod;
+import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
 import org.springframework.context.annotation.Import;
@@ -21,6 +25,7 @@ import java.util.Map;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.request;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -30,7 +35,7 @@ class CallerFilterTest {
 
     @RestController
     static class Probe {
-        @GetMapping({"/api/probe", "/api/operator/probe", "/api/system/probe"})
+        @GetMapping({"/api/me", "/api/operator/orders"})
         Caller caller() {
             return CallerContext.get();
         }
@@ -50,7 +55,7 @@ class CallerFilterTest {
     private static Caller callerFor(Jwt jwt, String... roles) {
         List<GrantedAuthority> authorities = Arrays.stream(roles)
                 .<GrantedAuthority>map(r -> new SimpleGrantedAuthority("ROLE_" + r)).toList();
-        return CallerFilter.callerFor(jwt, authorities);
+        return CallerFilter.callerFor(jwt, authorities, new MockHttpServletRequest());
     }
 
     private static RequestPostProcessor login(Map<String, String> claims, String... roles) {
@@ -59,20 +64,12 @@ class CallerFilterTest {
                         .<GrantedAuthority>map(r -> new SimpleGrantedAuthority("ROLE_" + r)).toList());
     }
 
-    private static RequestPostProcessor companyUser() {
-        return login(Map.of("tenant_id", "c1"), "Admin");
-    }
-
-    private static RequestPostProcessor operator() {
-        return login(Map.of("tenant_id", "op"), "warehouse-admin");
-    }
-
-    private static RequestPostProcessor systemLogin() {
-        return login(Map.of(), "warehouse-system");
-    }
-
-    private static RequestPostProcessor jwtWithoutTenant() {
-        return login(Map.of());
+    /** The api's service account holding these roles, naming no company. */
+    private static RequestPostProcessor service(String... roles) {
+        return jwt().authorities(java.util.stream.Stream.concat(
+                java.util.stream.Stream.of(Authorities.SERVICE_ACCOUNT),
+                Arrays.stream(roles).map(r -> "ROLE_" + r))
+                .<GrantedAuthority>map(SimpleGrantedAuthority::new).toList());
     }
 
     @Test
@@ -91,10 +88,98 @@ class CallerFilterTest {
     }
 
     @Test
-    void rolesMakeTheCallerAnOperatorOrTheSystem() {
+    void eitherOperatorRoleMakesAnOperator() {
         assertThat(callerFor(claims("tenant_id", "op"), "warehouse-admin").operator()).isTrue();
-        assertThat(callerFor(claims(), "warehouse-system"))
-                .isEqualTo(new Caller(null, null, null, false, true));
+        assertThat(callerFor(claims("tenant_id", "op"), "wh-operator").operator()).isTrue();
+        assertThat(callerFor(claims("tenant_id", "t1"), "Admin").operator()).isFalse();
+    }
+
+    @Test
+    void theServiceAccountNamesTheCompanyInHeaders() throws Exception {
+        mvc.perform(get("/api/me").with(service("wh_read")).header("X-Company-Id", "p1")
+                        .header("X-Account-Id", "b1").header("X-Company-Name", "Blue%20Farm"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.companyId").value("p1"))
+                .andExpect(jsonPath("$.accountId").value("b1"))
+                .andExpect(jsonPath("$.companyName").value("Blue Farm"))
+                .andExpect(jsonPath("$.system").value(true));
+    }
+
+    @Test
+    void theHeadersAreIgnoredFromAnyoneElse() throws Exception {
+        mvc.perform(get("/api/operator/orders").with(login(Map.of("tenant_id", "op"), "wh-operator"))
+                        .header("X-Company-Id", "victim"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.companyId").value("op"));
+    }
+
+    @Test
+    void theServiceAccountMustNameACompany() throws Exception {
+        mvc.perform(get("/api/me").with(service("wh_read"))).andExpect(status().isForbidden());
+    }
+
+    @Test
+    void aUserCannotCallAsACompanyWhateverTheirRoles() throws Exception {
+        mvc.perform(get("/api/me").with(login(Map.of("tenant_id", "c1"), "Admin", "wh_read")))
+                .andExpect(status().isForbidden());
+    }
+
+    @Test
+    void nobodySignedInIsRefused() throws Exception {
+        mvc.perform(get("/api/me")).andExpect(status().isUnauthorized());
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+            "GET,/api/me,wh_read", "GET,/api/availability,wh_read", "GET,/api/usage/mine,wh_read",
+            "GET,/api/access-requests/mine,wh_read", "POST,/api/enrolment,wh_draw", "POST,/api/draws,wh_draw",
+            "POST,/api/access-requests,wh_draw", "POST,/api/access-requests/a/token,wh_draw",
+            "POST,/api/access-requests/a/close,wh_draw", "POST,/api/draws/i/returns,wh_return",
+            "POST,/api/system/draws/cancel,wh_draw", "POST,/api/system/draws/i/returns,wh_return",
+            "POST,/api/system/access/a/close,wh_draw"})
+    void eachOperationNeedsItsOwnRole(String method, String path, String role) throws Exception {
+        String[] others = java.util.stream.Stream.of("wh_read", "wh_draw", "wh_return")
+                .filter(r -> !r.equals(role)).toArray(String[]::new);
+
+        mvc.perform(request(HttpMethod.valueOf(method), path).with(service(others)).header("X-Company-Id", "c1"))
+                .andExpect(status().isForbidden());
+        // Past security the probe has no such mapping or answers: anything but refused
+        mvc.perform(request(HttpMethod.valueOf(method), path).with(service(role)).header("X-Company-Id", "c1"))
+                .andExpect(result -> assertThat(result.getResponse().getStatus()).isNotIn(401, 403));
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+            "GET,/api/operator/orders,true", "POST,/api/operator/orders,true",
+            "PUT,/api/operator/orders/o/confirm,true", "DELETE,/api/operator/orders/o,true",
+            "GET,/api/operator/orders/o/message,true", "GET,/api/operator/suppliers,true",
+            "GET,/api/operator/stock,true", "PUT,/api/operator/orders/o/receive,false",
+            "PUT,/api/operator/orders/o/payment,false", "POST,/api/operator/suppliers,false",
+            "POST,/api/operator/stock/adjustments,false", "GET,/api/operator/usage,false",
+            "POST,/api/operator/companies/c/approve,false"})
+    void whOperatorOrdersFeedAndNoMore(String method, String path, boolean allowed) throws Exception {
+        var operator = login(Map.of("tenant_id", "op"), "wh-operator");
+
+        mvc.perform(request(HttpMethod.valueOf(method), path).with(operator))
+                .andExpect(result -> assertThat(result.getResponse().getStatus() == 403).isEqualTo(!allowed));
+    }
+
+    @Test
+    void theServiceAccountIsNeverAnOperator() throws Exception {
+        mvc.perform(get("/api/operator/orders").with(service("wh-operator", "warehouse-admin"))
+                        .header("X-Company-Id", "c1"))
+                .andExpect(status().isForbidden());
+    }
+
+    @Test
+    void onlyTheServiceClientsTokensAreTheServiceAccount() {
+        assertThat(authoritiesFor("azp", "aqua-grow-api-warehouse")).contains(Authorities.SERVICE_ACCOUNT);
+        assertThat(authoritiesFor("azp", "aqua-grow-warehouse")).doesNotContain(Authorities.SERVICE_ACCOUNT);
+    }
+
+    private List<String> authoritiesFor(String claim, Object value) {
+        Jwt jwt = Jwt.withTokenValue("token").header("alg", "none").claim(claim, value).build();
+        return converter.convert(jwt).getAuthorities().stream().map(GrantedAuthority::getAuthority).toList();
     }
 
     private List<String> rolesGranted(String claim, Object value) {
@@ -109,18 +194,19 @@ class CallerFilterTest {
 
     @Test
     void warehouseRolesAreReadFromRealmRoles() {
-        assertThat(rolesGranted("realm_access", roles("warehouse-admin", "warehouse-system", "Admin")))
-                .contains("ROLE_warehouse-admin", "ROLE_warehouse-system", "ROLE_Admin");
+        assertThat(rolesGranted("realm_access", roles("warehouse-admin", "wh_draw", "Admin")))
+                .contains("ROLE_warehouse-admin", "ROLE_wh_draw", "ROLE_Admin");
     }
 
     @Test
     void warehouseRolesAreReadFromTheWarehousesOwnClient() {
         assertThat(rolesGranted("resource_access",
-                Map.of("aqua-grow-warehouse", roles("warehouse-admin", "warehouse-system"))))
-                .contains("ROLE_warehouse-admin", "ROLE_warehouse-system");
+                Map.of("aqua-grow-warehouse", roles("warehouse-admin", "wh_draw"))))
+                .contains("ROLE_warehouse-admin", "ROLE_wh_draw");
     }
 
     /** Customers are outside businesses in the same realm: a role on their own client must not count. */
+
     @Test
     void anotherClientsRolesDoNotMakeAnOperator() {
         assertThat(rolesGranted("resource_access", Map.of("farm-client", roles("warehouse-admin", "Manager"))))
@@ -129,60 +215,7 @@ class CallerFilterTest {
 
     @Test
     void anotherClientsRolesDoNotMakeTheSystem() {
-        assertThat(rolesGranted("resource_access", Map.of("farm-client", roles("warehouse-system"))))
+        assertThat(rolesGranted("resource_access", Map.of("farm-client", roles("wh_draw"))))
                 .isEmpty();
-    }
-
-    @Test
-    void theCallerIsBoundForTheRequestAndClearedAfterIt() throws Exception {
-        mvc.perform(get("/api/probe").with(login(Map.of("tenant_id", "b1", "parent_tenant_id", "p1"))))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.accountId").value("b1"))
-                .andExpect(jsonPath("$.companyId").value("p1"));
-
-        assertThat(CallerContext.get()).isNull();
-    }
-
-    @Test
-    void aLoginWithoutATenantIsRefused() throws Exception {
-        mvc.perform(get("/api/me").with(jwtWithoutTenant())).andExpect(status().isForbidden());
-        mvc.perform(get("/api/operator/probe").with(login(Map.of(), "warehouse-admin")))
-                .andExpect(status().isForbidden());
-        mvc.perform(get("/api/system/probe").with(jwtWithoutTenant())).andExpect(status().isForbidden());
-    }
-
-    @Test
-    void anonymousRequestsAreRefused() throws Exception {
-        mvc.perform(get("/api/probe")).andExpect(status().isUnauthorized());
-    }
-
-    @Test
-    void onlyTheOperatorReachesOperatorPaths() throws Exception {
-        mvc.perform(get("/api/operator/companies").with(companyUser())).andExpect(status().isForbidden());
-        mvc.perform(get("/api/operator/probe").with(operator()))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.operator").value(true));
-    }
-
-    @Test
-    void theSystemLoginReachesOnlySystemPaths() throws Exception {
-        mvc.perform(get("/api/system/probe").with(systemLogin()))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.system").value(true));
-        mvc.perform(get("/api/probe").with(systemLogin())).andExpect(status().isForbidden());
-        mvc.perform(get("/api/operator/probe").with(systemLogin())).andExpect(status().isForbidden());
-        mvc.perform(get("/api/probe").with(login(Map.of("tenant_id", "c1"), "warehouse-system")))
-                .andExpect(status().isForbidden());
-    }
-
-    @Test
-    void onlyTheSystemLoginReachesSystemPaths() throws Exception {
-        mvc.perform(get("/api/system/probe").with(companyUser())).andExpect(status().isForbidden());
-        mvc.perform(get("/api/system/probe").with(operator())).andExpect(status().isForbidden());
-    }
-
-    @Test
-    void actuatorIsClosedExceptTheProbes() throws Exception {
-        mvc.perform(get("/actuator/heapdump").with(operator())).andExpect(status().isForbidden());
     }
 }

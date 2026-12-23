@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { hasWarehouseAdmin } from './roles'
+import { hasWarehouseAdmin, mayOrderFeed } from './roles'
 
 describe('hasWarehouseAdmin', () => {
   it('accepts the realm role', () => {
@@ -22,18 +22,9 @@ describe('hasWarehouseAdmin', () => {
     expect(hasWarehouseAdmin(undefined)).toBe(false)
   })
 
-  it("refuses the warehouse's own system login, as the backend does, even with warehouse-admin", () => {
-    expect(hasWarehouseAdmin({ realm_access: { roles: ['warehouse-admin', 'warehouse-system'] } })).toBe(false)
-    expect(hasWarehouseAdmin({
-      realm_access: { roles: ['warehouse-admin'] },
-      resource_access: { 'aqua-grow-warehouse': { roles: ['warehouse-system'] } },
-    })).toBe(false)
-  })
-
-  it("ignores warehouse-system from another client, as the backend does", () => {
-    expect(hasWarehouseAdmin({
-      realm_access: { roles: ['warehouse-admin'] },
-      resource_access: { 'some-customer': { roles: ['warehouse-system'] } },
-    })).toBe(true)
+  it('lets wh-operator order feed without making them an admin', () => {
+    const token = { realm_access: { roles: ['wh-operator'] } }
+    expect(mayOrderFeed(token)).toBe(true)
+    expect(hasWarehouseAdmin(token)).toBe(false)
   })
 })

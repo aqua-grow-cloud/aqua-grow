@@ -13,6 +13,7 @@ import jakarta.persistence.EntityManagerFactory;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
@@ -254,6 +255,7 @@ class FeedLogWarehousePathsTest {
     }
 
     private static MockHttpServletRequestBuilder signedIn(MockHttpServletRequestBuilder request) {
-        return request.with(jwt().jwt(token -> token.claim("tenant_id", TENANT)));
+        return request.with(jwt().jwt(token -> token.claim("tenant_id", TENANT))
+                .authorities(new SimpleGrantedAuthority("ROLE_feeder")));
     }
 }

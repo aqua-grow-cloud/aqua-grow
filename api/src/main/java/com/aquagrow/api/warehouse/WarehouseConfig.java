@@ -23,6 +23,7 @@ public class WarehouseConfig {
         HttpClient http = HttpClient.newBuilder().connectTimeout(properties.getConnectTimeout()).build();
         JdkClientHttpRequestFactory requestFactory = new JdkClientHttpRequestFactory(http);
         requestFactory.setReadTimeout(properties.getReadTimeout());
-        return new WarehouseClient(properties, RestClient.builder().requestFactory(requestFactory));
+        return new WarehouseClient(properties, RestClient.builder().requestFactory(requestFactory),
+                SignedInWarehouseCompany::current);
     }
 }

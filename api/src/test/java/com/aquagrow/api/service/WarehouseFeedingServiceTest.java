@@ -28,6 +28,8 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.springframework.security.authentication.TestingAuthenticationToken;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.boot.test.context.TestConfiguration;
@@ -1296,6 +1298,9 @@ class WarehouseFeedingServiceTest {
 
     private static void signIn(String tenant, String parent) {
         TenantContext.clear();
+        // Set on every test thread: drawing needs a feeding role
+        SecurityContextHolder.getContext()
+                .setAuthentication(new TestingAuthenticationToken("feeder", "n/a", "ROLE_feeder"));
         TenantContext.setTenantId(tenant);
         if (parent != null) {
             TenantContext.setParentTenantId(parent);

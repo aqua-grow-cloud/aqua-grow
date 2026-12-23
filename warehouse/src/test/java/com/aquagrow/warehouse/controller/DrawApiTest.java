@@ -1,5 +1,6 @@
 package com.aquagrow.warehouse.controller;
 
+import com.aquagrow.warehouse.support.Logins;
 import com.aquagrow.warehouse.support.PostgresContainerConfig;
 import com.jayway.jsonpath.JsonPath;
 import org.junit.jupiter.api.AfterEach;
@@ -79,18 +80,17 @@ class DrawApiTest {
                 .authorities(new SimpleGrantedAuthority("ROLE_warehouse-admin"));
     }
 
+    /** A company's own user, with their own token. */
+    private static RequestPostProcessor person(String companyId) {
+        return jwt().jwt(j -> j.claim("tenant_id", companyId)).authorities(new SimpleGrantedAuthority("ROLE_Admin"));
+    }
+
     private static RequestPostProcessor system() {
-        return jwt().jwt(j -> j.subject("api"))
-                .authorities(new SimpleGrantedAuthority("ROLE_warehouse-system"));
+        return Logins.recovery();
     }
 
     private static RequestPostProcessor user(String accountId, String companyId) {
-        return jwt().jwt(j -> {
-            j.claim("tenant_id", accountId);
-            if (!accountId.equals(companyId)) {
-                j.claim("parent_tenant_id", companyId);
-            }
-        }).authorities(new SimpleGrantedAuthority("ROLE_Admin"));
+        return Logins.farmApp(accountId, companyId);
     }
 
     private String drawBody(double kg) {
@@ -163,7 +163,7 @@ class DrawApiTest {
         draw(user("c1", "c1"), "d-2", "guess", drawBody(10)).andExpect(status().isBadRequest());
         draw(user("c2", "c2"), "d-3", token, drawBody(10)).andExpect(status().isNotFound());
         draw(system(), "d-4", token, drawBody(10)).andExpect(status().isForbidden());
-        draw(operator(), "d-5", token, drawBody(10)).andExpect(status().isBadRequest());
+        draw(operator(), "d-5", token, drawBody(10)).andExpect(status().isForbidden());
 
         assertThat(issues()).isZero();
     }
@@ -251,7 +251,7 @@ class DrawApiTest {
     void onlyTheSystemReachesTheSystemEndpoints() throws Exception {
         String issueId = issued("d-1", 10);
 
-        for (RequestPostProcessor login : List.of(user("c1", "c1"), operator())) {
+        for (RequestPostProcessor login : List.of(person("c1"), operator())) {
             cancel(login, "c1", "d-1").andExpect(status().isForbidden());
             mvc.perform(post("/api/system/draws/" + issueId + "/returns").with(login)
                     .header("Idempotency-Key", "r-1").contentType(MediaType.APPLICATION_JSON)

@@ -1,5 +1,6 @@
 package com.aquagrow.warehouse.controller;
 
+import com.aquagrow.warehouse.support.Logins;
 import com.aquagrow.warehouse.support.PostgresContainerConfig;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -66,12 +67,11 @@ class UsageApiTest {
     }
 
     private static RequestPostProcessor user(String companyId) {
-        return jwt().jwt(j -> j.claim("tenant_id", companyId)).authorities(new SimpleGrantedAuthority("ROLE_Admin"));
+        return Logins.farmApp(companyId, companyId);
     }
 
     private static RequestPostProcessor system() {
-        return jwt().jwt(j -> j.subject("api"))
-                .authorities(new SimpleGrantedAuthority("ROLE_warehouse-system"));
+        return Logins.recovery();
     }
 
     @Test

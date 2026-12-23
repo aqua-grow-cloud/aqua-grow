@@ -1,5 +1,8 @@
 package com.aquagrow.api.service;
 
+import com.aquagrow.api.exception.FeedingRoleRequiredException;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.context.SecurityContextHolder;
 import com.aquagrow.api.dto.BulkFeedLogRequest;
 import com.aquagrow.api.dto.BulkFeedLogResponse;
 import com.aquagrow.api.exception.BusinessException;
@@ -42,6 +45,9 @@ public class FeedService {
     private static final java.util.regex.Pattern TIME_PATTERN =
             java.util.regex.Pattern.compile("^([01]\\d|2[0-3]):[0-5]\\d$");
 
+    private static final java.util.Set<String> FEEDING_ROLES = java.util.Set.of(
+            "ROLE_Admin", "ROLE_Manager", "ROLE_manager", "ROLE_pond-manager", "ROLE_feeder");
+
     private final FeedLogRepository feedLogRepository;
     private final FeedStockRepository feedStockRepository;
     private final EntityManager entityManager;
@@ -76,6 +82,7 @@ public class FeedService {
      */
     public FeedLog createFeedLog(FeedLog feedLog, String idempotencyKey) {
         if (feedsFromWarehouse()) {
+            requireFeedingRole();
             return warehouseFeeding.create(feedLog, idempotencyKey);
         }
         return local(() -> createLocalFeedLog(feedLog));
@@ -87,6 +94,7 @@ public class FeedService {
 
     public BulkFeedLogResponse createFeedLogsBulk(BulkFeedLogRequest request, String idempotencyKey) {
         if (feedsFromWarehouse()) {
+            requireFeedingRole();
             return warehouseFeeding.createBulk(request, idempotencyKey);
         }
         return local(() -> createLocalFeedLogsBulk(request));
@@ -99,6 +107,7 @@ public class FeedService {
     /** A log that holds warehouse feed is edited through the warehouse whatever the company's status. */
     public FeedLog updateFeedLog(String id, FeedLog updated, String idempotencyKey) {
         if (feedsFromWarehouse() || drawnFromWarehouse(id)) {
+            requireFeedingRole();
             return warehouseFeeding.update(id, updated, idempotencyKey);
         }
         return local(() -> updateLocalFeedLog(id, updated));
@@ -111,6 +120,7 @@ public class FeedService {
     /** A log that holds warehouse feed gives it back to the warehouse, never to the farm's own stock. */
     public void deleteFeedLog(String id, String idempotencyKey) {
         if (feedsFromWarehouse() || drawnFromWarehouse(id)) {
+            requireFeedingRole();
             warehouseFeeding.delete(id, idempotencyKey);
             return;
         }
@@ -118,6 +128,18 @@ public class FeedService {
             deleteLocalFeedLog(id);
             return null;
         });
+    }
+
+    /**
+     * The warehouse is called with the api's service account and cannot see the user, so who may draw or give back
+     * its feed is decided here.
+     */
+    private static void requireFeedingRole() {
+        Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
+        if (authentication == null || authentication.getAuthorities().stream()
+                .noneMatch(authority -> FEEDING_ROLES.contains(authority.getAuthority()))) {
+            throw new FeedingRoleRequiredException();
+        }
     }
 
     /**
