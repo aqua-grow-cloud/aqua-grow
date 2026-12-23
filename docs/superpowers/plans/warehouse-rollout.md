@@ -3,7 +3,24 @@
 How to put the feed warehouse into service and move companies onto it, in order. Until step 6 nothing changes for
 any farm: with `WAREHOUSE_URL` unset, or a company not switched on, `api` feeds from the company's own stock as today.
 
-Spec: `docs/superpowers/specs/2026-12-19-feed-warehouse-service-design.md`.
+Spec: `docs/superpowers/specs/2026-12-19-feed-warehouse-service-design.md`, and for how `api` signs in
+`docs/superpowers/specs/2026-12-23-warehouse-service-account-design.md`.
+
+## Upgrading a running warehouse to the service account
+
+`api` now makes every warehouse call with its service account, and the warehouse accepts company calls from nothing
+else. In this order:
+
+1. **Keycloak first.** Apply `keycloak-base`, then `keycloak-tenants`, in `aqua-grow-infrastructure`. This adds the
+   `wh_read`, `wh_draw` and `wh_return` client roles to the service account, the `aqua-grow-warehouse` audience to
+   both warehouse clients, and the `wh-operator` role. The running versions are not affected.
+2. Check a token of the service client: `aud` holds `aqua-grow-warehouse`, `azp` is the client's id, and
+   `resource_access.aqua-grow-warehouse.roles` holds the three roles.
+3. **Release `api` and the warehouse together.** While only one of them is updated, draws and other company calls
+   are refused; the same request can be sent again afterwards. Operators signed in to the warehouse UI may have to
+   sign in again to get a token with the new audience.
+
+No deployment settings change: the defaults match the Terraform, and the client secret stays in the same Secret.
 
 ## 1. Deployment repository (`aqua-grow-cloud/aqua-grow-config`)
 
@@ -48,6 +65,9 @@ Settings (environment variables):
 | `JWT_ISSUER_URI` | default fits | `https://sso.aqua-grow.cloud/realms/aqua-grow` |
 | `JWT_JWK_SET_URI` | default fits | `https://sso.aqua-grow.cloud/realms/aqua-grow/protocol/openid-connect/certs` |
 | `WAREHOUSE_CLIENT_ID` | default fits | `aqua-grow-warehouse`, the Keycloak client of step 2 |
+| `WAREHOUSE_JWT_AUDIENCE` | default fits | `aqua-grow-warehouse`; tokens without it are refused |
+| `WAREHOUSE_SERVICE_CLIENT_ID` | default fits | `aqua-grow-api-warehouse`, the only client that may act for a company |
+| `WAREHOUSE_ALLOWED_CLIENTS` | default fits | The two clients above; tokens issued to any other are refused |
 | `SERVER_PORT` | default fits | `8092` |
 | `LOGGING_LEVEL_ROOT`, `LOGGING_LEVEL_COM_AQUAGROW_WAREHOUSE` | optional | `INFO` |
 
@@ -102,25 +122,29 @@ REVOKE SELECT ON public.suppliers, public.supplier_feed_types, public.feed_order
 | `WAREHOUSE_SYSTEM_CLIENT_ID` | The `api` service client of step 2 |
 | `WAREHOUSE_SYSTEM_CLIENT_SECRET` | Its secret, from a secret |
 | `WAREHOUSE_SYSTEM_TOKEN_URI` | Optional; defaults to `${JWT_ISSUER_URI}/protocol/openid-connect/token` |
+| `WAREHOUSE_CONNECT_TIMEOUT`, `WAREHOUSE_READ_TIMEOUT` | Optional; `3s`, `10s` |
+| `WAREHOUSE_TOKEN_REFRESH_MARGIN` | Optional; `30s` before expiry |
+| `WAREHOUSE_MAX_ATTEMPTS` | Optional; `2` tries of a call that is safe to repeat |
 
 `warehouse.status-cache-ttl` (default 60 seconds) is how long `api` trusts the warehouse's last answer on whether a
 company is switched on, so a switch on or suspend takes effect within that time.
 
 ## 2. Keycloak (realm `aqua-grow`)
 
-1. **Roles.** Create the realm roles `warehouse-admin` (the operator's people) and `warehouse-system` (`api`'s own
-   login). They may instead be client roles of `aqua-grow-warehouse`; roles of the same names on any other client
-   do not count.
-2. **Client `aqua-grow-warehouse`** for the warehouse UI: OpenID Connect, public client, standard flow, PKCE `S256`.
-   Valid redirect URIs `https://<warehouse UI host>/*`, web origins `https://<warehouse UI host>`. Give it the same
-   mappers or client scopes as the Aqua Grow frontend's client, so its tokens carry `tenant_id`, `tenant_name`,
-   `parent_tenant_id` and `parent_tenant_name`.
-3. **`api`'s service client**, for example `aqua-grow-api-warehouse`: confidential, client authentication on,
-   service accounts on, standard flow off. Assign `warehouse-system` to its service account. Put its id and secret in
-   `WAREHOUSE_SYSTEM_CLIENT_ID` and `WAREHOUSE_SYSTEM_CLIENT_SECRET`. It can only give feed back and close access,
-   never draw.
-4. **Operator users.** Give `warehouse-admin` to the operator's people. Their tokens should carry
-   `tenant_id` = `WAREHOUSE_OPERATOR_TENANT_ID` (or that tenant as `parent_tenant_id`).
+Terraform in `aqua-grow-infrastructure` (`keycloak-base/warehouse.tf`) creates all of this:
+
+1. **Roles.** Realm roles `warehouse-admin` (every operator screen) and `wh-operator` (orders feed only). Client roles
+   `wh_read`, `wh_draw` and `wh_return` on `aqua-grow-warehouse`. Roles of the same names on any other client do not
+   count.
+2. **Client `aqua-grow-warehouse`** for the warehouse UI: public client, standard flow, PKCE `S256`, with an audience
+   mapper for itself.
+3. **`api`'s service client** `aqua-grow-api-warehouse`: confidential, service accounts only, with an audience mapper
+   for `aqua-grow-warehouse` and the three client roles on its service account. Its secret goes in
+   `WAREHOUSE_SYSTEM_CLIENT_SECRET`. **One account serves every company, and `api` says which: keep the secret as
+   carefully as every company's data.**
+4. **Operator users** (`keycloak-tenants/warehouse-operators.tf`, variable `warehouse_operators`): `wh-operator`,
+   with no company, so the farm api refuses them. Set a temporary password for each in the Keycloak console. A
+   `warehouse-admin` who also farms keeps `tenant_id` = `WAREHOUSE_OPERATOR_TENANT_ID`.
 
 Deploy the warehouse, the UI and the `api` settings now. Check that the operator can sign in to the warehouse UI.
 

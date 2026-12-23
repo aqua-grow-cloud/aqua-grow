@@ -1,10 +1,13 @@
 package com.aquagrow.warehouse.config;
 
 import lombok.extern.slf4j.Slf4j;
+import com.aquagrow.warehouse.security.Authorities;
+import org.springframework.security.oauth2.core.OAuth2TokenValidator;
+import org.springframework.security.oauth2.jwt.Jwt;
+import org.springframework.security.oauth2.jwt.JwtClaimValidator;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
-import org.springframework.security.authorization.AuthenticatedAuthorizationManager;
 import org.springframework.security.authorization.AuthorityAuthorizationManager;
 import org.springframework.security.authorization.AuthorizationManager;
 import org.springframework.security.authorization.AuthorizationManagers;
@@ -21,6 +24,9 @@ import java.util.Arrays;
 import java.util.List;
 
 import static org.springframework.http.HttpMethod.OPTIONS;
+import static org.springframework.http.HttpMethod.PUT;
+import static org.springframework.http.HttpMethod.GET;
+import static org.springframework.http.HttpMethod.POST;
 
 @Configuration
 @EnableWebSecurity
@@ -33,13 +39,24 @@ public class SecurityConfig {
      * only as realm roles or as roles of the warehouse's client.
      */
     private static final java.util.Set<String> WAREHOUSE_ROLES =
-            java.util.Set.of("warehouse-admin", "warehouse-system");
+            java.util.Set.of("warehouse-admin", "wh-operator", "wh_draw", "wh_return", "wh_read");
 
     @Value("${cors.allowed-origins}")
     private String allowedOrigins;
 
     @Value("${warehouse.client-id}")
     private String clientId;
+
+    /** The api's service client: the only one whose tokens may name a company. */
+    @Value("${warehouse.service-client-id}")
+    private String serviceClientId;
+
+    /** Refuses tokens issued to any other client, whatever their roles and audience. */
+    @Bean
+    public OAuth2TokenValidator<Jwt> authorizedPartyValidator(
+            @Value("${warehouse.allowed-clients}") java.util.Set<String> allowedClients) {
+        return new JwtClaimValidator<String>("azp", azp -> azp != null && allowedClients.contains(azp));
+    }
 
     @Bean
     public SecurityFilterChain securityFilterChain(HttpSecurity http) throws Exception {
@@ -54,28 +71,44 @@ public class SecurityConfig {
                         .requestMatchers("/actuator/**").denyAll()
                         .requestMatchers("/v3/api-docs/**", "/swagger-ui/**", "/swagger-ui.html").permitAll()
                         .requestMatchers("/error").authenticated()
-                        // The system login (the api's own) reaches /api/system/** and nothing else
-                        .requestMatchers("/api/system/**").hasRole("warehouse-system")
-                        .requestMatchers("/api/operator/**")
-                        .access(AuthorizationManagers.allOf(
-                                AuthorityAuthorizationManager.hasRole("warehouse-admin"), notSystem()))
-                        .requestMatchers("/api/enrolment")
-                        .access(AuthorizationManagers.allOf(
-                                AuthorityAuthorizationManager.hasAnyRole("Admin", "Manager"), notSystem()))
-                        .anyRequest().access(notSystem()))
+                        // Undo, return and close with no user signed in; the body names the company
+                        .requestMatchers(POST, "/api/system/draws/cancel", "/api/system/access/*/close")
+                        .access(serviceWith("wh_draw"))
+                        .requestMatchers(POST, "/api/system/draws/*/returns").access(serviceWith("wh_return"))
+                        // For a company, named by the api in headers
+                        .requestMatchers(GET, "/api/me", "/api/availability", "/api/access-requests/mine",
+                                "/api/usage/mine").access(serviceWith("wh_read"))
+                        .requestMatchers(POST, "/api/draws/*/returns").access(serviceWith("wh_return"))
+                        .requestMatchers(POST, "/api/draws", "/api/enrolment", "/api/access-requests",
+                                "/api/access-requests/*/token", "/api/access-requests/*/close")
+                        .access(serviceWith("wh_draw"))
+                        // Ordering feed: wh-operator as well as warehouse-admin. Receiving and payment are not ordering
+                        .requestMatchers(PUT, "/api/operator/orders/*/receive", "/api/operator/orders/*/payment")
+                        .access(userWith("warehouse-admin"))
+                        .requestMatchers("/api/operator/orders", "/api/operator/orders/**")
+                        .access(userWith("warehouse-admin", "wh-operator"))
+                        .requestMatchers(GET, "/api/operator/suppliers", "/api/operator/stock")
+                        .access(userWith("warehouse-admin", "wh-operator"))
+                        .requestMatchers("/api/operator/**").access(userWith("warehouse-admin"))
+                        .anyRequest().denyAll())
                 .oauth2ResourceServer(
                         oauth2 -> oauth2.jwt(jwt -> jwt.jwtAuthenticationConverter(jwtAuthenticationConverter())));
 
         return http.build();
     }
 
-    /** A signed-in user who is not the system login. */
-    private static AuthorizationManager<RequestAuthorizationContext> notSystem() {
-        AuthorizationManager<RequestAuthorizationContext> system =
-                AuthorityAuthorizationManager.hasRole("warehouse-system");
+    private static AuthorizationManager<RequestAuthorizationContext> serviceWith(String role) {
         return AuthorizationManagers.allOf(
-                AuthenticatedAuthorizationManager.authenticated(),
-                AuthorizationManagers.not(system));
+                AuthorityAuthorizationManager.hasAuthority(Authorities.SERVICE_ACCOUNT),
+                AuthorityAuthorizationManager.hasRole(role));
+    }
+
+    /** A person with one of these roles, never the service account. */
+    private static AuthorizationManager<RequestAuthorizationContext> userWith(String... roles) {
+        return AuthorizationManagers.allOf(
+                AuthorizationManagers.not(
+                        AuthorityAuthorizationManager.hasAuthority(Authorities.SERVICE_ACCOUNT)),
+                AuthorityAuthorizationManager.hasAnyRole(roles));
     }
 
     @Bean
@@ -116,6 +149,10 @@ public class SecurityConfig {
                         }
                     }
                 });
+            }
+            if (serviceClientId.equals(jwt.getClaimAsString("azp"))) {
+                authorities.add(new org.springframework.security.core.authority.SimpleGrantedAuthority(
+                        Authorities.SERVICE_ACCOUNT));
             }
             return authorities;
         });

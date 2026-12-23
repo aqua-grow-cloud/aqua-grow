@@ -1,5 +1,6 @@
 package com.aquagrow.warehouse.controller;
 
+import com.aquagrow.warehouse.support.Logins;
 import com.aquagrow.warehouse.support.PostgresContainerConfig;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -43,8 +44,7 @@ class CompanyApiTest {
     }
 
     private static RequestPostProcessor companyUser(String companyId) {
-        return jwt().jwt(j -> j.claim("tenant_id", companyId))
-                .authorities(new SimpleGrantedAuthority("ROLE_Admin"));
+        return Logins.farmApp(companyId, companyId);
     }
 
     private ResultActions enrol(String body, RequestPostProcessor login) throws Exception {
@@ -147,8 +147,7 @@ class CompanyApiTest {
 
     @Test
     void aSubCompanyAsksForItsParent() throws Exception {
-        ask("Blue Farm", jwt().jwt(j -> j.claim("tenant_id", "branch").claim("parent_tenant_id", "c1"))
-                .authorities(new SimpleGrantedAuthority("ROLE_Manager")))
+        ask("Blue Farm", Logins.farmApp("branch", "c1"))
                 .andExpect(status().isOk());
 
         expectMyStatus("c1", "REQUESTED");
@@ -219,12 +218,13 @@ class CompanyApiTest {
     }
 
     @Test
-    void onlyAdminsAndManagersAsk() throws Exception {
+    void onlyTheServiceAccountAsks() throws Exception {
+        // Which users may ask is decided by the api
         ask("Blue Farm", jwt().jwt(j -> j.claim("tenant_id", "c1"))
-                .authorities(new SimpleGrantedAuthority("ROLE_Operator")))
+                .authorities(new SimpleGrantedAuthority("ROLE_Admin")))
                 .andExpect(status().isForbidden());
         decide("c1", "approve").andExpect(status().isBadRequest());
-        mvc.perform(post("/api/operator/companies/c1/approve").with(companyUser("c1")))
+        mvc.perform(post("/api/operator/companies/c1/approve").with(companyUser("c1")).header("X-User-Id", "u1"))
                 .andExpect(status().isForbidden());
     }
 

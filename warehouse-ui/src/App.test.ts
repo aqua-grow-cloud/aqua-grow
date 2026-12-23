@@ -1,4 +1,4 @@
-import { type VueWrapper } from '@vue/test-utils'
+import { flushPromises, type VueWrapper } from '@vue/test-utils'
 import { afterEach, describe, expect, it } from 'vitest'
 import { createMemoryHistory, createRouter } from 'vue-router'
 
@@ -39,6 +39,19 @@ describe('App', () => {
     expect(document.body.querySelector('[data-test="page"]')).not.toBeNull()
     for (const screen of ['Usage', 'Access requests', 'Stock', 'Orders', 'Suppliers', 'Companies']) {
       expect(document.body.textContent).toContain(screen)
+    }
+  })
+
+  it('shows wh-operator the orders and no other screen', async () => {
+    keycloak.tokenParsed = { realm_access: { roles: ['wh-operator'] } }
+    const memoryRouter = await router()
+    wrapper = await mountPage(App, [memoryRouter])
+    await flushPromises()
+
+    expect(memoryRouter.currentRoute.value.path).toBe('/orders')
+    expect(document.body.textContent).toContain('Orders')
+    for (const screen of ['Usage', 'Access requests', 'Suppliers', 'Companies']) {
+      expect(document.body.textContent).not.toContain(screen)
     }
   })
 

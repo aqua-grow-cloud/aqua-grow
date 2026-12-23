@@ -1,5 +1,6 @@
 package com.aquagrow.warehouse.controller;
 
+import com.aquagrow.warehouse.support.Logins;
 import com.aquagrow.warehouse.support.PostgresContainerConfig;
 import com.jayway.jsonpath.JsonPath;
 import org.junit.jupiter.api.AfterEach;
@@ -59,17 +60,11 @@ class AccessApiTest {
     }
 
     private static RequestPostProcessor system() {
-        return jwt().jwt(j -> j.subject("api"))
-                .authorities(new SimpleGrantedAuthority("ROLE_warehouse-system"));
+        return Logins.recovery();
     }
 
     private static RequestPostProcessor user(String accountId, String companyId) {
-        return jwt().jwt(j -> {
-            j.claim("tenant_id", accountId);
-            if (!accountId.equals(companyId)) {
-                j.claim("parent_tenant_id", companyId);
-            }
-        }).authorities(new SimpleGrantedAuthority("ROLE_Admin"));
+        return Logins.farmApp(accountId, companyId);
     }
 
     private String body(String batchId) {

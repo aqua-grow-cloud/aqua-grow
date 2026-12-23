@@ -3,15 +3,11 @@ package com.aquagrow.api.warehouse;
 import com.aquagrow.api.exception.BusinessException;
 import com.aquagrow.api.exception.WarehouseRefusalException;
 import com.aquagrow.api.exception.WarehouseUnavailableException;
-import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
-import org.springframework.security.core.context.SecurityContextHolder;
-import org.springframework.security.oauth2.jwt.Jwt;
-import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
 import org.springframework.test.web.client.MockRestServiceServer;
 import org.springframework.web.client.RestClient;
 
@@ -50,23 +46,34 @@ class WarehouseClientTest {
         properties.getSystem().setClientSecret("s3cret");
         RestClient.Builder builder = RestClient.builder();
         server = MockRestServiceServer.bindTo(builder).build();
-        client = new WarehouseClient(properties, builder);
-
-        Jwt jwt = Jwt.withTokenValue("user-jwt").header("alg", "none").claim("tenant_id", "t1")
-                .issuedAt(Instant.now()).expiresAt(Instant.now().plusSeconds(60)).build();
-        SecurityContextHolder.getContext().setAuthentication(new JwtAuthenticationToken(jwt));
+        properties.setRetryBackoff(java.time.Duration.ZERO);
+        company = new WarehouseCompany("c1", "b1", "Fïsh Farm + Co", "u1");
+        client = new WarehouseClient(properties, builder, () -> {
+            if (company == null) {
+                throw new BusinessException("Sign in to use the feed warehouse");
+            }
+            return company;
+        });
     }
 
-    @AfterEach
-    void tearDown() {
-        SecurityContextHolder.clearContext();
+    private WarehouseCompany company;
+
+    /** The sign-in that any call starts with. */
+    private void expectSignIn() {
+        server.expect(once(), requestTo(TOKEN_URI)).andRespond(withSuccess(
+                "{\"access_token\":\"service-jwt\",\"expires_in\":300}", MediaType.APPLICATION_JSON));
     }
 
     @Test
-    void userCallsForwardTheSignedInUsersToken() {
+    void companyCallsUseTheServiceTokenAndNameTheCompany() {
+        expectSignIn();
         server.expect(requestTo(BASE + "/api/me"))
                 .andExpect(method(HttpMethod.GET))
-                .andExpect(header("Authorization", "Bearer user-jwt"))
+                .andExpect(header("Authorization", "Bearer service-jwt"))
+                .andExpect(header("X-Company-Id", "c1"))
+                .andExpect(header("X-Account-Id", "b1"))
+                .andExpect(header("X-Company-Name", "F%C3%AFsh%20Farm%20%2B%20Co"))
+                .andExpect(header("X-User-Id", "u1"))
                 .andRespond(withSuccess("{\"status\":\"ACTIVE\"}", MediaType.APPLICATION_JSON));
 
         assertThat(client.me()).isEqualTo("ACTIVE");
@@ -74,7 +81,29 @@ class WarehouseClientTest {
     }
 
     @Test
+    void aRepeatableCallIsTriedAgainOnce() {
+        expectSignIn();
+        server.expect(requestTo(BASE + "/api/me")).andRespond(withStatus(HttpStatus.BAD_GATEWAY));
+        server.expect(requestTo(BASE + "/api/me"))
+                .andRespond(withSuccess("{\"status\":\"ACTIVE\"}", MediaType.APPLICATION_JSON));
+
+        assertThat(client.me()).isEqualTo("ACTIVE");
+        server.verify();
+    }
+
+    @Test
+    void collectingATokenIsNeverTriedTwice() {
+        expectSignIn();
+        server.expect(once(), requestTo(BASE + "/api/access-requests/a1/token"))
+                .andRespond(withStatus(HttpStatus.BAD_GATEWAY));
+
+        assertThatThrownBy(() -> client.collectToken("a1")).isInstanceOf(WarehouseUnavailableException.class);
+        server.verify();
+    }
+
+    @Test
     void anAccessRequestSendsItsKeyAndExactlyTheGivenBytes() {
+        expectSignIn();
         String body = "{\"batchId\":\"b1\",\"batchName\":\"B 1\"}";
         server.expect(requestTo(BASE + "/api/access-requests"))
                 .andExpect(method(HttpMethod.POST))
@@ -91,6 +120,7 @@ class WarehouseClientTest {
 
     @Test
     void aRefusalBecomesABusinessExceptionWithTheWarehousesMessage() {
+        expectSignIn();
         server.expect(requestTo(BASE + "/api/access-requests/a1/token"))
                 .andRespond(withStatus(HttpStatus.BAD_REQUEST).contentType(MediaType.APPLICATION_JSON)
                         .body("{\"message\":\"This access is not approved yet\",\"type\":\"BUSINESS_ERROR\"}"));
@@ -105,6 +135,7 @@ class WarehouseClientTest {
 
     @Test
     void onlyARejectedRequestIsADecision() {
+        expectSignIn();
         server.expect(requestTo(BASE + "/api/me")).andRespond(withStatus(HttpStatus.CONFLICT)
                 .contentType(MediaType.APPLICATION_JSON).body("{\"message\":\"This clashes with another change\"}"));
         server.expect(requestTo(BASE + "/api/me")).andRespond(withStatus(HttpStatus.UNPROCESSABLE_CONTENT)
@@ -118,23 +149,28 @@ class WarehouseClientTest {
 
     @Test
     void anUnreachableWarehouseIsReportedAsUnavailable() {
-        server.expect(requestTo(BASE + "/api/me")).andRespond(withException(new IOException("refused")));
+        expectSignIn();
+        server.expect(org.springframework.test.web.client.ExpectedCount.twice(), requestTo(BASE + "/api/me"))
+                .andRespond(withException(new IOException("refused")));
 
         assertThatThrownBy(() -> client.me()).isInstanceOf(WarehouseUnavailableException.class);
     }
 
     @Test
     void aServerErrorIsReportedAsUnavailable() {
-        server.expect(requestTo(BASE + "/api/me")).andRespond(withStatus(HttpStatus.BAD_GATEWAY));
+        expectSignIn();
+        server.expect(org.springframework.test.web.client.ExpectedCount.twice(), requestTo(BASE + "/api/me"))
+                .andRespond(withStatus(HttpStatus.BAD_GATEWAY));
 
         assertThatThrownBy(() -> client.me()).isInstanceOf(WarehouseUnavailableException.class);
     }
 
     @Test
     void theCollectedTokenIsReturned() {
+        expectSignIn();
         server.expect(requestTo(BASE + "/api/access-requests/a1/token"))
                 .andExpect(method(HttpMethod.POST))
-                .andExpect(header("Authorization", "Bearer user-jwt"))
+                .andExpect(header("Authorization", "Bearer service-jwt"))
                 .andRespond(withSuccess("{\"token\":\"secret-token\"}", MediaType.APPLICATION_JSON));
 
         assertThat(client.collectToken("a1")).isEqualTo("secret-token");
@@ -166,7 +202,7 @@ class WarehouseClientTest {
 
     @Test
     void systemCallsWorkWithoutASignedInUser() {
-        SecurityContextHolder.clearContext();
+        company = null;
         server.expect(requestTo(TOKEN_URI))
                 .andRespond(withSuccess("{\"access_token\":\"system-jwt\",\"expires_in\":300}",
                         MediaType.APPLICATION_JSON));
@@ -197,15 +233,14 @@ class WarehouseClientTest {
                 .andExpect(header("Authorization", "Bearer new-jwt"))
                 .andRespond(withSuccess(accessJson("a1", "CLOSED"), MediaType.APPLICATION_JSON));
 
-        assertThatThrownBy(() -> client.systemCloseAccess("c1", "a1"))
-                .isInstanceOf(WarehouseUnavailableException.class);
         assertThat(client.systemCloseAccess("c1", "a1").status()).isEqualTo("CLOSED");
         server.verify();
     }
 
     @Test
     void aFailedSystemLoginIsReportedAsUnavailable() {
-        server.expect(requestTo(TOKEN_URI)).andRespond(withStatus(HttpStatus.UNAUTHORIZED)
+        server.expect(org.springframework.test.web.client.ExpectedCount.twice(), requestTo(TOKEN_URI))
+                .andRespond(withStatus(HttpStatus.UNAUTHORIZED)
                 .contentType(MediaType.APPLICATION_JSON).body("{\"error\":\"invalid_client\"}"));
 
         assertThatThrownBy(() -> client.systemCloseAccess("c1", "a1"))
@@ -214,9 +249,10 @@ class WarehouseClientTest {
 
     @Test
     void aDrawSendsItsKeyAndTheFeedToken() {
+        expectSignIn();
         server.expect(requestTo(BASE + "/api/draws"))
                 .andExpect(method(HttpMethod.POST))
-                .andExpect(header("Authorization", "Bearer user-jwt"))
+                .andExpect(header("Authorization", "Bearer service-jwt"))
                 .andExpect(header("Idempotency-Key", "k-3"))
                 .andExpect(header("X-Feed-Token", "secret-token"))
                 .andExpect(content().json("{\"accessId\":\"a1\",\"feedType\":\"Grower\","
@@ -241,11 +277,12 @@ class WarehouseClientTest {
 
     @Test
     void aStoredDrawIsSentAsExactlyTheGivenBytes() {
+        expectSignIn();
         String body = "{\"accessId\":\"a1\",\"feedType\":\"Grower\",\"lines\":[{\"feedingDate\":\"2026-12-19\","
                 + "\"kg\":40.000}],\"replacesIssueIds\":[]}";
         server.expect(requestTo(BASE + "/api/draws"))
                 .andExpect(method(HttpMethod.POST))
-                .andExpect(header("Authorization", "Bearer user-jwt"))
+                .andExpect(header("Authorization", "Bearer service-jwt"))
                 .andExpect(header("Idempotency-Key", "k-5"))
                 .andExpect(header("X-Feed-Token", "secret-token"))
                 .andExpect(content().string(body))
@@ -260,6 +297,7 @@ class WarehouseClientTest {
 
     @Test
     void readsAvailabilityAndTheCompanysRequests() {
+        expectSignIn();
         server.expect(requestTo(BASE + "/api/availability"))
                 .andRespond(withSuccess("[{\"feedType\":\"Grower\",\"availableKg\":120.5}]",
                         MediaType.APPLICATION_JSON));
@@ -274,7 +312,7 @@ class WarehouseClientTest {
 
     @Test
     void aUserCallWithoutASignedInUserIsRefusedWithoutCallingTheWarehouse() {
-        SecurityContextHolder.clearContext();
+        company = null;
 
         assertThatThrownBy(() -> client.me()).isInstanceOf(BusinessException.class);
         server.verify();

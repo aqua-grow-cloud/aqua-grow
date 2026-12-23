@@ -5,6 +5,8 @@ import com.aquagrow.warehouse.security.TenantIsolationException;
 import jakarta.persistence.OptimisticLockException;
 import org.hibernate.exception.ConstraintViolationException;
 import org.junit.jupiter.api.Test;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
+import org.springframework.test.web.servlet.request.RequestPostProcessor;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
 import org.springframework.context.annotation.Import;
@@ -43,56 +45,56 @@ class GlobalExceptionHandlerTest {
 
     @RestController
     static class Probe {
-        @PostMapping("/api/errors/write")
+        @PostMapping("/api/operator/errors/write")
         void write(@RequestHeader("Idempotency-Key") String key, @RequestBody Map<String, Object> body) {
         }
 
-        @GetMapping("/api/errors/number")
+        @GetMapping("/api/operator/errors/number")
         void number(@RequestParam int value) {
         }
 
-        @GetMapping("/api/errors/conflict")
+        @GetMapping("/api/operator/errors/conflict")
         void conflict() {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "Already approved");
         }
 
-        @GetMapping("/api/errors/duplicate")
+        @GetMapping("/api/operator/errors/duplicate")
         void duplicate() {
             throw new DataIntegrityViolationException("secret detail");
         }
 
-        @GetMapping("/api/errors/stale")
+        @GetMapping("/api/operator/errors/stale")
         void stale() {
             throw new ObjectOptimisticLockingFailureException(Object.class, "secret detail");
         }
 
         // What a flush by hand throws, which no Spring proxy translates
-        @GetMapping("/api/errors/stale-flush")
+        @GetMapping("/api/operator/errors/stale-flush")
         void staleFlush() {
             throw new OptimisticLockException("secret detail");
         }
 
-        @GetMapping("/api/errors/duplicate-flush")
+        @GetMapping("/api/operator/errors/duplicate-flush")
         void duplicateFlush() {
             throw new ConstraintViolationException("secret detail", new SQLException("secret detail"), "uq");
         }
 
-        @GetMapping("/api/errors/denied")
+        @GetMapping("/api/operator/errors/denied")
         void denied() {
             throw new AccessDeniedException("no");
         }
 
-        @GetMapping("/api/errors/method-denied")
+        @GetMapping("/api/operator/errors/method-denied")
         void methodDenied() {
             throw new AuthorizationDeniedException("no", new AuthorizationDecision(false));
         }
 
-        @GetMapping("/api/errors/isolation")
+        @GetMapping("/api/operator/errors/isolation")
         void isolation() {
             throw new IllegalStateException(new TenantIsolationException(TenantIsolationException.Kind.NOT_FOUND));
         }
 
-        @GetMapping("/api/errors/broken")
+        @GetMapping("/api/operator/errors/broken")
         void broken() {
             throw new IllegalStateException("secret detail");
         }
@@ -100,8 +102,13 @@ class GlobalExceptionHandlerTest {
 
     @Autowired MockMvc mvc;
 
+    private static RequestPostProcessor operator() {
+        return jwt().jwt(j -> j.claim("tenant_id", "c1"))
+                .authorities(new SimpleGrantedAuthority("ROLE_warehouse-admin"));
+    }
+
     private void expect(MockHttpServletRequestBuilder request, int status, String type) throws Exception {
-        mvc.perform(request.with(jwt().jwt(j -> j.claim("tenant_id", "c1"))))
+        mvc.perform(request.with(operator()))
                 .andExpect(status().is(status))
                 .andExpect(jsonPath("$.type").value(type))
                 .andExpect(jsonPath("$.message").isNotEmpty());
@@ -109,64 +116,64 @@ class GlobalExceptionHandlerTest {
 
     @Test
     void aMissingRequiredHeaderIsABadRequest() throws Exception {
-        expect(post("/api/errors/write").contentType(MediaType.APPLICATION_JSON).content("{}"), 400,
+        expect(post("/api/operator/errors/write").contentType(MediaType.APPLICATION_JSON).content("{}"), 400,
                 "BUSINESS_ERROR");
     }
 
     @Test
     void anUnreadableBodyIsABadRequest() throws Exception {
-        expect(post("/api/errors/write").header("Idempotency-Key", "k")
+        expect(post("/api/operator/errors/write").header("Idempotency-Key", "k")
                 .contentType(MediaType.APPLICATION_JSON).content("{not json"), 400, "BUSINESS_ERROR");
     }
 
     @Test
     void aParameterOfTheWrongTypeIsABadRequest() throws Exception {
-        expect(get("/api/errors/number?value=abc"), 400, "BUSINESS_ERROR");
+        expect(get("/api/operator/errors/number?value=abc"), 400, "BUSINESS_ERROR");
     }
 
     @Test
     void otherRequestMistakesKeepTheirStatus() throws Exception {
-        expect(get("/api/errors/write"), 405, "BUSINESS_ERROR");
-        expect(post("/api/errors/write").header("Idempotency-Key", "k")
+        expect(get("/api/operator/errors/write"), 405, "BUSINESS_ERROR");
+        expect(post("/api/operator/errors/write").header("Idempotency-Key", "k")
                 .contentType(MediaType.TEXT_PLAIN).content("x"), 415, "BUSINESS_ERROR");
     }
 
     @Test
     void anUnknownPathIsNotFound() throws Exception {
-        expect(get("/api/errors/nowhere"), 404, "BUSINESS_ERROR");
+        expect(get("/api/operator/errors/nowhere"), 404, "BUSINESS_ERROR");
     }
 
     @Test
     void aResponseStatusExceptionKeepsItsStatusAndReason() throws Exception {
-        expect(get("/api/errors/conflict"), 409, "BUSINESS_ERROR");
-        mvc.perform(get("/api/errors/conflict").with(jwt().jwt(j -> j.claim("tenant_id", "c1"))))
+        expect(get("/api/operator/errors/conflict"), 409, "BUSINESS_ERROR");
+        mvc.perform(get("/api/operator/errors/conflict").with(operator()))
                 .andExpect(jsonPath("$.message").value("Already approved"));
     }
 
     @Test
     void aClashWithAnotherChangeIsAConflictAndRevealsNothing() throws Exception {
         for (String path : new String[] {"duplicate", "stale", "stale-flush", "duplicate-flush"}) {
-            expect(get("/api/errors/" + path), 409, "BUSINESS_ERROR");
-            mvc.perform(get("/api/errors/" + path).with(jwt().jwt(j -> j.claim("tenant_id", "c1"))))
+            expect(get("/api/operator/errors/" + path), 409, "BUSINESS_ERROR");
+            mvc.perform(get("/api/operator/errors/" + path).with(operator()))
                     .andExpect(jsonPath("$.message").value(not(containsString("secret"))));
         }
     }
 
     @Test
     void deniedAccessIsForbidden() throws Exception {
-        expect(get("/api/errors/denied"), 403, "BUSINESS_ERROR");
-        expect(get("/api/errors/method-denied"), 403, "BUSINESS_ERROR");
+        expect(get("/api/operator/errors/denied"), 403, "BUSINESS_ERROR");
+        expect(get("/api/operator/errors/method-denied"), 403, "BUSINESS_ERROR");
     }
 
     @Test
     void aWrappedIsolationErrorIsStillNotFound() throws Exception {
-        expect(get("/api/errors/isolation"), 404, "BUSINESS_ERROR");
+        expect(get("/api/operator/errors/isolation"), 404, "BUSINESS_ERROR");
     }
 
     @Test
     void anUnexpectedErrorRevealsNothing() throws Exception {
-        expect(get("/api/errors/broken"), 500, "SYSTEM_ERROR");
-        mvc.perform(get("/api/errors/broken").with(jwt().jwt(j -> j.claim("tenant_id", "c1"))))
+        expect(get("/api/operator/errors/broken"), 500, "SYSTEM_ERROR");
+        mvc.perform(get("/api/operator/errors/broken").with(operator()))
                 .andExpect(jsonPath("$.message").value("An unexpected error occurred. Please try again later."));
     }
 }

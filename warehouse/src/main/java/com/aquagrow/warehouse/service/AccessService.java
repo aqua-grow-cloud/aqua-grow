@@ -204,6 +204,7 @@ public class AccessService {
      * @return the token; only its hash is kept, so it cannot be had again
      */
     public String collectToken(String id) {
+        companies.requireEnrolled();
         FeedAccess access = lock(id);
         requireAccount(access);
         requireApproved(access);

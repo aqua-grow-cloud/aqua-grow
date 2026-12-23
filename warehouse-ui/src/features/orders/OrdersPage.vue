@@ -65,7 +65,7 @@
                 density="compact"
                 variant="plain"
                 hide-details
-                :disabled="paymentAction.pending.value"
+                :disabled="!isAdmin || paymentAction.pending.value"
                 @update:model-value="(status: PaymentStatus) => setPayment(item, status)"
               >
                 <template #selection="{ item: selected }">
@@ -95,7 +95,7 @@
                 </v-btn>
               </template>
               <v-btn
-                v-if="item.status === 'CONFIRMED'"
+                v-if="isAdmin && item.status === 'CONFIRMED'"
                 :data-test="`receive-${item.id}`"
                 icon
                 size="small"
@@ -215,6 +215,8 @@ import { useApiAction } from '@/composables/useApiAction'
 import { useIdempotentWrite } from '@/composables/useIdempotentWrite'
 import { useStock } from '@/features/stock/api/stockApi'
 import { useSuppliers } from '@/features/suppliers/api/suppliersApi'
+import { keycloak } from '@/plugins/keycloak'
+import { hasWarehouseAdmin } from '@/plugins/roles'
 import { useNotifyStore } from '@/stores/useNotifyStore'
 import {
   cancelOrder,
@@ -231,6 +233,8 @@ const PAYMENT_OPTIONS = (['UNPAID', 'PAID', 'PARTIAL'] as PaymentStatus[])
   .map((status) => ({ title: sentenceCase(status), value: status }))
 
 const notifyStore = useNotifyStore()
+// Receiving a delivery and recording payment are not ordering
+const isAdmin = hasWarehouseAdmin(keycloak.tokenParsed)
 
 const { data: orderData, isLoading, error } = useOrders()
 const { data: supplierData } = useSuppliers()

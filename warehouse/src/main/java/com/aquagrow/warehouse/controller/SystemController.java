@@ -19,8 +19,8 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
- * What the api's system login may do when no user is signed in: undo a draw it could not record, finish a return,
- * and close an access when a batch ends. It can never draw. The login has no company, so each request names one,
+ * What the api's service account may do when no user is signed in: undo a draw it could not record, finish a return,
+ * and close an access when a batch ends. Each request names its company,
  * and the services check that the record belongs to it.
  */
 @RestController

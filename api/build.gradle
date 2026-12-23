@@ -10,6 +10,8 @@ configurations {
 }
 
 dependencies {
+    implementation project(':api:warehouse-client')
+
     implementation 'org.springframework.boot:spring-boot-starter-data-jpa'
     implementation 'org.springframework.boot:spring-boot-starter-security'
     implementation 'org.springframework.boot:spring-boot-starter-web'
@@ -38,6 +40,9 @@ dependencies {
 // MigrationUpgradeTest reads a copy of the base branch's resources. Declare it, so that a cached or
 // up-to-date result from a run without it cannot stand in for the upgrade check.
 tasks.named('test') {
+    // CI runs :api:test, which would otherwise skip the client's tests
+    dependsOn ':api:warehouse-client:test'
+
     def baseDir = providers.environmentVariable('MIGRATION_BASE_DIR')
     inputs.property('migrationBaseDir', baseDir.orElse(''))
     if (baseDir.present) {
