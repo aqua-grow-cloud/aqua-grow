@@ -1,6 +1,7 @@
 import { createRouter, createWebHistory } from 'vue-router'
 
-const router = createRouter({
+/** Made after sign-in: the history reads the address when it is created, and would write the callback back. */
+export const createAppRouter = () => createRouter({
   history: createWebHistory(),
   routes: [
     { path: '/', name: 'usage', component: () => import('../features/usage/UsagePage.vue') },
@@ -12,5 +13,3 @@ const router = createRouter({
     { path: '/:path(.*)*', redirect: '/' },
   ],
 })
-
-export default router

@@ -3,22 +3,20 @@ import { createPinia } from 'pinia'
 import { createApp } from 'vue'
 
 import App from './App.vue'
-import keycloakPlugin from './plugins/keycloak'
+import { startApp } from './bootstrap'
 import vuetify from './plugins/vuetify'
-import router from './router'
 
 const queryClient = new QueryClient()
 
 const app = createApp(App)
 
 app.use(createPinia())
-app.use(router)
 app.use(vuetify)
 app.use(VueQueryPlugin, { queryClient })
 
 // Keycloak signs the user in before anything is shown
-keycloakPlugin.install(app).then(() => {
+startApp(app).then(() => {
   app.mount('#app')
 }).catch(() => {
-  console.error('Failed to install Keycloak plugin')
+  console.error('Failed to start the app')
 })
