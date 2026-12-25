@@ -23,7 +23,9 @@ public class SecurityConfig {
 
     @Bean
     public SecurityFilterChain securityFilterChain(HttpSecurity http,
-            @org.springframework.beans.factory.annotation.Value("${aquagrow.mcp.resource-uri}") String resourceUri) throws Exception {
+            @org.springframework.beans.factory.annotation.Value("${aquagrow.mcp.resource-uri}") String resourceUri,
+            @org.springframework.beans.factory.annotation.Value("${spring.security.oauth2.resourceserver.jwt.issuer-uri}")
+            String issuerUri) throws Exception {
         http
                 .csrf(csrf -> csrf.disable())
                 .authorizeHttpRequests(auth -> auth
@@ -33,6 +35,10 @@ public class SecurityConfig {
                         .anyRequest().authenticated())
                 .oauth2ResourceServer(oauth2 -> oauth2
                         .jwt(Customizer.withDefaults())
+                        // Spring Security serves /.well-known/oauth-protected-resource itself, ahead of any
+                        // controller. It must name Keycloak, or Claude tries to log in against this server.
+                        .protectedResourceMetadata(metadata -> metadata.protectedResourceMetadataCustomizer(
+                                builder -> builder.authorizationServer(issuerUri)))
                         .authenticationEntryPoint(new ResourceMetadataEntryPoint(resourceUri)));
 
         return http.build();
