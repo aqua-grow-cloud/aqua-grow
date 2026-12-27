@@ -22,6 +22,7 @@
             color="primary"
             density="compact"
             class="rounded-lg"
+            :disabled="unavailable || (financeOn && isLoading)"
             @click="exportPivotCsv"
           >
             Export Pivot
@@ -30,6 +31,11 @@
       </div>
     </v-card-title>
 
+    <ExpensesUnavailable v-if="unavailable" @retry="retry" />
+    <div v-else-if="financeOn && isLoading" class="d-flex justify-center py-8">
+      <v-progress-circular indeterminate color="primary"></v-progress-circular>
+    </div>
+    <template v-else>
     <!-- Filter Panel -->
     <v-expand-transition>
       <div v-if="showFilters" class="px-6 py-4 bg-blue-grey-lighten-5 border-b">
@@ -75,7 +81,7 @@
               closable-chips
             ></v-select>
           </v-col>
-          <v-col cols="12" sm="6" md="3">
+          <v-col v-if="!financeOn" cols="12" sm="6" md="3">
             <v-select
               v-model="filters.macroInvestments"
               :items="macroOptions"
@@ -254,23 +260,28 @@
       <div>No expenditure records found{{ activeFilterCount > 0 ? ' matching the current filters' : '' }}.</div>
       <v-btn v-if="activeFilterCount > 0" variant="text" color="primary" class="mt-2" @click="clearFilters">Clear Filters</v-btn>
     </v-card-text>
+    </template>
   </v-card>
 </template>
 
 <script setup lang="ts">
 import {computed, reactive, ref} from 'vue';
-import {useExpenditures} from '../composables/useExpenditures';
+import {isFinanceOn} from '../api/financeClient';
+import {useFarmExpenses} from '../composables/useFarmExpenses';
 import {useBatches} from '../../batches/composables/useBatches';
 import type {Expenditure} from '@/api/generated/model';
+import ExpensesUnavailable from './ExpensesUnavailable.vue';
 
-const { expenditures } = useExpenditures();
+const financeOn = isFinanceOn();
+const { expenses: expenditures, unavailable, isLoading, retry } = useFarmExpenses();
 const { getBatchById } = useBatches();
 
 // ─── Group By ───────────────────────────────────────────────────────────────
 
 const groupByOptions = [
   { title: 'Batch', value: 'batch' },
-  { title: 'Macro Investment', value: 'macro' },
+  // Finance has one list of types instead
+  ...(financeOn ? [] : [{ title: 'Macro Investment', value: 'macro' }]),
   { title: 'Category / Type', value: 'category' },
   { title: 'Sub-Type', value: 'subType' },
   { title: 'Month', value: 'month' },

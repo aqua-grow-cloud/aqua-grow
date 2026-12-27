@@ -2,11 +2,11 @@
   <v-container fluid>
     <PageHeader
         title="Finance Dashboard"
-        :action-label="store.isManager ? 'Log Entry' : undefined"
+        :action-label="store.isManager && !financeOn ? 'Log Entry' : undefined"
         @action="() => { editingExpenditure = null; dialog = true; }"
     />
 
-    <v-row v-if="!store.isManager">
+    <v-row v-if="!maySeeMoney">
       <v-col cols="12">
         <v-alert type="error" variant="tonal" title="Access Denied">
           Only Managers and Admins can view or add financial data.
@@ -37,7 +37,8 @@
       <v-window v-model="tab">
         <!-- Expenditure Tab -->
         <v-window-item value="expenditure">
-          <v-card variant="outlined" class="rounded-lg shadow-sm">
+          <FinanceExpenses v-if="financeOn" />
+          <v-card v-else variant="outlined" class="rounded-lg shadow-sm">
             <v-card-title class="px-6 py-4 bg-slate-50 border-b">
                 <div class="d-flex align-center justify-space-between w-100 flex-wrap gap-4">
                     <div class="d-flex align-center">
@@ -226,7 +227,8 @@
 
           <!-- Summary Alert -->
           <v-alert
-            v-if="grandTotalInc > grandTotalExp"
+            v-if="outgoingsKnown && grandTotalInc > grandTotalExp"
+            data-test="net-position"
             type="success"
             variant="tonal"
             class="mt-6 rounded-lg"
@@ -251,6 +253,7 @@
 
     <!-- Entry Dialog -->
     <ExpenditureDialog
+      v-if="!financeOn"
       v-model="dialog"
       :expenditure="editingExpenditure"
       @save="handleSaveExpenditure"
@@ -305,13 +308,22 @@ import ExpenditureDialog from './components/ExpenditureDialog.vue';
 import HarvestLogDialog from './components/HarvestLogDialog.vue';
 import BalancePivotTable from './components/BalancePivotTable.vue';
 import ExpenditurePivotTable from './components/ExpenditurePivotTable.vue';
+import FinanceExpenses from './components/FinanceExpenses.vue';
 import {expenditureService} from './api/expenditureService';
+import {isFinanceOn, mayUseFinance} from './api/financeClient';
+import {useFarmExpenses} from './composables/useFarmExpenses';
 import {harvestLogService} from '../harvesting/api/harvestLogService';
 import {useHarvestLogs} from '../harvesting/composables/useHarvestLogs';
 import {useBatches} from '../batches/composables/useBatches';
 import type {Expenditure, HarvestLog} from '@/api/generated/model';
 
 const store = useAquaStore();
+const financeOn = isFinanceOn();
+const maySeeMoney = computed(() => store.isManager && (!financeOn || mayUseFinance()));
+const financeExpenses = financeOn ? useFarmExpenses() : null;
+/** Without finance's answer there is no net position to show. */
+const outgoingsKnown = computed(() => !financeExpenses
+    || (!financeExpenses.unavailable.value && !financeExpenses.isLoading.value));
 const dialog = ref(false);
 const editingExpenditure = ref<Expenditure | null>(null);
 const deleteDialog = ref(false);
@@ -515,7 +527,8 @@ const grandTotalExp = computed(() => {
     // For now, we can sum the currently visible items or remove this total if misleading.
     // Given the pivot request was about "views", maybe total is less important on raw list or needs separate API.
     // Returning sum of loaded items for now.
-    return serverItems.value.reduce((sum, item) => sum + (item.amount || 0), 0);
+    const items = financeExpenses ? financeExpenses.expenses.value : serverItems.value;
+    return items.reduce((sum, item) => sum + (item.amount || 0), 0);
 });
 
 const grandTotalInc = computed(() => harvestLogs.value?.reduce((sum: number, log: HarvestLog) => sum + (log.revenue || 0), 0) || 0);

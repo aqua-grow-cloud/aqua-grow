@@ -188,6 +188,7 @@
     />
 
     <ExpenditureDialog
+      v-if="!financeOn"
       v-model="seedExpenditureDialog"
       title="Log Seed Purchase Expenditure"
       :expenditure="pendingExpenditure as any"
@@ -237,6 +238,7 @@ import PageHeader from '../../components/PageHeader.vue';
 import {useBatches} from './composables/useBatches';
 import {usePonds} from '../ponds/composables/usePonds';
 import {fishTypeService} from '../settings/api/fishTypeService';
+import {financeAppLink, isFinanceOn} from '../finance/api/financeClient';
 import {useExpenditures} from '../finance/composables/useExpenditures';
 import type {Batch as ApiBatch, Expenditure, FishSeed as ApiFishSeed} from '../../api/generated/model';
 
@@ -251,6 +253,7 @@ const moveDialog = ref(false);
 const seedExpenditureDialog = ref(false);
 const seedSnackbar = ref(false);
 const pendingExpenditure = ref<Omit<Expenditure, 'id'> | null>(null);
+const pendingBatchName = ref<string | undefined>();
 const editedBatch = ref<ApiBatch | undefined>(undefined);
 const selectedSeed = ref<any | null>(null);
 const batchFilter = ref<string | null>(null);
@@ -265,7 +268,8 @@ const { batches, create: createBatch, update: updateBatch, addSeed: addBatchSeed
 })));
 const { ponds, getPondById } = usePonds();
 const { data: fishTypes } = fishTypeService.useGetAll();
-const { create: createExpenditure } = useExpenditures();
+const financeOn = isFinanceOn();
+const createExpenditure = financeOn ? null : useExpenditures().create;
 
 const batchHeaders = [
   { title: 'Batch Name', key: 'name' },
@@ -416,6 +420,7 @@ async function handleBatchFormSave(batchData: Partial<ApiBatch>) {
     const seed = batchData.fishSeeds?.[0] as any;
     if (seed?.unitPrice > 0) {
         pendingExpenditure.value = buildSeedExpenditure(seed, newBatch?.id);
+        pendingBatchName.value = newBatch?.name ?? batchData.name;
         seedSnackbar.value = true;
     }
 }
@@ -426,6 +431,7 @@ async function handleAddSeed(payload: { batchId: string; seed: ApiFishSeed }) {
     const seed = payload.seed as any;
     if (seed.unitPrice > 0) {
         pendingExpenditure.value = buildSeedExpenditure(seed, payload.batchId);
+        pendingBatchName.value = batches.value?.find((batch) => batch.id === payload.batchId)?.name;
         seedSnackbar.value = true;
     }
 }
@@ -444,11 +450,30 @@ function buildSeedExpenditure(seed: any, batchId?: string): Omit<Expenditure, 'i
 
 function openSeedExpenditureDialog() {
     seedSnackbar.value = false;
+    if (financeOn) {
+        openSeedExpenseInFinance();
+        return;
+    }
     seedExpenditureDialog.value = true;
 }
 
+function openSeedExpenseInFinance() {
+    const seed = pendingExpenditure.value;
+    if (!seed) return;
+    window.open(financeAppLink('/expenses/new', {
+        type: 'SEED',
+        date: seed.date,
+        detail: seed.subType,
+        // Drops the crumbs of the multiplication (1100 × 1.1); finance asks again about more than two decimals
+        amount: String(Number(seed.amount?.toFixed(6))),
+        description: seed.description,
+        batchId: seed.batchId,
+        batchName: pendingBatchName.value,
+    }), '_blank', 'noopener');
+}
+
 async function handleSeedExpenditure(data: Omit<Expenditure, 'id'>) {
-    await createExpenditure(data);
+    await createExpenditure?.(data);
     seedExpenditureDialog.value = false;
     pendingExpenditure.value = null;
 }

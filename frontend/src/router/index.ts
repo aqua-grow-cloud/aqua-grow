@@ -1,4 +1,5 @@
 import {createRouter, createWebHistory} from 'vue-router'
+import {financeAppLink, isFinanceOn} from '../features/finance/api/financeClient'
 
 /** Made after sign-in: the history reads the address when it is created, and would write the callback back. */
 export const createAppRouter = () => createRouter({
@@ -52,6 +53,11 @@ export const createAppRouter = () => createRouter({
         {
             path: '/payroll',
             name: 'payroll',
+            beforeEnter: () => {
+                if (!isFinanceOn()) return true
+                window.location.replace(financeAppLink('/pay'))
+                return false
+            },
             component: () => import('../features/payroll/PayrollPage.vue')
         },
         {

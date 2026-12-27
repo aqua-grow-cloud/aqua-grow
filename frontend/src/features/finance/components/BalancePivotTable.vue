@@ -7,7 +7,11 @@
       </div>
     </v-card-title>
 
-    <v-table hover>
+    <ExpensesUnavailable v-if="unavailable" @retry="retry" />
+    <div v-else-if="financeOn && isLoading" class="d-flex justify-center py-8">
+      <v-progress-circular indeterminate color="primary"></v-progress-circular>
+    </div>
+    <v-table v-else hover>
       <thead>
         <tr class="bg-grey-lighten-4">
           <th class="text-subtitle-2 font-weight-bold">Batch</th>
@@ -51,11 +55,14 @@
 
 <script setup lang="ts">
 import { computed } from 'vue';
-import { useExpenditures } from '../composables/useExpenditures';
+import { isFinanceOn } from '../api/financeClient';
+import { useFarmExpenses } from '../composables/useFarmExpenses';
 import { useHarvestLogs } from '../../harvesting/composables/useHarvestLogs';
 import { useBatches } from '../../batches/composables/useBatches';
+import ExpensesUnavailable from './ExpensesUnavailable.vue';
 
-const { expenditures } = useExpenditures();
+const financeOn = isFinanceOn();
+const { expenses: expenditures, unavailable, isLoading, retry } = useFarmExpenses();
 const { harvestLogs } = useHarvestLogs();
 const { batches, getBatchById } = useBatches();
 
