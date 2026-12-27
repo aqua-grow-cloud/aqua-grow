@@ -99,7 +99,7 @@ class DrawServiceTest {
 
     private void clear() {
         for (String table : List.of("feed_issues", "reservations", "idempotency_keys", "company_prices",
-                "stock_movements", "stock_items", "feed_access", "companies")) {
+                "stock_movements", "stock_items", "feed_access_changes", "feed_access", "companies")) {
             jdbc.update("delete from warehouse." + table);
         }
     }

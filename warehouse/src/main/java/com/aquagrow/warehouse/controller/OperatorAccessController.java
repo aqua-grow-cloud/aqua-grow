@@ -36,24 +36,22 @@ public class OperatorAccessController {
         return OperatorScope.call(() -> {
             Map<String, String> names = companyService.findAll().stream()
                     .collect(Collectors.toMap(Company::getTenantId, Company::getName));
-            return accessService.findAll(status).stream()
-                    .map(access -> AccessResponse.of(access, accessService.today(), names.get(access.getTenantId())))
-                    .toList();
+            return accessService.toResponses(accessService.findAll(status), names);
         });
     }
 
     @PostMapping("/{id}/approve")
     public AccessResponse approve(@PathVariable String id, @Valid @RequestBody AccessApproval approval) {
-        return OperatorScope.call(() -> AccessResponse.of(accessService.approve(id, approval), accessService.today()));
+        return OperatorScope.call(() -> accessService.toResponse(accessService.approve(id, approval)));
     }
 
     @PostMapping("/{id}/reject")
     public AccessResponse reject(@PathVariable String id) {
-        return OperatorScope.call(() -> AccessResponse.of(accessService.reject(id), accessService.today()));
+        return OperatorScope.call(() -> accessService.toResponse(accessService.reject(id)));
     }
 
     @PostMapping("/{id}/revoke")
     public AccessResponse revoke(@PathVariable String id) {
-        return OperatorScope.call(() -> AccessResponse.of(accessService.revoke(id), accessService.today()));
+        return OperatorScope.call(() -> accessService.toResponse(accessService.revoke(id)));
     }
 }

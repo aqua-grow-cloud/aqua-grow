@@ -21,6 +21,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.util.List;
+import java.util.Map;
 
 /**
  * A company's requests for feed. Only asking takes an Idempotency-Key: collecting a token must not be stored as a
@@ -42,15 +43,13 @@ public class AccessController {
         // The account is part of the request, so that one branch cannot be handed another's result
         return idempotency.execute(caller.companyId(), idempotencyKey,
                 IdempotentRequest.of("access-requests.create", request, caller.accountId()), AccessResponse.class,
-                () -> AccessResponse.of(accessService.request(request), accessService.today()));
+                () -> accessService.toResponse(accessService.request(request)));
     }
 
     /** Every request of the caller's company. */
     @GetMapping("/mine")
     public List<AccessResponse> mine() {
-        return accessService.findMine().stream()
-                .map(access -> AccessResponse.of(access, accessService.today()))
-                .toList();
+        return accessService.toResponses(accessService.findMine(), Map.of());
     }
 
     /** A new token, which replaces the last. Never cached. */
@@ -63,6 +62,6 @@ public class AccessController {
 
     @PostMapping("/{id}/close")
     public AccessResponse close(@PathVariable String id) {
-        return AccessResponse.of(accessService.close(id), accessService.today());
+        return accessService.toResponse(accessService.close(id));
     }
 }

@@ -1,11 +1,16 @@
 package com.aquagrow.warehouse.service;
 
 import com.aquagrow.warehouse.dto.AccessApproval;
+import com.aquagrow.warehouse.dto.AccessChangeResponse;
 import com.aquagrow.warehouse.dto.AccessRequest;
+import com.aquagrow.warehouse.dto.AccessResponse;
 import com.aquagrow.warehouse.exception.BusinessException;
+import com.aquagrow.warehouse.model.AccessChangeStatus;
 import com.aquagrow.warehouse.model.AccessStatus;
 import com.aquagrow.warehouse.model.Company;
 import com.aquagrow.warehouse.model.FeedAccess;
+import com.aquagrow.warehouse.model.FeedAccessChange;
+import com.aquagrow.warehouse.repository.FeedAccessChangeRepository;
 import com.aquagrow.warehouse.repository.FeedAccessRepository;
 import com.aquagrow.warehouse.security.Caller;
 import com.aquagrow.warehouse.security.CallerContext;
@@ -29,11 +34,15 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.Base64;
+import java.util.Comparator;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.function.BinaryOperator;
+import java.util.function.Function;
+import java.util.stream.Collectors;
 
 /**
  * Batches ask for feed, the operator decides, and the account that asked collects a token to draw with.
@@ -61,6 +70,7 @@ public class AccessService {
     private static final String NOT_VALID = "The feed token is not valid";
 
     private final FeedAccessRepository accesses;
+    private final FeedAccessChangeRepository changes;
     private final CompanyService companies;
     private final LateEntry lateEntry;
     private final EntityManager entityManager;
@@ -105,6 +115,46 @@ public class AccessService {
     public List<FeedAccess> findAll(AccessStatus status) {
         requireOperator();
         return status == null ? accesses.findAll(newestFirst()) : accesses.findByStatus(status, newestFirst());
+    }
+
+    /**
+     * The accesses as callers see them, each with the last change asked for.
+     *
+     * @param companyNames by company id, for the operator; empty for a farm
+     */
+    @Transactional(readOnly = true)
+    public List<AccessResponse> toResponses(List<FeedAccess> found, Map<String, String> companyNames) {
+        if (found.isEmpty()) {
+            return List.of();
+        }
+        LocalDate today = today();
+        Map<String, FeedAccessChange> latest = changes.findByAccessIdIn(found.stream().map(FeedAccess::getId).toList())
+                .stream().collect(Collectors.toMap(FeedAccessChange::getAccessId, Function.identity(),
+                        BinaryOperator.maxBy(Comparator.comparing(FeedAccessChange::getCreatedAt))));
+        return found.stream().map(access -> toResponse(access, latest.get(access.getId()),
+                companyNames.get(access.getTenantId()), today)).toList();
+    }
+
+    /** One access as its farm, or the operator who decided on it, sees it. */
+    @Transactional(readOnly = true)
+    public AccessResponse toResponse(FeedAccess access) {
+        return toResponses(List.of(access), Map.of()).getFirst();
+    }
+
+    private AccessResponse toResponse(FeedAccess access, FeedAccessChange latest, String companyName,
+                                      LocalDate today) {
+        boolean drawable = lateEntry.isDrawable(access, today);
+        // A change sent in time can still be approved after late entry, so the farm may still replace it
+        boolean waiting = latest != null && latest.getStatus() == AccessChangeStatus.PENDING;
+        return new AccessResponse(access.getId(), access.getTenantId(), companyName, access.getAccountId(),
+                access.getBatchId(), access.getBatchName(), List.copyOf(access.getPondNames()),
+                List.copyOf(access.getRequestedFeedTypes()), access.getExpectedKgPerDay(),
+                access.getRequestedFrom(), access.getRequestedTo(), List.copyOf(access.getFeedTypes()),
+                access.getMaxKgPerDay(), access.getValidFrom(), access.getValidTo(), access.getStatus(),
+                access.isExpiredOn(today), access.getTokenIssuedAt() != null, access.getCreatedAt(),
+                access.getDecidedAt(), lateEntry.lastDay(access), drawable,
+                access.getStatus() == AccessStatus.APPROVED && (drawable || waiting),
+                latest == null ? null : AccessChangeResponse.of(latest, access, companyName));
     }
 
     /** Grants no more than was asked: fewer feed types, a lower daily maximum, a shorter period. */

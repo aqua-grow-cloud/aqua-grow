@@ -71,6 +71,7 @@ class AccessServiceTest {
     }
 
     private void clear() {
+        jdbc.update("delete from warehouse.feed_access_changes");
         jdbc.update("delete from warehouse.feed_access");
         jdbc.update("delete from warehouse.companies");
     }
