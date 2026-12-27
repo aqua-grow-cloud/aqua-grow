@@ -16,6 +16,8 @@ export default createVuetify({
             mdi,
         },
     },
+    // Words as they are written, not in capitals
+    defaults: { VBtn: { class: 'text-none' } },
     theme: {
         defaultTheme: 'professionalTheme',
         themes: {

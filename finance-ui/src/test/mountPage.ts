@@ -1,10 +1,11 @@
 import { QueryClient, VueQueryPlugin } from '@tanstack/vue-query'
-import { flushPromises, mount } from '@vue/test-utils'
+import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import { createPinia } from 'pinia'
 import { createVuetify } from 'vuetify'
 import * as components from 'vuetify/components'
 import * as directives from 'vuetify/directives'
 import type { Component, Plugin } from 'vue'
+import { createMemoryHistory, createRouter } from 'vue-router'
 
 /** Mounts a page with the app's plugins: real Vuetify, a fresh query cache and store, and any others given. */
 export async function mountPage(page: Component, plugins: Plugin[] = []) {
@@ -57,4 +58,34 @@ export function last<T>(items: T[]): T {
     throw new Error('The list is empty')
   }
   return items[items.length - 1]!
+}
+
+/** Clicks an element, which must be there, and waits for what follows. */
+export async function click(selector: string) {
+  const element = find(selector)
+  if (!element) {
+    throw new Error(`Nothing matches ${selector}`)
+  }
+  element.click()
+  await flushPromises()
+}
+
+/** Chooses a value in the select with this label; the last one mounted, so an open dialog's before the page's. */
+export async function choose(wrapper: VueWrapper, label: string, value: unknown) {
+  const selects = wrapper.findAllComponents({ name: 'VSelect' }).filter((select) => select.props('label') === label)
+  last(selects).vm.$emit('update:modelValue', value)
+  await flushPromises()
+}
+
+/** A router that stays in memory, at this address. */
+export async function routerAt(path: string) {
+  const router = createRouter({
+    history: createMemoryHistory(),
+    routes: [
+      { path: '/expenses/:form(new)?', component: { template: '<div />' } },
+      { path: '/:path(.*)*', component: { template: '<div />' } },
+    ],
+  })
+  await router.push(path)
+  return router
 }

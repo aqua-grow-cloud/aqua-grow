@@ -1,1 +1,74 @@
-<template><v-container /></template>
+<template>
+  <v-container fluid>
+    <PageHeader :title="formatMonth(month)">
+      <template #actions>
+        <v-btn color="primary" variant="flat" prepend-icon="mdi-plus" size="small" to="/expenses/new">Add expense</v-btn>
+      </template>
+    </PageHeader>
+
+    <SummaryCards :summary="summary.data.value" />
+
+    <v-alert v-if="loadError" type="error" variant="tonal" class="mb-4">{{ loadError }}</v-alert>
+
+    <v-card variant="outlined" class="rounded-lg">
+      <v-card-title class="text-subtitle-1">To do</v-card-title>
+      <v-progress-linear v-if="isLoading" indeterminate color="primary" />
+      <v-list v-if="waiting.length > 0" density="comfortable">
+        <v-list-item
+          v-for="task in waiting"
+          :key="task.to"
+          :title="task.title"
+          :to="task.to"
+          append-icon="mdi-chevron-right"
+        />
+      </v-list>
+      <v-card-text v-else-if="!isLoading && !loadError" class="text-grey-darken-1">Nothing is waiting</v-card-text>
+    </v-card>
+  </v-container>
+</template>
+
+<script setup lang="ts">
+import { computed, ref } from 'vue'
+
+import { errorMessage } from '@/api/client'
+import { formatMonth, lastDayOf, today } from '@/api/format'
+import PageHeader from '@/components/PageHeader.vue'
+import { type ExpenseQuery, useExpenses, useSummary } from '../expenses/api/expensesApi'
+import SummaryCards from '../expenses/components/SummaryCards.vue'
+
+const month = today().slice(0, 7)
+const summary = useSummary(ref({ from: `${month}-01`, to: lastDayOf(month) }))
+
+/** How many expenses match, of every month. */
+const count = (filter: Partial<ExpenseQuery>) => useExpenses(ref({ ...filter, page: 0, size: 1 }))
+const review = count({ needsReview: true })
+const unpaid = count({ status: 'UNPAID' })
+const partPaid = count({ status: 'PART_PAID' })
+
+const words = (total: number, one: string, many: string) => `${total} ${total === 1 ? one : many}`
+
+const waiting = computed(() => [
+  {
+    total: review.data.value?.total ?? 0,
+    title: words(review.data.value?.total ?? 0, 'copied expense needs a type', 'copied expenses need a type'),
+    to: '/expenses?needsReview=true',
+  },
+  {
+    total: unpaid.data.value?.total ?? 0,
+    title: words(unpaid.data.value?.total ?? 0, 'unpaid expense', 'unpaid expenses'),
+    to: '/expenses?status=UNPAID',
+  },
+  {
+    total: partPaid.data.value?.total ?? 0,
+    title: words(partPaid.data.value?.total ?? 0, 'part-paid expense', 'part-paid expenses'),
+    to: '/expenses?status=PART_PAID',
+  },
+].filter((task) => task.total > 0))
+
+const queries = [summary, review, unpaid, partPaid]
+const isLoading = computed(() => queries.some((query) => query.isLoading.value))
+const loadError = computed(() => {
+  const failed = queries.find((query) => query.error.value)
+  return failed ? errorMessage(failed.error.value) : null
+})
+</script>
