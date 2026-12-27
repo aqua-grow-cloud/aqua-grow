@@ -33,7 +33,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.Optional;
+import java.util.Objects;
 import java.util.Set;
 import java.util.function.Function;
 import java.util.stream.Collectors;
@@ -92,9 +92,10 @@ public class LeaseService {
         requirePeriod(l.start(), l.end());
         List<PondRef> ponds = requirePonds(l.ponds());
         BigDecimal total = requireTotal(l.total(), l.instalments());
+        l.instalments().forEach(i -> requireDueDate(i.dueDate(), l.start()));
         List<String> warnings = new ArrayList<>(overlaps(ponds, l.start(), l.end()));
         l.instalments().stream().map(NewInstalment::dueDate)
-                .filter(due -> due != null && (due.isBefore(l.start()) || due.isAfter(l.end())))
+                .filter(due -> due.isBefore(l.start()) || due.isAfter(l.end()))
                 .forEach(due -> warnings.add("The instalment due on " + day(due) + " is outside the lease's dates"));
 
         Caller caller = CallerContext.require();
@@ -119,7 +120,7 @@ public class LeaseService {
                     Money.ZERO));
         }
         if (l.replacesExpenseId() != null) {
-            replaceCopied(l.replacesExpenseId(), owner, total, made).ifPresent(warnings::add);
+            warnings.addAll(replaceCopied(l.replacesExpenseId(), owner, total, made));
         }
         return new LeaseResult(lease, warnings);
     }
@@ -154,14 +155,20 @@ public class LeaseService {
         }
         lease.setEndedOn(end);
         lease.setEndReason(why);
+        lease.setEndedAt(clock.instant());
+        lease.setEndedBy(CallerContext.require().userName());
         return lease;
     }
 
     /**
      * Corrects one instalment, and with it the lease's total. Its payments stay with it. An amount of zero says that
      * nothing is owed, which is how a past instalment is taken off.
+     *
+     * @param shownExpenseId the instalment's expense as the person saw it; another by now means that someone else
+     *                       corrected it, and this correction would undo theirs
      */
-    public Lease correctInstalment(String instalmentId, NewInstalment replacement, String reason) {
+    public Lease correctInstalment(String instalmentId, String shownExpenseId, NewInstalment replacement,
+                                   String reason) {
         LeaseInstalment instalment = leaseInstalments.findById(instalmentId).orElseThrow(NotFoundException::new);
         Lease lease = leases.lock(instalment.getLeaseId()).orElseThrow(NotFoundException::new);
         Expense current = expenses.latestOf(ExpenseSource.LEASE, List.of(instalmentId)).stream()
@@ -169,6 +176,10 @@ public class LeaseService {
         if (!current.isLive()) {
             throw new BusinessException("This instalment was cancelled when the lease was ended");
         }
+        if (!current.getId().equals(shownExpenseId)) {
+            throw new BusinessException("This instalment was changed meanwhile. Close this and look at it again.");
+        }
+        requireDueDate(replacement.dueDate(), lease.getStartDate());
         if (Money.exact(replacement.amount()).signum() < 0) {
             throw new BusinessException("The amount cannot be less than zero");
         }
@@ -182,9 +193,12 @@ public class LeaseService {
                 i.batchName());
     }
 
-    /** Cancels a copied lease expense and moves its payments onto the instalments, the earliest due first. */
-    private Optional<String> replaceCopied(String expenseId, String owner, BigDecimal total,
-                                           List<Expense> made) {
+    /**
+     * Cancels a copied lease expense and moves its payments onto the instalments, the earliest due first.
+     *
+     * @return what the farm's figures lose or gain by it
+     */
+    private List<String> replaceCopied(String expenseId, String owner, BigDecimal total, List<Expense> made) {
         Expense old = expenses.findById(expenseId).orElseThrow(NotFoundException::new);
         if (old.getSource() != ExpenseSource.IMPORT || old.getType() != ExpenseType.LEASE
                 || old.getAmount().signum() <= 0) {
@@ -218,9 +232,22 @@ public class LeaseService {
                 due = due.subtract(part);
             }
         }
-        return old.getAmount().compareTo(total) == 0 ? Optional.empty()
-                : Optional.of("The copied expense was ₹" + old.getAmount().toPlainString()
-                        + ", and this lease costs ₹" + total.toPlainString());
+        List<String> warnings = new ArrayList<>();
+        if (old.getAmount().compareTo(total) != 0) {
+            warnings.add("The copied expense was ₹" + old.getAmount().toPlainString() + ", and this lease costs ₹"
+                    + total.toPlainString());
+        }
+        if (old.getBatchName() != null && made.stream().noneMatch(expense -> sameBatch(expense, old))) {
+            warnings.add("The copied expense belonged to " + old.getBatchName()
+                    + ", and no instalment does, so that batch no longer bears this cost");
+        }
+        return warnings;
+    }
+
+    /** By name when either came from a file, which gives no id. */
+    private static boolean sameBatch(Expense a, Expense b) {
+        return a.getBatchId() != null && b.getBatchId() != null ? a.getBatchId().equals(b.getBatchId())
+                : Objects.equals(a.getBatchName(), b.getBatchName());
     }
 
     /** One warning for each pond that another lease covers on the same dates. */
@@ -243,15 +270,24 @@ public class LeaseService {
         return DAY.format(date);
     }
 
+    private static void requireDueDate(LocalDate due, LocalDate start) {
+        ExpenseService.requireDate(due);
+        requireWithin(due, start);
+    }
+
+    private static void requireWithin(LocalDate date, LocalDate start) {
+        if (date.isAfter(start.plusYears(MAX_YEARS))) {
+            throw new BusinessException("The year " + date.getYear() + " cannot be right");
+        }
+    }
+
     private static void requirePeriod(LocalDate start, LocalDate end) {
         ExpenseService.requireDate(start);
         ExpenseService.requireDate(end);
         if (end.isBefore(start)) {
             throw new BusinessException("The lease cannot end before it starts");
         }
-        if (end.isAfter(start.plusYears(MAX_YEARS))) {
-            throw new BusinessException("The year " + end.getYear() + " cannot be right");
-        }
+        requireWithin(end, start);
     }
 
     private static List<PondRef> requirePonds(List<PondRef> ponds) {

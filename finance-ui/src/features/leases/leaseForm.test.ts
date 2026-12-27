@@ -15,6 +15,8 @@ describe('suggestedTotal', () => {
     // Not whole years: one year's rent, for the person to change
     ['10', '1000', '2027-01-01', '2027-06-30', 10000],
     ['10', '1000', '', '', 10000],
+    // A year typed with a fifth digit
+    ['10', '1000', '2027-01-01', '20271-12-31', 10000],
     ['0.333', '100.01', '2027-01-01', '2027-12-31', 33.3],
   ])('is %s acres at %s from %s to %s: %d', (acres, rate, start, end, total) => {
     expect(suggestedTotal(form(acres, rate, start, end))).toBe(total)

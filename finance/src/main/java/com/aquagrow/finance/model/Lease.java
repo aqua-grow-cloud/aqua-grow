@@ -62,6 +62,12 @@ public class Lease implements TenantOwned {
     @Column(name = "end_reason", length = 500)
     private String endReason;
 
+    @Column(name = "ended_at")
+    private Instant endedAt;
+
+    @Column(name = "ended_by")
+    private String endedBy;
+
     @Column(name = "created_at", nullable = false)
     private Instant createdAt;
 

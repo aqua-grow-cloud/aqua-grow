@@ -2,6 +2,7 @@ import type { VueWrapper } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { Lease } from '@/api/types'
+import { useNotifyStore } from '@/stores/useNotifyStore'
 import { detailOf } from '@/test/expenses'
 import { fakeFinance, type Handler, refusal } from '@/test/fakeFinance'
 import { instalment, lease } from '@/test/leases'
@@ -92,6 +93,7 @@ describe('LeaseDetailPage', () => {
     await click('[data-test="save"]')
 
     expect(dialogInput('Reason').value).toBe('Sold')
+    expect(useNotifyStore().message).toContain('partly paid')
   })
 
   it.each([['6,00,000', 600000], ['0', 0]])('corrects an instalment to %s', async (text, amount) => {
@@ -103,6 +105,7 @@ describe('LeaseDetailPage', () => {
     await click('[data-test="save"]')
 
     expect(body('/api/lease-instalments/i2/correct')).toEqual({
+      expenseId: 'e-i2',
       instalment: { dueDate: '2027-07-01', amount, batchId: null, batchName: null }, reason: 'Agreed',
     })
   })
@@ -119,16 +122,23 @@ describe('LeaseDetailPage', () => {
 
   it('shows an ended lease with its reason, without actions on what was cancelled', async () => {
     await open(lease('l1', {
-      status: 'ENDED', end: '2027-01-31', endReason: 'Sold', total: 592350,
+      status: 'ENDED', end: '2027-01-31', endReason: 'Sold', endedBy: 'sita', total: 592350,
       instalments: [JANUARY, instalment('i2', '2027-07-01', { status: 'CANCELLED', due: 0 })],
     }))
 
-    expect(document.body.textContent).toContain('Ended early: Sold')
+    expect(document.body.textContent).toContain('Ended early by sita: Sold')
     expect(find('[data-test="end-early"]')).toBeNull()
     expect(find('[data-test="pay-i2"]')).toBeNull()
     expect(find('[data-test="correct-i2"]')).toBeNull()
     expect(find('[data-test="pay-i1"]')).not.toBeNull()
     expect(card('Upcoming')).toContain('₹0')
+  })
+
+  it('marks an instalment due outside the lease, such as in a mistyped year', async () => {
+    await open(lease('l1', { instalments: [instalment('i1', '2027-01-01'), instalment('i2', '2072-07-01')] }))
+
+    expect(row('i1')).not.toContain('Outside')
+    expect(row('i2')).toContain("Outside the lease's dates")
   })
 
   it('takes a payment back from the details', async () => {

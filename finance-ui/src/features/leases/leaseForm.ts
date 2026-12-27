@@ -24,7 +24,7 @@ export interface LeaseForm {
   replacesExpenseId: string | null
 }
 
-export const emptyInstalment = (): InstalmentForm => ({ dueDate: '', amount: '', batch: null })
+export const emptyInstalment = (batch: BatchChoice | null = null): InstalmentForm => ({ dueDate: '', amount: '', batch })
 
 export function emptyLease(): LeaseForm {
   return {
@@ -35,7 +35,7 @@ export function emptyLease(): LeaseForm {
 
 const rateText = (rate: number | null) => (rate === null ? '' : amountText(rate))
 
-const toBatch = ({ batchId, batchName }: { batchId: string | null; batchName: string | null }): BatchChoice | null =>
+export const toBatch = ({ batchId, batchName }: { batchId: string | null; batchName: string | null }): BatchChoice | null =>
   (batchName === null ? null : { id: batchId, name: batchName })
 
 export function toInstalmentForm(instalment: InstalmentRequest): InstalmentForm {
@@ -78,6 +78,8 @@ export function toRequest(form: LeaseForm): LeaseRequest {
 
 // --- Dates, as 'YYYY-MM-DD' ---
 
+const isDay = (text: string) => /^\d{4}-\d{2}-\d{2}$/.test(text)
+
 const isoDay = (date: Date) => date.toISOString().slice(0, 10)
 
 /** The same day in a later year; 29 February becomes the 28th. */
@@ -99,7 +101,8 @@ function dayAfter(day: string): string {
 
 /** How many years a lease runs, or null if it is not a whole number of them. */
 function wholeYears(start: string, end: string): number | null {
-  if (!start || !end) {
+  // A date field also gives years of five digits
+  if (!isDay(start) || !isDay(end)) {
     return null
   }
   const next = dayAfter(end)
@@ -165,13 +168,25 @@ export const addsUp = (form: LeaseForm) => totalOf(form) === sumOf(form.instalme
 
 const isAmount = (text: string) => text.trim() !== '' && amountError(text) === null
 
-export function isComplete(form: LeaseForm): boolean {
+/** What still has to be entered or put right, in words. The sum of the instalments is told apart from these. */
+export function missing(form: LeaseForm): string[] {
   const total = totalOf(form)
-  return form.owner.trim() !== '' && form.ponds.length > 0 && parseAcres(form.acres) !== null
-    && amountError(form.rate) === null && total !== null && total > 0
-    && form.start !== '' && form.end !== '' && form.start <= form.end
-    && form.instalments.every(({ dueDate, amount }) => dueDate !== '' && isAmount(amount)) && addsUp(form)
+  return [
+    form.owner.trim() === '' && 'owner',
+    form.ponds.length === 0 && 'ponds',
+    parseAcres(form.acres) === null && 'acres',
+    amountError(form.rate) !== null && 'rate',
+    !isDay(form.start) && 'start',
+    (!isDay(form.end) || form.end < form.start) && 'end',
+    (total === null || total <= 0) && 'total',
+    ...form.instalments.flatMap(({ dueDate, amount }, index) => [
+      !isDay(dueDate) && `due date of instalment ${index + 1}`,
+      !isAmount(amount) && `amount of instalment ${index + 1}`,
+    ]),
+  ].filter((part): part is string => part !== false)
 }
+
+export const isComplete = (form: LeaseForm) => missing(form).length === 0 && addsUp(form)
 
 // --- Words and addresses ---
 

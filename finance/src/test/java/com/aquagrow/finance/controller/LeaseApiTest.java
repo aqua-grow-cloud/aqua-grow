@@ -87,7 +87,8 @@ class LeaseApiTest {
                 .andExpect(jsonPath("$[0].due").value(592350))
                 .andExpect(jsonPath("$[0].ponds[0].name").value("Pond 1"));
         mvc.perform(keyed(post("/api/lease-instalments/{id}/correct", first).with(manager("t1")),
-                        "{\"instalment\":{\"dueDate\":\"%d-01-02\",\"amount\":600000},\"reason\":\"x\"}".formatted(YEAR)))
+                        "{\"expenseId\":\"%s\",\"instalment\":{\"dueDate\":\"%d-01-02\",\"amount\":600000},\"reason\":\"x\"}"
+                                .formatted(expense, YEAR)))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.total").value(1192350));
         mvc.perform(keyed(post("/api/expenses/{id}/cancel", expense).with(manager("t1")), "{\"reason\":\"x\"}"))
@@ -149,7 +150,7 @@ class LeaseApiTest {
             mvc.perform(get("/api/leases/{id}", id).with(other)).andExpect(status().isNotFound());
             mvc.perform(keyed(post("/api/leases/{id}/end", id).with(other), REASON)).andExpect(status().isNotFound());
             mvc.perform(keyed(post("/api/lease-instalments/{id}/correct", first).with(other),
-                            "{\"instalment\":{\"dueDate\":\"2027-01-02\",\"amount\":1},\"reason\":\"x\"}"))
+                            "{\"expenseId\":\"e\",\"instalment\":{\"dueDate\":\"2027-01-02\",\"amount\":1},\"reason\":\"x\"}"))
                     .andExpect(status().isNotFound());
         }
         mvc.perform(get("/api/leases").with(role("Operator", "t1"))).andExpect(status().isForbidden());

@@ -10,6 +10,7 @@ import com.aquagrow.finance.model.Expense;
 import com.aquagrow.finance.model.ExpenseSource;
 import com.aquagrow.finance.model.ExpenseStatus;
 import com.aquagrow.finance.model.ExpenseType;
+import com.aquagrow.finance.model.Lease;
 import com.aquagrow.finance.model.LeaseStatus;
 import com.aquagrow.finance.model.PaymentMethod;
 import com.aquagrow.finance.security.Caller;
@@ -105,6 +106,14 @@ class LeaseServiceTest {
 
     private ExpenseResponse instalment(LeaseResult r, int index) {
         return now(r).instalments().get(index).expense();
+    }
+
+    /** Corrects an instalment from a page that shows it as it stands. */
+    private Lease correct(String id, NewInstalment replacement, String reason) {
+        String shown = jdbc.queryForObject("""
+                select e.id from finance.expenses e where e.source_id = ? and e.reversal_of is null
+                  and not exists (select 1 from finance.expenses r where r.replaces_id = e.id)""", String.class, id);
+        return service.correctInstalment(id, shown, replacement, reason);
     }
 
     private void pay(ExpenseResponse expense, String amount) {
@@ -281,7 +290,7 @@ class LeaseServiceTest {
         pay(instalment(r, 0), "200000");
         String id = now(r).instalments().getFirst().id();
 
-        service.correctInstalment(id, on("2027-01-15", "500000"), "Agreed less");
+        correct(id, on("2027-01-15", "500000"), "Agreed less");
 
         LeaseResponse lease = now(r);
         assertThat(lease.total()).isEqualByComparingTo("1092350");
@@ -291,11 +300,11 @@ class LeaseServiceTest {
         assertThat(lease.instalments().getFirst().expense())
                 .extracting(ExpenseResponse::date, ExpenseResponse::payee)
                 .containsExactly(LocalDate.of(2027, 1, 15), "K. Rao");
-        assertThatThrownBy(() -> service.correctInstalment(id, on("2027-01-15", "199999"), "x"))
+        assertThatThrownBy(() -> correct(id, on("2027-01-15", "199999"), "x"))
                 .isInstanceOf(BusinessException.class);
-        assertThatThrownBy(() -> service.correctInstalment(id, on("2027-01-15", "-1"), "x"))
+        assertThatThrownBy(() -> correct(id, on("2027-01-15", "-1"), "x"))
                 .isInstanceOf(BusinessException.class);
-        assertThatThrownBy(() -> service.correctInstalment(id, on("2027-01-15", "500000"), null))
+        assertThatThrownBy(() -> correct(id, on("2027-01-15", "500000"), null))
                 .isInstanceOf(BusinessException.class);
     }
 
@@ -306,11 +315,79 @@ class LeaseServiceTest {
         service.endEarly(r.lease().getId(), LocalDate.of(2027, 1, 1), "Fell through");
         List<InstalmentResponse> instalments = now(r).instalments();
 
-        service.correctInstalment(instalments.getFirst().id(), on("2027-01-01", "0"), "Not owed");
+        correct(instalments.getFirst().id(), on("2027-01-01", "0"), "Not owed");
 
         assertThat(now(r).total()).isEqualByComparingTo("0");
-        assertThatThrownBy(() -> service.correctInstalment(instalments.getLast().id(), on("2027-07-01", "5"), "x"))
+        assertThatThrownBy(() -> correct(instalments.getLast().id(), on("2027-07-01", "5"), "x"))
                 .isInstanceOf(BusinessException.class).hasMessageContaining("cancelled");
+    }
+
+    /** Someone who opened the instalment before another corrected it must not put the old amount back. */
+    @Test
+    void aCorrectionFromAnOldPageIsRefused() {
+        LeaseResult r = service.confirm(halves());
+        InstalmentResponse shown = now(r).instalments().getFirst();
+        service.correctInstalment(shown.id(), shown.expense().id(), on("2027-01-01", "500000"), "Agreed less");
+
+        assertThatThrownBy(() -> service.correctInstalment(shown.id(), shown.expense().id(),
+                on("2027-01-15", "592350"), "Later")).isInstanceOf(BusinessException.class)
+                .hasMessageContaining("changed");
+        assertThat(now(r).total()).isEqualByComparingTo("1092350");
+    }
+
+    @Test
+    void aDueDateThatCannotBeRightIsRefused() {
+        LocalDate far = LocalDate.of(20271, 7, 1);
+        NewInstalment wrong = new NewInstalment(far, new BigDecimal("592350"), null, null);
+        assertThatThrownBy(() -> service.confirm(lease("592350", wrong))).isInstanceOf(BusinessException.class)
+                .hasMessageContaining("20271");
+
+        LeaseResult r = service.confirm(halves());
+        assertThatThrownBy(() -> correct(now(r).instalments().getFirst().id(), wrong, "x"))
+                .isInstanceOf(BusinessException.class).hasMessageContaining("20271");
+    }
+
+    @Test
+    void severalCorrectionsAndAnEarlyEndLeaveOneRowForEachInstalment() {
+        LeaseResult r = service.confirm(halves());
+        String july = now(r).instalments().getLast().id();
+        correct(july, on("2027-07-01", "0"), "x");
+        correct(july, on("2027-07-02", "70.55"), "x");
+        service.endEarly(r.lease().getId(), LocalDate.of(2027, 3, 31), "Sold");
+
+        LeaseResponse lease = now(r);
+        assertThat(lease.instalments()).extracting(i -> i.expense().status())
+                .containsExactly(ExpenseStatus.UPCOMING, ExpenseStatus.CANCELLED);
+        assertThat(lease.total()).isEqualByComparingTo(reports.summary(null, null, null).upcoming());
+    }
+
+    @Test
+    void aLeaseEndedEarlySaysWhoEndedIt() {
+        LeaseResult r = service.confirm(halves());
+        CallerContext.set(new Caller("t1", null, "sita"));
+        service.endEarly(r.lease().getId(), LocalDate.of(2027, 3, 31), "Sold");
+
+        assertThat(now(r).endedBy()).isEqualTo("sita");
+        assertThat(jdbc.queryForObject("select ended_at from finance.leases", java.sql.Timestamp.class).toInstant())
+                .isEqualTo(clock.instant());
+    }
+
+    /** The batch's profit would rise for no reason. */
+    @Test
+    void replacingAnExpenseOfABatchWarnsWhenNoInstalmentBelongsToIt() {
+        NewInstalment[] whole = {on("2027-01-01", "200")};
+        NewInstalment[] tagged = {new NewInstalment(JAN_1, new BigDecimal("200"), "b1", "818a")};
+        for (NewInstalment[] instalments : List.of(whole, tagged)) {
+            Expense old = expenses.enterImported(new NewExpense(LocalDate.of(2026, 12, 20), ExpenseType.LEASE, null,
+                    new BigDecimal("200"), null, null, "b1", "818a"), BigDecimal.ZERO, PaymentMethod.UPI, "copy");
+            List<String> warnings = service.confirm(lease(List.of(instalments == whole ? POND_1 : POND_2), JAN_1,
+                    DEC_31, old.getId(), "200", instalments)).warnings();
+            if (instalments == whole) {
+                assertThat(warnings).singleElement().asString().contains("818a");
+            } else {
+                assertThat(warnings).isEmpty();
+            }
+        }
     }
 
     @Test
@@ -407,7 +484,7 @@ class LeaseServiceTest {
         assertThatThrownBy(() -> now(r)).isInstanceOf(RuntimeException.class);
         assertThatThrownBy(() -> service.endEarly(r.lease().getId(), LocalDate.of(2027, 3, 31), "x"))
                 .isInstanceOf(RuntimeException.class);
-        assertThatThrownBy(() -> service.correctInstalment(instalment, on("2027-01-01", "1"), "x"))
+        assertThatThrownBy(() -> correct(instalment, on("2027-01-01", "1"), "x"))
                 .isInstanceOf(RuntimeException.class);
         assertThat(service.confirm(halves()).warnings()).isEmpty();
     }

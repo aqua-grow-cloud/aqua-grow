@@ -107,8 +107,8 @@ export function useEntries(period: Ref<Period>, enabled?: Ref<boolean>) {
   })
 }
 
-export function useExpenseDetail(id: string) {
-  return useQuery({ queryKey: [...ALL, 'detail', id], queryFn: () => get<ExpenseDetail>(path(id)) })
+export function useExpenseDetail(id: string, enabled = true) {
+  return useQuery({ queryKey: [...ALL, 'detail', id], queryFn: () => get<ExpenseDetail>(path(id)), enabled })
 }
 
 export function useRefreshExpenses() {

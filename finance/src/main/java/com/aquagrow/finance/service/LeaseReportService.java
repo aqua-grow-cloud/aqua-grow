@@ -72,7 +72,7 @@ public class LeaseReportService {
         return new LeaseResponse(lease.getId(), lease.getOwner(),
                 ponds.stream().map(pond -> new PondRef(pond.getPondId(), pond.getPondName())).toList(),
                 lease.getAcres(), lease.getRatePerAcre(), lease.getStartDate(), lease.lastDay(), lease.getEndReason(),
-                LeaseStatus.of(lease, today), sum(instalments, ExpenseResponse::amount),
+                lease.getEndedBy(), LeaseStatus.of(lease, today), sum(instalments, ExpenseResponse::amount),
                 sum(instalments, ExpenseResponse::settled), sum(instalments, ExpenseResponse::due), instalments,
                 lease.getCreatedAt(), lease.getCreatedBy());
     }

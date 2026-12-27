@@ -186,6 +186,7 @@ export interface Lease {
   /** The last day, earlier than first agreed if the lease was ended early */
   end: string
   endReason: string | null
+  endedBy: string | null
   status: LeaseStatus
   /** What the instalments that were not cancelled add up to */
   total: number
@@ -230,6 +231,8 @@ export interface EndLeaseRequest {
 }
 
 export interface InstalmentCorrectionRequest {
+  /** The instalment's expense as it was shown, so that a correction made meanwhile is not undone */
+  expenseId: string
   instalment: InstalmentRequest
   reason: string
 }

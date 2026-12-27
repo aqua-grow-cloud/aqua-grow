@@ -1,11 +1,12 @@
 import { flushPromises, type VueWrapper } from '@vue/test-utils'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import type { Lease } from '@/api/types'
-import { expense, pageOf } from '@/test/expenses'
+import type { Lease, LeaseRequest } from '@/api/types'
+import { useNotifyStore } from '@/stores/useNotifyStore'
+import { detailOf, expense, pageOf } from '@/test/expenses'
 import { type Answer, fakeFinance, type Handler, NO_ANSWER, refusal } from '@/test/fakeFinance'
 import { lease } from '@/test/leases'
-import { choose, click, find, inputIn, last, mountPage, routerAt, typeIn } from '@/test/mountPage'
+import { choose, click, deferred, find, inputIn, last, mountPage, routerAt, typeIn } from '@/test/mountPage'
 import LeaseFormPage from './LeaseFormPage.vue'
 
 const COPIED = expense('old', {
@@ -138,6 +139,33 @@ describe('a new lease', () => {
     expect(confirm().disabled).toBe(false)
   })
 
+  it('says what is still missing, and what cannot be changed afterwards', async () => {
+    await open()
+    await fillAll()
+    expect(document.body.textContent).not.toContain('Still needed')
+    expect(document.body.textContent).toContain('cannot be changed after confirming')
+
+    await type('Owner', '')
+    await typeIn(row(1), 'Due on', '')
+    expect(document.body.textContent).toContain('Still needed: owner, due date of instalment 2')
+  })
+
+  it('tells about a warning that comes after leaving the page, and stays where the person went', async () => {
+    const answer = deferred<Answer>()
+    const router = await open({ 'POST /api/leases': () => answer.promise })
+    await fillAll()
+    await click('[data-test="confirm"]')
+    const notify = useNotifyStore()
+    await router.push('/leases')
+    const push = vi.spyOn(router, 'push')
+    wrapper.unmount()
+
+    answer.resolve(saved(['Pond 1 is also leased from S. Naidu'])())
+    await flushPromises()
+    expect(notify.message).toContain('Pond 1 is also leased from S. Naidu')
+    expect(push).not.toHaveBeenCalled()
+  })
+
   it('takes an instalment off again', async () => {
     await open()
     await fillAll()
@@ -166,6 +194,52 @@ describe('a copied lease expense', () => {
     await click('[data-test="confirm"]')
 
     expect(JSON.parse(last(finance.to('POST', '/api/leases')).body!).replacesExpenseId).toBe('old')
+  })
+
+  it('puts its batch on the instalments, also on one added later', async () => {
+    await open({
+      'POST /api/leases': saved(),
+      'GET /api/expenses': () => ({ body: pageOf([{ ...COPIED, batchId: 'b1', batchName: '818a' }]) }),
+    })
+    await fill()
+    await choose(wrapper, 'Replaces a copied expense', 'old')
+    const select = wrapper.findAllComponents({ name: 'VSelect' })
+      .find((item) => item.props('label') === 'Replaces a copied expense')!
+    expect(select.props('items')[0].title).toContain('818a')
+    await click('[data-test="add-instalment"]')
+    await instalment(1, '2027-07-01', '592350')
+    await click('[data-test="confirm"]')
+
+    const sent = JSON.parse(last(finance.to('POST', '/api/leases')).body!) as LeaseRequest
+    expect(sent.instalments.map(({ batchId }) => batchId)).toEqual(['b1', 'b1'])
+  })
+
+  it('is still shown on an unanswered lease, though it is no longer in the list', async () => {
+    let items = [COPIED]
+    const router = await open({
+      'POST /api/leases': () => NO_ANSWER,
+      'GET /api/expenses': () => ({ body: pageOf(items) }),
+      'GET /api/expenses/old': () => ({ body: detailOf({ ...COPIED, status: 'CANCELLED' }) }),
+    })
+    await fillAll()
+    await choose(wrapper, 'Replaces a copied expense', 'old')
+    await click('[data-test="confirm"]')
+    wrapper.unmount()
+
+    items = []
+    wrapper = await mountPage(LeaseFormPage, [router])
+    expect(find('[data-test="lease"]')!.textContent).toContain('Replaces a copied expense')
+    expect(find('[data-test="lease"]')!.textContent).toContain('₹11,84,700, 20 Dec 2026, Pond lease')
+  })
+
+  it('is looked for before saying anything about it', async () => {
+    const answer = deferred<Answer>()
+    await open({ 'GET /api/expenses': () => answer.promise })
+    expect(document.body.textContent).toContain('Looking for lease expenses copied from the farm app')
+
+    answer.resolve({ body: pageOf([]) })
+    await flushPromises()
+    expect(document.body.textContent).not.toContain('Looking for')
   })
 
   it('is not mentioned when there is none, but is when they could not be loaded', async () => {

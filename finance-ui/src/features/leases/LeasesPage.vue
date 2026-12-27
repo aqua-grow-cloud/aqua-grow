@@ -84,6 +84,7 @@
 </template>
 
 <script setup lang="ts">
+import { ref, watch } from 'vue'
 import { useDisplay } from 'vuetify'
 
 import { errorMessage } from '@/api/client'
@@ -101,5 +102,9 @@ const { smAndDown } = useDisplay()
 const { data: leases, error, isFetching } = useLeases()
 
 /** Leases that were sent and may or may not be recorded. */
-const unanswered = unansweredWrites(CONFIRM).map(({ scope, body }) => ({ scope, lease: body as LeaseRequest }))
+const listUnanswered = () => unansweredWrites(CONFIRM)
+  .map(({ scope, body }) => ({ scope, lease: body as LeaseRequest }))
+const unanswered = ref(listUnanswered())
+// An answer that comes after all refreshes the leases
+watch(isFetching, () => { unanswered.value = listUnanswered() })
 </script>

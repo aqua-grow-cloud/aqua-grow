@@ -28,6 +28,8 @@
             </column>
             <column name="ended_on" type="date"/>
             <column name="end_reason" type="varchar(500)"/>
+            <column name="ended_at" type="timestamp with time zone"/>
+            <column name="ended_by" type="varchar(255)"/>
             <column name="created_at" type="timestamp with time zone">
                 <constraints nullable="false"/>
             </column>

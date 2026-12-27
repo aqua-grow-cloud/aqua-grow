@@ -42,7 +42,7 @@
           <AmountField v-model="form.rate" label="Rate per acre, yearly" :error="amountError(form.rate)" />
         </v-col>
         <v-col cols="6" md="3">
-          <v-text-field v-model="form.start" label="Start" type="date" variant="outlined" density="compact" />
+          <v-text-field v-model="form.start" label="Start" type="date" max="9999-12-31" variant="outlined" density="compact" />
         </v-col>
         <v-col cols="6" md="3">
           <v-text-field
@@ -50,6 +50,7 @@
             label="End"
             type="date"
             :min="form.start"
+            max="9999-12-31"
             :error-messages="endsTooSoon ? 'It cannot end before it starts' : []"
             variant="outlined"
             density="compact"
@@ -65,6 +66,9 @@
             confirming, or it is counted twice.
           </v-alert>
         </v-col>
+        <v-col v-if="copied.isLoading.value" cols="12" class="text-body-2 text-grey-darken-1">
+          Looking for lease expenses copied from the farm app. Wait for them, or this lease may be counted twice.
+        </v-col>
         <v-col v-if="copiedOptions.length > 0" cols="12">
           <v-select
             v-model="form.replacesExpenseId"
@@ -75,6 +79,7 @@
             hint="Choose it if this lease was copied from the farm app. It is cancelled, and what was paid moves to the instalments."
             variant="outlined"
             density="compact"
+            @update:model-value="takeBatchOfCopied"
           />
         </v-col>
       </v-row>
@@ -88,7 +93,14 @@
         class="border-b mb-2"
       >
         <v-col cols="6" md="3">
-          <v-text-field v-model="instalment.dueDate" label="Due on" type="date" variant="outlined" density="compact" />
+          <v-text-field
+            v-model="instalment.dueDate"
+            label="Due on"
+            type="date"
+            max="9999-12-31"
+            variant="outlined"
+            density="compact"
+          />
         </v-col>
         <v-col cols="6" md="3">
           <AmountField v-model="instalment.amount" :error="amountError(instalment.amount)" />
@@ -114,12 +126,19 @@
         <span v-else class="d-block text-error">Instalments must add up to the total</span>
       </p>
 
+      <p v-if="stillNeeded.length > 0" class="text-right text-body-2 text-grey-darken-1 mb-2">
+        Still needed: {{ stillNeeded.join(', ') }}
+      </p>
+      <p class="text-right text-body-2 text-grey-darken-1 mb-2">
+        Owner, ponds, acres, rate and start cannot be changed after confirming.
+        {{ form.replacesExpenseId ? 'The copied expense is cancelled for good.' : '' }}
+      </p>
       <div class="d-flex flex-wrap justify-end ga-2">
         <v-btn
           data-test="add-instalment"
           variant="tonal"
           :disabled="write.frozen.value || write.pending.value"
-          @click="form.instalments.push(emptyInstalment())"
+          @click="form.instalments.push(emptyInstalment(copiedBatch))"
         >
           Add instalment
         </v-btn>
@@ -139,23 +158,23 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, onBeforeUnmount, ref } from 'vue'
 import { useRouter } from 'vue-router'
 
 import { errorMessage } from '@/api/client'
 import { usePonds } from '@/api/farm'
 import { formatDay, rupees } from '@/api/format'
-import type { ConfirmedLease, LeaseRequest, Pond } from '@/api/types'
+import type { ConfirmedLease, Expense, LeaseRequest, Pond } from '@/api/types'
 import { useIdempotentWrite } from '@/composables/useIdempotentWrite'
 import { useNotifyStore } from '@/stores/useNotifyStore'
-import { useExpenses, useRefreshExpenses } from '../../expenses/api/expensesApi'
+import { useExpenseDetail, useExpenses, useRefreshExpenses } from '../../expenses/api/expensesApi'
 import AmountField from '../../expenses/components/AmountField.vue'
 import BatchSelect from '../../expenses/components/BatchSelect.vue'
 import { amountError, amountText } from '../../expenses/expenseForm'
 import { CONFIRM, confirmLease } from '../api/leasesApi'
 import {
-  acresError, addsUp, emptyInstalment, isComplete, type LeaseForm, suggestedTotal, suggestion, sumOf, toForm,
-  toRequest, totalOf,
+  acresError, addsUp, emptyInstalment, isComplete, type LeaseForm, missing, suggestedTotal, suggestion, sumOf,
+  toBatch, toForm, toRequest, totalOf,
 } from '../leaseForm'
 
 const props = defineProps<{
@@ -210,19 +229,42 @@ const hint = computed(() => {
     + `${rupees(suggested.total)}. Change the total if you agreed another.`
 })
 
+const stillNeeded = computed(() => missing(form.value))
 const endsTooSoon = computed(() => form.value.start !== '' && form.value.end !== '' && form.value.end < form.value.start)
 
 // --- Lease expenses copied from the farm app, which this lease may be ---
 
 const copied = useExpenses(ref({ type: 'LEASE' as const, source: 'IMPORT' as const, page: 0, size: 200 }))
-const copiedOptions = computed(() => (copied.data.value?.items ?? [])
-  .filter(({ amount }) => amount > 0)
-  .map(({ id, amount, date, description, payee }) => ({
-    value: id, title: [rupees(amount), formatDay(date), description, payee].filter(Boolean).join(', '),
-  })))
+const titleOf = ({ amount, date, batchName, description, payee }: Expense) =>
+  [rupees(amount), formatDay(date), batchName, description, payee].filter(Boolean).join(', ')
+const copiedExpenses = computed(() => (copied.data.value?.items ?? []).filter(({ amount }) => amount > 0))
+// The one an unanswered lease replaces has left the list if that lease was recorded
+const sentId = unanswered?.replacesExpenseId ?? null
+const sent = useExpenseDetail(sentId ?? '', sentId !== null)
+const copiedOptions = computed(() => {
+  const options = copiedExpenses.value.map((expense) => ({ value: expense.id, title: titleOf(expense) }))
+  if (sentId !== null && !options.some(({ value }) => value === sentId)) {
+    options.unshift({ value: sentId, title: sent.data.value ? titleOf(sent.data.value.expense) : 'The one you chose' })
+  }
+  return options
+})
+
+/** The batch that bore the copied expense, so that its cost stays there unless someone changes it. */
+const copiedBatch = computed(() => {
+  const chosen = copiedExpenses.value.find(({ id }) => id === form.value.replacesExpenseId)
+  return chosen ? toBatch(chosen) : null
+})
+function takeBatchOfCopied() {
+  for (const instalment of form.value.instalments) {
+    instalment.batch ??= copiedBatch.value
+  }
+}
 
 /** Set when there is something to read before moving on */
 const saved = ref<ConfirmedLease | null>(null)
+
+let left = false
+onBeforeUnmount(() => { left = true })
 
 async function submit() {
   if (!write.frozen.value && !isComplete(form.value)) {
@@ -234,6 +276,11 @@ async function submit() {
       return
     }
     void refresh()
+    if (left) {
+      // The person is elsewhere by now
+      notifyStore.notify(['Lease recorded', ...result.warnings].join('. '))
+      return
+    }
     notifyStore.notify('Lease recorded')
     if (result.warnings.length > 0) {
       saved.value = result

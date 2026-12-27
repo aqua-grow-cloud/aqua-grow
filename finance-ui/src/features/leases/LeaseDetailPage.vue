@@ -22,7 +22,7 @@
         {{ formatDay(lease.start) }} to {{ formatDay(lease.end) }}, {{ lease.acres }} acres<template
           v-if="lease.ratePerAcre !== null"
         > at {{ rupees(lease.ratePerAcre) }} an acre yearly</template>
-        <span v-if="lease.endReason" class="d-block text-grey-darken-1">Ended early: {{ lease.endReason }}</span>
+        <span v-if="lease.endReason" class="d-block text-grey-darken-1">Ended early{{ lease.endedBy ? ` by ${lease.endedBy}` : '' }}: {{ lease.endReason }}</span>
       </p>
 
       <v-row dense class="mb-2">
@@ -48,6 +48,7 @@
             <div class="d-flex flex-wrap justify-end">
               <InstalmentActions :instalment="item" @choose="(kind) => dialog = { kind, instalment: item }" />
             </div>
+            <div v-if="isOutside(item)" class="text-caption text-warning-darken-2">Outside the lease's dates</div>
           </div>
         </template>
         <v-table v-else density="comfortable">
@@ -63,7 +64,12 @@
           </thead>
           <tbody>
             <tr v-for="item in lease.instalments" :key="item.id" :data-test="`row-${item.id}`">
-              <td class="text-no-wrap">{{ formatDay(item.expense.date) }}</td>
+              <td class="text-no-wrap">
+                {{ formatDay(item.expense.date) }}
+                <span v-if="isOutside(item)" class="d-block text-caption text-warning-darken-2">
+                  Outside the lease's dates
+                </span>
+              </td>
               <td>{{ item.expense.batchName ?? 'Whole farm' }}</td>
               <td class="text-right text-no-wrap">{{ rupees(item.expense.amount) }}</td>
               <td class="text-right text-no-wrap">{{ rupees(item.expense.settled) }}</td>
@@ -148,6 +154,10 @@ const cards = computed(() => {
     { label: 'Upcoming', value: upcoming },
   ]
 })
+
+/** Often a mistyped year, which would hide what is owed in the upcoming amount. */
+const isOutside = ({ expense }: Instalment) => lease.value !== undefined && expense.status !== 'CANCELLED'
+  && (expense.date < lease.value.start || expense.date > lease.value.end)
 
 // --- Dialogs, one at a time ---
 

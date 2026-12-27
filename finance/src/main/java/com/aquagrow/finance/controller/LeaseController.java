@@ -67,6 +67,6 @@ public class LeaseController {
                                            @Valid @RequestBody InstalmentCorrectionRequest request) {
         return idempotency.execute(idempotencyKey, IdempotentRequest.of("leases.correct-instalment", request, id),
                 LeaseResponse.class, () -> reportService.detail(leaseService.correctInstalment(id,
-                        request.instalment().toNewInstalment(), request.reason()).getId()));
+                        request.expenseId(), request.instalment().toNewInstalment(), request.reason()).getId()));
     }
 }

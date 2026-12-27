@@ -1,11 +1,12 @@
-import type { VueWrapper } from '@vue/test-utils'
+import type { QueryClient } from '@tanstack/vue-query'
+import { flushPromises, type VueWrapper } from '@vue/test-utils'
 import { afterEach, describe, expect, it } from 'vitest'
 
 import type { Lease } from '@/api/types'
 import { useIdempotentWrite } from '@/composables/useIdempotentWrite'
 import { type Answer, fakeFinance, NO_ANSWER } from '@/test/fakeFinance'
 import { lease } from '@/test/leases'
-import { find, mountPage, routerAt } from '@/test/mountPage'
+import { deferred, find, mountPage, routerAt } from '@/test/mountPage'
 import LeasesPage from './LeasesPage.vue'
 
 let wrapper: VueWrapper
@@ -16,6 +17,8 @@ async function open(answer: Answer | Lease[]) {
   wrapper = await mountPage(LeasesPage, [await routerAt('/leases')])
 }
 
+const queryClientOf = (page: VueWrapper) =>
+  page.vm.$.appContext.provides['VUE_QUERY_CLIENT'] as QueryClient
 const row = (id: string) => find(`[data-test="row-${id}"]`)!
 
 afterEach(() => {
@@ -70,5 +73,20 @@ describe('LeasesPage', () => {
 
     expect(find('[data-test="unanswered-0"]')!.textContent).toContain('K. Rao, ₹11,84,700')
     expect(find('[data-test="unanswered-0"] a')!.getAttribute('href')).toBe('/leases/new?renew=l1')
+  })
+
+  it('stops offering it once the answer comes and the figures are refreshed', async () => {
+    const answer = deferred<object>()
+    const write = useIdempotentWrite('leases.confirm')
+    write.begin('new')
+    const sent = write.send({ owner: 'K. Rao', total: 1184700 }, () => answer.promise)
+    await open([])
+    expect(find('[data-test="unanswered-0"]')).not.toBeNull()
+
+    answer.resolve({})
+    await sent
+    await queryClientOf(wrapper).invalidateQueries({ queryKey: ['expenses'] })
+    await flushPromises()
+    expect(find('[data-test="unanswered-0"]')).toBeNull()
   })
 })

@@ -5,7 +5,7 @@
     done="Instalment corrected"
     :write="write"
     :valid="form.dueDate !== '' && form.amount.trim() !== '' && error === null && reason.trim() !== ''"
-    :body="() => ({ instalment: toInstalmentRequest(form), reason: reason.trim() })"
+    :body="() => ({ expenseId: expense.id, instalment: toInstalmentRequest(form), reason: reason.trim() })"
     :request="correctInstalment(instalment.id)"
     @close="$emit('close')"
     @saved="$emit('saved')"
@@ -13,7 +13,7 @@
     <p class="text-body-2 text-grey-darken-1 mb-4">
       The lease's total changes with it, and its payments stay. Enter 0 if nothing is owed.
     </p>
-    <v-text-field v-model="form.dueDate" label="Due on" type="date" variant="outlined" density="compact" />
+    <v-text-field v-model="form.dueDate" label="Due on" type="date" max="9999-12-31" variant="outlined" density="compact" />
     <AmountField v-model="form.amount" :error="error" />
     <BatchSelect v-model="form.batch" />
     <v-text-field v-model="reason" label="Reason" :maxlength="500" variant="outlined" density="compact" />
