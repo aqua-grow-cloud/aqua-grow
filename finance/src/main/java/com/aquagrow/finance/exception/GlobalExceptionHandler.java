@@ -91,6 +91,11 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
         return new ResponseEntity<>(errorResponse, HttpStatus.BAD_REQUEST);
     }
 
+    @ExceptionHandler(NotFoundException.class)
+    public ResponseEntity<ErrorResponse> handleNotFound(NotFoundException ex, WebRequest request) {
+        return new ResponseEntity<>(ErrorResponse.businessError(ex.getMessage()), HttpStatus.NOT_FOUND);
+    }
+
     @ExceptionHandler(NotAllowedException.class)
     public ResponseEntity<ErrorResponse> handleNotAllowed(NotAllowedException ex, WebRequest request) {
         return new ResponseEntity<>(ErrorResponse.businessError(ex.getMessage()), HttpStatus.FORBIDDEN);

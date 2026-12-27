@@ -9,5 +9,6 @@
          constraint in these changesets must say schemaName="finance". -->
     <include file="db/changelog/changesets/01-schema.xml"/>
     <include file="db/changelog/changesets/02-idempotency.xml"/>
+    <include file="db/changelog/changesets/03-expenses.xml"/>
 
 </databaseChangeLog>
