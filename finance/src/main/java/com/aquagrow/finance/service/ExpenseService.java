@@ -29,11 +29,11 @@ import java.time.LocalDate;
 @Transactional
 public class ExpenseService {
 
-    private static final int MAX_TEXT = 255;
+    static final int MAX_TEXT = 255;
 
     private static final int MAX_DESCRIPTION = 2000;
 
-    private static final int MAX_REASON = 500;
+    static final int MAX_REASON = 500;
 
     /** Anything earlier is a year still being typed, such as 0026. */
     private static final LocalDate EARLIEST = LocalDate.of(2000, 1, 1);
@@ -273,7 +273,7 @@ public class ExpenseService {
         return source;
     }
 
-    private static String requireReason(String reason) {
+    static String requireReason(String reason) {
         String text = text(reason, MAX_REASON, "reason");
         if (text == null) {
             throw new BusinessException("A reason is needed");
@@ -315,7 +315,7 @@ public class ExpenseService {
                 .build();
     }
 
-    private static void requireDate(LocalDate date) {
+    static void requireDate(LocalDate date) {
         if (date == null) {
             throw new BusinessException("A date is needed");
         }
@@ -331,7 +331,7 @@ public class ExpenseService {
     }
 
     /** Trimmed, with nothing for a blank. */
-    private static String text(String value, int max, String what) {
+    static String text(String value, int max, String what) {
         if (value == null || value.isBlank()) {
             return null;
         }

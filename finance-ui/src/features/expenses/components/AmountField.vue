@@ -1,7 +1,7 @@
 <template>
   <v-text-field
     v-model="amount"
-    label="Amount"
+    :label="label"
     prefix="₹"
     inputmode="decimal"
     :error-messages="error ?? []"
@@ -11,6 +11,6 @@
 </template>
 
 <script setup lang="ts">
-defineProps<{ error: string | null }>()
+withDefaults(defineProps<{ error: string | null; label?: string }>(), { label: 'Amount' })
 const amount = defineModel<string>({ required: true })
 </script>

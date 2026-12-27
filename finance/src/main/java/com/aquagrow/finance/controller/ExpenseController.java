@@ -13,6 +13,7 @@ import com.aquagrow.finance.dto.ReasonRequest;
 import com.aquagrow.finance.dto.ReviewRequest;
 import com.aquagrow.finance.idempotency.IdempotencyService;
 import com.aquagrow.finance.idempotency.IdempotentRequest;
+import com.aquagrow.finance.model.ExpenseSource;
 import com.aquagrow.finance.model.ExpenseStatus;
 import com.aquagrow.finance.model.ExpenseType;
 import com.aquagrow.finance.service.ExpenseCsvService;
@@ -56,9 +57,11 @@ public class ExpenseController {
                             @RequestParam(required = false) ExpenseType type,
                             @RequestParam(required = false) ExpenseStatus status,
                             @RequestParam(required = false) Boolean needsReview,
+                            @RequestParam(required = false) ExpenseSource source,
                             @RequestParam(defaultValue = "0") int page,
                             @RequestParam(defaultValue = "50") int size) {
-        return reportService.list(new ExpenseFilter(from, to, batchId, type, status, needsReview), page, size);
+        return reportService.list(new ExpenseFilter(from, to, batchId, type, status, needsReview, source), page,
+                size);
     }
 
     /** Every expense of the period up to today, without what was corrected or cancelled. */

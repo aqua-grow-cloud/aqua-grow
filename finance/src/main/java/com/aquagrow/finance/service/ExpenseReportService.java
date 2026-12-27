@@ -142,6 +142,9 @@ public class ExpenseReportService {
             if (filter.needsReview() != null) {
                 all.add(cb.equal(expense.get("needsReview"), filter.needsReview()));
             }
+            if (filter.source() != null) {
+                all.add(cb.equal(expense.get("source"), filter.source()));
+            }
             return cb.and(all.toArray(Predicate[]::new));
         };
     }

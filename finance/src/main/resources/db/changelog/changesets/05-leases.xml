@@ -1,0 +1,98 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<databaseChangeLog
+        xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+        xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog
+        http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-latest.xsd">
+
+    <changeSet id="finance-05-leases" author="aquagrow">
+        <createTable schemaName="finance" tableName="leases">
+            <column name="id" type="varchar(255)">
+                <constraints nullable="false" primaryKey="true" primaryKeyName="pk_leases"/>
+            </column>
+            <column name="tenant_id" type="varchar(255)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="owner" type="varchar(255)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="acres" type="numeric(10,3)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="rate_per_acre" type="numeric(14,2)"/>
+            <column name="start_date" type="date">
+                <constraints nullable="false"/>
+            </column>
+            <column name="end_date" type="date">
+                <constraints nullable="false"/>
+            </column>
+            <column name="ended_on" type="date"/>
+            <column name="end_reason" type="varchar(500)"/>
+            <column name="ended_at" type="timestamp with time zone"/>
+            <column name="ended_by" type="varchar(255)"/>
+            <column name="created_at" type="timestamp with time zone">
+                <constraints nullable="false"/>
+            </column>
+            <column name="created_by" type="varchar(255)"/>
+            <column name="version" type="bigint">
+                <constraints nullable="false"/>
+            </column>
+        </createTable>
+        <createIndex schemaName="finance" tableName="leases" indexName="ix_leases_tenant_start">
+            <column name="tenant_id"/>
+            <column name="start_date"/>
+        </createIndex>
+        <createTable schemaName="finance" tableName="lease_ponds">
+            <column name="id" type="varchar(255)">
+                <constraints nullable="false" primaryKey="true" primaryKeyName="pk_lease_ponds"/>
+            </column>
+            <column name="tenant_id" type="varchar(255)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="lease_id" type="varchar(255)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="pond_id" type="varchar(255)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="pond_name" type="varchar(255)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="version" type="bigint">
+                <constraints nullable="false"/>
+            </column>
+        </createTable>
+        <addForeignKeyConstraint baseTableSchemaName="finance" baseTableName="lease_ponds" baseColumnNames="lease_id"
+                                 referencedTableSchemaName="finance" referencedTableName="leases"
+                                 referencedColumnNames="id" constraintName="fk_lease_ponds_lease"/>
+        <addUniqueConstraint schemaName="finance" tableName="lease_ponds" columnNames="lease_id, pond_id"
+                             constraintName="uq_lease_ponds_lease_pond"/>
+        <!-- An instalment's date, amount and batch are those of the expense it made -->
+        <createTable schemaName="finance" tableName="lease_instalments">
+            <column name="id" type="varchar(255)">
+                <constraints nullable="false" primaryKey="true" primaryKeyName="pk_lease_instalments"/>
+            </column>
+            <column name="tenant_id" type="varchar(255)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="lease_id" type="varchar(255)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="version" type="bigint">
+                <constraints nullable="false"/>
+            </column>
+        </createTable>
+        <addForeignKeyConstraint baseTableSchemaName="finance" baseTableName="lease_instalments" baseColumnNames="lease_id"
+                                 referencedTableSchemaName="finance" referencedTableName="leases"
+                                 referencedColumnNames="id" constraintName="fk_lease_instalments_lease"/>
+        <createIndex schemaName="finance" tableName="lease_instalments" indexName="ix_lease_instalments_lease">
+            <column name="lease_id"/>
+        </createIndex>
+        <rollback>
+            <dropTable schemaName="finance" tableName="lease_instalments"/>
+            <dropTable schemaName="finance" tableName="lease_ponds"/>
+            <dropTable schemaName="finance" tableName="leases"/>
+        </rollback>
+    </changeSet>
+
+</databaseChangeLog>

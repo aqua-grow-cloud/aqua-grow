@@ -3,6 +3,7 @@ package com.aquagrow.finance.repository;
 import com.aquagrow.finance.dto.PaidExpense;
 import com.aquagrow.finance.dto.Totals;
 import com.aquagrow.finance.model.Expense;
+import com.aquagrow.finance.model.ExpenseSource;
 import jakarta.persistence.LockModeType;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
@@ -47,6 +48,19 @@ public interface ExpenseRepository extends JpaRepository<Expense, String>, JpaSp
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select e from Expense e where e.id = :id")
     Optional<Expense> lock(String id);
+
+    /**
+     * What each of these records made, as it stands: a corrected expense only as its latest version, a cancelled one as
+     * it was.
+     */
+    @Query("""
+            select new com.aquagrow.finance.dto.PaidExpense(e,
+                (select coalesce(sum(p.amount), 0) from Payment p where p.expenseId = e.id))
+            from Expense e
+            where e.source = :source and e.sourceId in :sourceIds and e.reversalOf is null
+              and not exists (select r.id from Expense r where r.replacesId = e.id)
+            order by e.date, e.createdAt, e.id""")
+    List<PaidExpense> latestOf(ExpenseSource source, Collection<String> sourceIds);
 
     /** Whether any expense of this imported file, or a correction of one, still counts. */
     @Query("""

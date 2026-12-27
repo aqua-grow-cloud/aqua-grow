@@ -217,7 +217,7 @@ import { computed, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useDisplay } from 'vuetify'
 
-import { useBatches } from '@/api/batches'
+import { useBatches } from '@/api/farm'
 import { errorMessage } from '@/api/client'
 import { formatDay, lastDayOf, rupees, today } from '@/api/format'
 import {
