@@ -38,7 +38,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 @PostgresTest
-@Import({AccessService.class, CompanyService.class, ClockConfig.class})
+@Import({AccessService.class, LateEntry.class, CompanyService.class, ClockConfig.class})
 class AccessServiceTest {
 
     private static final Caller OPERATOR = new Caller("operator", "operator", "Warehouse", true, false);
@@ -179,7 +179,11 @@ class AccessServiceTest {
         as(OPERATOR, () -> service.revoke(approved.getId()));
         assertThat(pending("batch-2").getStatus()).isEqualTo(AccessStatus.PENDING);
         FeedAccess expiring = approved("batch-4");
-        jdbc.update("update warehouse.feed_access set valid_to = ? where id = ?", today.minusDays(1),
+        jdbc.update("update warehouse.feed_access set valid_to = ? where id = ?", today.minusDays(3),
+                expiring.getId());
+        assertThatThrownBy(() -> pending("batch-4")).isInstanceOf(BusinessException.class)
+                .hasMessage("Extend the current access instead");
+        jdbc.update("update warehouse.feed_access set valid_to = ? where id = ?", today.minusDays(4),
                 expiring.getId());
         assertThat(pending("batch-4").getStatus()).isEqualTo(AccessStatus.PENDING);
     }
@@ -335,7 +339,7 @@ class AccessServiceTest {
 
         FeedAccess a = approved("batch-2");
         String token = service.collectToken(a.getId());
-        jdbc.update("update warehouse.feed_access set valid_to = ? where id = ?", today.minusDays(1), a.getId());
+        jdbc.update("update warehouse.feed_access set valid_to = ? where id = ?", today.minusDays(4), a.getId());
 
         assertThatThrownBy(() -> service.collectToken(a.getId())).hasMessageContaining("expired");
         assertThatThrownBy(() -> service.requireUsable(a.getId(), token)).hasMessageContaining("expired");

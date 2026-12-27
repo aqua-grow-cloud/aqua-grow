@@ -35,8 +35,8 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.tuple;
 
 @PostgresTest
-@Import({UsageService.class, DrawService.class, ReservationService.class, AccessService.class, CompanyService.class,
-        StockService.class, IdempotencyService.class, TestClock.Config.class})
+@Import({UsageService.class, DrawService.class, ReservationService.class, AccessService.class, LateEntry.class,
+        CompanyService.class, StockService.class, IdempotencyService.class, TestClock.Config.class})
 class UsageServiceTest {
 
     private static final Caller OPERATOR = new Caller("operator", "operator", "Warehouse", true, false);

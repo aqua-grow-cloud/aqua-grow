@@ -62,6 +62,7 @@ public class AccessService {
 
     private final FeedAccessRepository accesses;
     private final CompanyService companies;
+    private final LateEntry lateEntry;
     private final EntityManager entityManager;
     private final Clock clock;
 
@@ -78,10 +79,15 @@ public class AccessService {
         // Requests of one company wait for each other here, so that only one can be the open one for a batch
         entityManager.refresh(company, LockModeType.PESSIMISTIC_WRITE);
         LocalDate today = today();
-        boolean open = accesses.findByAccountIdAndBatchIdAndStatusIn(caller.accountId(), access.getBatchId(), OPEN)
-                .stream().anyMatch(existing -> !existing.isExpiredOn(today));
-        if (open) {
-            throw new BusinessException("This batch already has an open request for feed");
+        for (FeedAccess existing : accesses.findByAccountIdAndBatchIdAndStatusIn(caller.accountId(),
+                access.getBatchId(), OPEN)) {
+            if (existing.getStatus() == AccessStatus.PENDING) {
+                throw new BusinessException("This batch already has an open request for feed");
+            }
+            // The api draws on the newest request, so a new one would stop feeding under the current access
+            if (lateEntry.isDrawable(existing, today)) {
+                throw new BusinessException("Extend the current access instead");
+            }
         }
         log.info("Account {} of company {} asks for feed for batch {}", caller.accountId(), caller.companyId(),
                 access.getBatchId());
@@ -221,7 +227,7 @@ public class AccessService {
     /**
      * The access, locked until the caller's transaction ends, if the caller may draw on it with this token: it
      * belongs to the caller's company and account, the token is the last one collected, and it is approved and not
-     * expired.
+     * past its days for late entry.
      */
     public FeedAccess requireUsable(String accessId, String token) {
         FeedAccess access = lock(accessId);
@@ -264,7 +270,7 @@ public class AccessService {
             case REVOKED -> throw new BusinessException("This access has been revoked");
             case CLOSED -> throw new BusinessException("This access is closed");
             case APPROVED -> {
-                if (access.isExpiredOn(today())) {
+                if (!lateEntry.isDrawable(access, today())) {
                     throw new BusinessException("This access has expired");
                 }
             }

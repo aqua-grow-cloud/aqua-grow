@@ -32,6 +32,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
@@ -45,8 +46,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 @PostgresTest
-@Import({DrawService.class, ReservationService.class, AccessService.class, CompanyService.class, StockService.class,
-        IdempotencyService.class, TestClock.Config.class})
+@Import({DrawService.class, ReservationService.class, AccessService.class, LateEntry.class,
+        CompanyService.class, StockService.class, IdempotencyService.class, TestClock.Config.class})
 class DrawServiceTest {
 
     private static final Caller OPERATOR = new Caller("operator", "operator", "Warehouse", true, false);
@@ -622,6 +623,37 @@ class DrawServiceTest {
 
     private static BigDecimal kg(double value) {
         return BigDecimal.valueOf(value).setScale(3, java.math.RoundingMode.UNNECESSARY);
+    }
+
+    // --- Late entry ---
+
+    @Test
+    void feedingWithinTheDatesCanBeEnteredForThreeDaysAfterTheEnd() {
+        FeedAccess ended = approvedAccess(C1, "batch-late", TODAY.minusDays(10), TODAY);
+        String token = as(C1, () -> accessService.collectToken(ended.getId()));
+
+        clock.set(HALF_PAST_MIDNIGHT.plus(3, ChronoUnit.DAYS));
+        assertThat(drawOn(ended, token, TODAY).issues()).hasSize(1);
+        assertThatThrownBy(() -> drawOn(ended, token, TODAY.plusDays(1)))
+                .hasMessageContaining("outside this access");
+
+        clock.set(HALF_PAST_MIDNIGHT.plus(4, ChronoUnit.DAYS));
+        assertThatThrownBy(() -> drawOn(ended, token, TODAY)).hasMessageContaining("expired");
+    }
+
+    @Test
+    void aRevokedAccessTakesNoLateEntry() {
+        FeedAccess ended = approvedAccess(C1, "batch-late", TODAY.minusDays(10), TODAY);
+        String token = as(C1, () -> accessService.collectToken(ended.getId()));
+        clock.set(HALF_PAST_MIDNIGHT.plus(1, ChronoUnit.DAYS));
+
+        as(OPERATOR, () -> accessService.revoke(ended.getId()));
+
+        assertThatThrownBy(() -> drawOn(ended, token, TODAY)).hasMessageContaining("revoked");
+    }
+
+    private DrawResult drawOn(FeedAccess access, String token, LocalDate date) {
+        return as(C1, () -> draws.draw(request(access, "Grower", line(date, 10)), token));
     }
 
     private static Line line(LocalDate date, double kg) {
