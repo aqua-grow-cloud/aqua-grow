@@ -7,6 +7,17 @@
       receipt.
     </p>
 
+    <UnansweredWrite
+      v-for="write in unanswered"
+      :key="write.itemId"
+      :data-test="`unanswered-${write.itemId}`"
+      :disabled="!write.item"
+      @finish="write.item && openAdjust(write.item)"
+    >
+      changed {{ write.request.feedType }} by
+      {{ write.request.deltaKg > 0 ? '+' : '' }}{{ formatKg(write.request.deltaKg) }} kg ({{ write.request.reason }})
+    </UnansweredWrite>
+
     <v-alert v-if="loadError" type="error" variant="tonal" class="mb-4">{{ loadError }}</v-alert>
     <v-progress-linear v-if="stockLoading" indeterminate color="primary" class="mb-4" />
 
@@ -241,8 +252,9 @@ import { errorMessage } from '@/api/client'
 import { formatDateTime, formatKg, formatMoney, parseNumber, sentenceCase } from '@/api/format'
 import type { MovementType, StockAdjustmentRequest, StockItem } from '@/api/types'
 import PageHeader from '@/components/PageHeader.vue'
+import UnansweredWrite from '@/components/UnansweredWrite.vue'
 import { useApiAction } from '@/composables/useApiAction'
-import { useIdempotentWrite } from '@/composables/useIdempotentWrite'
+import { unansweredWrites, useIdempotentWrite } from '@/composables/useIdempotentWrite'
 import { useCompanies } from '@/features/companies/api/companiesApi'
 import { useNotifyStore } from '@/stores/useNotifyStore'
 import {
@@ -359,6 +371,12 @@ const adjustForm = ref({ deltaKg: '' as string | number, reason: '' })
 const adjustWrite = useIdempotentWrite('stock.adjust')
 const canAdjust = computed(() => (parseNumber(adjustForm.value.deltaKg) ?? 0) !== 0
   && adjustForm.value.reason.trim().length > 0)
+/** Adjustments that may have been saved; the dialog says so itself while it is open. */
+const unanswered = computed(() => (adjustDialog.value ? [] : unansweredWrites('stock.adjust').map((write) => ({
+  itemId: write.scope,
+  item: items.value.find((item) => item.id === write.scope),
+  request: write.body as StockAdjustmentRequest,
+}))))
 
 function openAdjust(item: StockItem) {
   selected.value = item

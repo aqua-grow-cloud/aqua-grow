@@ -101,9 +101,11 @@ export function isUnknownOutcome(error: unknown): boolean {
 }
 
 /**
- * Whether a refusal came before the service looked at the write (login, access, size, too many calls), so an earlier
- * try with the same key may still have been carried out.
+ * Whether a refused retry leaves open, or even confirms, that an earlier try with the same key was carried out.
+ * 401, 403, 408, 413 and 429 can come before the service looks at the key. 422 says that the key is already used, so
+ * an earlier try was recorded. The other refusals (400, 404, 409) count as proof that none was: past the check of the
+ * body's fields, a request only runs when no earlier one with its key was recorded.
  */
-export function saysNothingOfEarlierTries(error: unknown): boolean {
-  return isAxiosError(error) && [401, 403, 408, 413, 429].includes(error.response?.status ?? 0)
+export function mayFollowRecordedTry(error: unknown): boolean {
+  return isAxiosError(error) && [401, 403, 408, 413, 422, 429].includes(error.response?.status ?? 0)
 }

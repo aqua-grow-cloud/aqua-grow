@@ -1,6 +1,6 @@
 import { readonly, ref } from 'vue'
 
-import { isUnknownOutcome, saysNothingOfEarlierTries } from '@/api/client'
+import { isUnknownOutcome, mayFollowRecordedTry } from '@/api/client'
 import { keycloak } from '@/plugins/keycloak'
 
 const PREFIX = 'finance-ui.write.'
@@ -45,11 +45,14 @@ function read(name: string): StoredWrite | null {
   return null
 }
 
-function keep(write: Write) {
-  if (write.frozenBody === null) {
+function keep(write: Write, body: string) {
+  sessionStorage.setItem(write.name, JSON.stringify({ key: write.key, body }))
+}
+
+/** Removes a write that is settled, unless a newer one has taken its place. */
+function forget(write: Write) {
+  if (read(write.name)?.key === write.key) {
     sessionStorage.removeItem(write.name)
-  } else {
-    sessionStorage.setItem(write.name, JSON.stringify({ key: write.key, body: write.frozenBody }))
   }
 }
 
@@ -81,8 +84,8 @@ export function clearFrozenWrites() {
  * in session storage from the moment it is sent, under its login, namespace and scope (the item, or the one "new"
  * form), so closing the dialog, leaving the screen or reloading the page, even while it is out, brings it back
  * with its key and body: it cannot be made twice. It is forgotten once it succeeds, once it is refused (the service
- * keeps no key for a refusal, so the corrected form may go under the same key), and on sign-out. A retry that never
- * reached the write, such as one with an expired login, is no such refusal.
+ * keeps no key for a refusal, so the corrected form may go under the same key), and on sign-out. A refused retry
+ * that does not rule out the first try, such as one with an expired login, does not count as a refusal.
  */
 export function useIdempotentWrite(namespace: string) {
   let current: Write = { scope: '', name: '', key: '', frozenBody: null }
@@ -116,19 +119,22 @@ export function useIdempotentWrite(namespace: string) {
     const write = current
     const isRetry = write.frozenBody !== null
     const text = write.frozenBody ?? JSON.stringify(body)
+    keep(write, text)
     pending.value = true
     try {
-      write.frozenBody = text
-      keep(write)
       const result = await request(write.key, text)
       write.frozenBody = null
-      keep(write)
+      forget(write)
       // Done: the next send in this scope is a new write
       write.key = ''
       return result
     } catch (error) {
-      write.frozenBody = isUnknownOutcome(error) || (isRetry && saysNothingOfEarlierTries(error)) ? text : null
-      keep(write)
+      if (isUnknownOutcome(error) || (isRetry && mayFollowRecordedTry(error))) {
+        write.frozenBody = text
+      } else {
+        write.frozenBody = null
+        forget(write)
+      }
       throw error
     } finally {
       pending.value = false
