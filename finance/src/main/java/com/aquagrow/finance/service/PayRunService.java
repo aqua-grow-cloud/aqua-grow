@@ -126,7 +126,8 @@ public class PayRunService {
         Payslip slip = payslips.findById(payslipId).orElseThrow(NotFoundException::new);
         employees.hold(List.of(slip.getEmployeeId()));
         Expense expense = expenses.latestOf(ExpenseSource.SALARY, List.of(payslipId)).stream()
-                .map(PaidExpense::expense).findFirst().orElseThrow(NotFoundException::new);
+                .map(PaidExpense::expense).findFirst().orElseThrow(() -> new BusinessException(
+                        "This pay slip was copied from the farm app and stays. Correct its cost under Expenses"));
         if (!expense.isLive()) {
             throw new BusinessException("This pay slip was already cancelled");
         }

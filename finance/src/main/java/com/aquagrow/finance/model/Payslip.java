@@ -21,7 +21,7 @@ import java.time.YearMonth;
 import java.util.UUID;
 
 /** One month of a worker who is paid directly. What it costs and what is paid is in the expense it made, which has this
- * id as its source. It never changes: a wrong one is cancelled and the month paid again. */
+ * id as its source; one copied from the farm app made none. It never changes: a wrong one is cancelled and the month paid again. */
 @Entity
 @Table(name = "payslips")
 @Filter(name = "tenantFilter", condition = "tenant_id = :tenantId")

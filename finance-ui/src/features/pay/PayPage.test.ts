@@ -220,7 +220,7 @@ describe('EmployeePage', () => {
   it('pays a slip that is still owed, and cancels one', async () => {
     const slip = payslip('s1')
     await openWorker(RAVI, {
-      'POST /api/expenses/e-s1/payments': () => ({ body: detailOf(slip.expense) }),
+      'POST /api/expenses/e-s1/payments': () => ({ body: detailOf(slip.expense!) }),
       'POST /api/payslips/s1/cancel': () => ({ body: slip }),
     })
     await click('[data-test="pay-s1"]')
@@ -233,9 +233,17 @@ describe('EmployeePage', () => {
     expect(useNotifyStore().message).toContain('cancelled')
   })
 
+  it('only shows a slip copied from the farm app, whose cost is among the expenses', async () => {
+    await openWorker(RAVI, { 'GET /api/payslips': () => ({ body: [payslip('s1', { expense: null })] }) })
+    const slip = find('[data-test="slip-s1"]')!
+    expect(slip.textContent).toContain('₹42,000')
+    expect(slip.textContent).toContain('Copied from the farm app')
+    expect(slip.querySelector('button')).toBeNull()
+  })
+
   it('offers nothing on a cancelled slip but its details', async () => {
     const slip = payslip('s1')
-    slip.expense = { ...slip.expense, status: 'CANCELLED', due: 0 }
+    slip.expense = { ...slip.expense!, status: 'CANCELLED', due: 0 }
     await openWorker(RAVI, { 'GET /api/payslips': () => ({ body: [slip] }) })
     expect(find('[data-test="pay-s1"]')).toBeNull()
     expect(find('[data-test="cancel-s1"]')).toBeNull()

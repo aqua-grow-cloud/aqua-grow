@@ -36,13 +36,14 @@
             <div v-for="slip in payslips.data.value ?? []" :key="slip.id" :data-test="`slip-${slip.id}`" class="px-4 py-2 border-t">
               <div class="d-flex justify-space-between ga-2">
                 <span class="font-weight-medium">{{ formatMonth(slip.month) }}</span>
-                <span class="text-no-wrap">{{ rupees(slip.expense.amount) }}</span>
+                <span class="text-no-wrap">{{ rupees(sumRupees(slip.base, slip.bonus)) }}</span>
               </div>
               <div class="d-flex justify-space-between ga-2 text-body-2 text-grey-darken-1">
                 <span>{{ partsOf(slip) }}</span>
-                <StatusChip :expense="slip.expense" />
+                <StatusChip v-if="slip.expense" :expense="slip.expense" />
+                <span v-else>Copied from the farm app</span>
               </div>
-              <div class="d-flex flex-wrap justify-end">
+              <div v-if="slip.expense" class="d-flex flex-wrap justify-end">
                 <template v-if="slip.expense.status !== 'CANCELLED'">
                   <v-btn
                     v-if="slip.expense.due !== 0"
@@ -50,7 +51,7 @@
                     size="small"
                     variant="tonal"
                     color="primary"
-                    @click="dialog = { kind: 'pay', slip }"
+                    @click="dialog = { kind: 'pay', expense: slip.expense }"
                   >
                     Pay
                   </v-btn>
@@ -58,7 +59,7 @@
                     Cancel
                   </v-btn>
                 </template>
-                <v-btn :data-test="`details-${slip.id}`" size="small" variant="text" @click="dialog = { kind: 'details', slip }">
+                <v-btn :data-test="`details-${slip.id}`" size="small" variant="text" @click="dialog = { kind: 'details', expense: slip.expense }">
                   Details
                 </v-btn>
               </div>
@@ -112,7 +113,7 @@
         @close="finish()"
         @saved="finish()"
       />
-      <PaymentDialog v-else-if="dialog?.kind === 'pay'" :expense="dialog.slip.expense" @close="finish()" @saved="finish()" />
+      <PaymentDialog v-else-if="dialog?.kind === 'pay'" :expense="dialog.expense" @close="finish()" @saved="finish()" />
       <ReasonDialog
         v-else-if="dialog?.kind === 'cancel'"
         :id="dialog.slip.id"
@@ -127,7 +128,7 @@
       />
       <ExpenseHistory
         v-else-if="dialog?.kind === 'details'"
-        :expense-id="dialog.slip.expense.id"
+        :expense-id="dialog.expense.id"
         @close="dialog = null"
         @reverse="(payment) => dialog = { kind: 'reverse', payment }"
       />
@@ -141,8 +142,8 @@ import { computed, ref } from 'vue'
 import { useRoute } from 'vue-router'
 
 import { errorMessage } from '@/api/client'
-import { formatDay, formatMonth, rupees } from '@/api/format'
-import { type Advance, ADVANCE_KINDS, type Payment, PAYMENT_METHODS, type Payslip } from '@/api/types'
+import { formatDay, formatMonth, rupees, sumRupees } from '@/api/format'
+import { type Advance, ADVANCE_KINDS, type Expense, type Payment, PAYMENT_METHODS, type Payslip } from '@/api/types'
 import PageHeader from '@/components/PageHeader.vue'
 import { useRefreshExpenses } from '../expenses/api/expensesApi'
 import ExpenseHistory from '../expenses/components/ExpenseHistory.vue'
@@ -188,7 +189,8 @@ const partsOf = ({ base, bonus, recovered }: Payslip) => [
 type Dialog =
   | { kind: 'edit' | 'arrange' | 'advance' | 'write-off' }
   | { kind: 'take-back'; entry: Advance }
-  | { kind: 'pay' | 'cancel' | 'details'; slip: Payslip }
+  | { kind: 'pay' | 'details'; expense: Expense }
+  | { kind: 'cancel'; slip: Payslip }
   | { kind: 'reverse'; payment: Payment }
 
 const dialog = ref<Dialog | null>(null)

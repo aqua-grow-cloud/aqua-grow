@@ -131,6 +131,22 @@ class PayRunServiceTest extends PayTestBase {
         assertThat(spent()).isEqualByComparingTo("0");
     }
 
+    /** Its cost is among the copied expenses, so taking it back here would let the month be paid and counted again. */
+    @Test
+    void aSlipCopiedFromTheFarmAppHasNoExpenseAndStays() {
+        String ravi = worker("Ravi");
+        jdbc.update("insert into finance.payslips (id, tenant_id, employee_id, month, base, bonus, recovered, created_at, "
+                + "version) values ('old', 't1', ?, '2026-11-01', 40000, 0, 5000, now(), 0)", ravi);
+        payDecember(line(ravi, "40000", "0", "0"));
+
+        List<PayslipResponse> slips = payReports.payslips(ravi, null);
+        assertThat(slips).hasSize(2);
+        assertThat(slips).filteredOn(s -> s.id().equals("old")).singleElement()
+                .satisfies(s -> assertThat(s.expense()).isNull());
+        assertThatThrownBy(() -> pay.cancelPayslip("old", "Wrong"))
+                .isInstanceOf(BusinessException.class).hasMessageContaining("copied from the farm app");
+    }
+
     @Test
     void cancellingPutsEverythingBackAndTheMonthCanBePaidAgain() {
         String ravi = worker("Ravi");

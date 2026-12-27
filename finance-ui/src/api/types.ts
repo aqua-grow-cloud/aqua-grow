@@ -326,8 +326,8 @@ export interface Payslip {
   base: number
   bonus: number
   recovered: number
-  /** What it cost and what is paid; cancelled with the slip */
-  expense: Expense
+  /** What it cost and what is paid; cancelled with the slip. None if copied from the farm app, as an expense of its own */
+  expense: Expense | null
 }
 
 export interface PayRunRequest {
