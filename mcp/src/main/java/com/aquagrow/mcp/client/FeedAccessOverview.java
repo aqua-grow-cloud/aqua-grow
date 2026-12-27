@@ -28,12 +28,16 @@ public record FeedAccessOverview(boolean switchedOn, boolean reachable, List<Ava
     public record Availability(String feedType, double availableKg) {
     }
 
-    /** One batch's request. {@code feedTypes} are the approved ones, absent until approval. */
+    /**
+     * One batch's request. {@code feedTypes} are the approved ones, absent until approval. {@code drawable} counts
+     * the days for late entry after the end; an api that does not know it yet leaves it out.
+     */
     @JsonIgnoreProperties(ignoreUnknown = true)
-    public record Access(String batchId, List<String> feedTypes, String status, boolean expired, boolean closing) {
+    public record Access(String batchId, List<String> feedTypes, String status, boolean expired, boolean closing,
+                         Boolean drawable) {
 
         public boolean canFeed() {
-            return "APPROVED".equals(status) && !expired && !closing;
+            return "APPROVED".equals(status) && !closing && (drawable == null ? !expired : drawable);
         }
     }
 }
