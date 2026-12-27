@@ -69,11 +69,53 @@
       The totals cover every expense of the month and batch. Only the list below is filtered further.
     </p>
 
+    <v-alert
+      v-for="(write, index) in unanswered"
+      :key="write.scope"
+      :data-test="`unanswered-${index}`"
+      type="warning"
+      variant="tonal"
+      class="mb-4"
+    >
+      Finance did not answer when you added {{ EXPENSE_TYPES[write.expense.type] }}, {{ rupees(write.expense.amount) }}.
+      It may have been recorded. Finish it here rather than entering it again.
+      <template #append>
+        <v-btn size="small" variant="outlined" @click="dialog = { kind: 'add', scope: write.scope }">Finish</v-btn>
+      </template>
+    </v-alert>
+
     <v-alert v-if="loadError" type="error" variant="tonal" class="mb-4">{{ loadError }}</v-alert>
 
     <v-card variant="outlined" class="rounded-lg">
       <v-progress-linear v-if="list.isFetching.value" indeterminate color="primary" />
-      <v-table density="comfortable">
+      <template v-if="smAndDown">
+        <p v-if="list.data.value?.items.length === 0" class="text-center text-grey py-6">No expenses match</p>
+        <div
+          v-for="item in list.data.value?.items ?? []"
+          :key="item.id"
+          :data-test="`row-${item.id}`"
+          class="pa-3 border-b"
+        >
+          <div class="d-flex justify-space-between ga-2">
+            <span class="font-weight-medium">{{ EXPENSE_TYPES[item.type] }}</span>
+            <span class="font-weight-medium text-no-wrap">{{ rupees(item.amount) }}</span>
+          </div>
+          <div class="d-flex justify-space-between align-start ga-2 text-body-2 text-grey-darken-1">
+            <span>{{ formatDay(item.date) }}, {{ item.batchName ?? 'Whole farm' }}</span>
+            <StatusChip :expense="item" />
+          </div>
+          <div v-if="item.detail || item.description || item.payee" class="text-body-2">
+            {{ [item.detail, item.description, item.payee].filter(Boolean).join(', ') }}
+          </div>
+          <div v-if="item.needsReview" class="text-caption text-warning-darken-2">
+            Was: {{ oldLabels(item) || 'no label' }}
+          </div>
+          <div class="d-flex flex-wrap justify-end">
+            <ExpenseActions :expense="item" @choose="(action) => choose(action, item)" />
+          </div>
+        </div>
+      </template>
+      <v-table v-else density="comfortable">
         <thead>
           <tr>
             <th>Date</th>
@@ -106,51 +148,7 @@
             <td class="text-right text-no-wrap">{{ rupees(item.amount) }}</td>
             <td><StatusChip :expense="item" /></td>
             <td class="text-right text-no-wrap">
-              <v-btn
-                v-if="item.due !== 0"
-                :data-test="`pay-${item.id}`"
-                size="small"
-                variant="tonal"
-                color="primary"
-                @click="dialog = { kind: 'pay', expense: item }"
-              >
-                Pay
-              </v-btn>
-              <v-btn
-                v-if="item.needsReview && item.status !== 'CANCELLED'"
-                :data-test="`review-${item.id}`"
-                size="small"
-                variant="text"
-                @click="dialog = { kind: 'review', expense: item }"
-              >
-                Review
-              </v-btn>
-              <v-btn
-                v-if="madeBy(item)"
-                :data-test="`open-${item.id}`"
-                size="small"
-                variant="text"
-                :to="madeBy(item)!"
-              >
-                Open
-              </v-btn>
-              <v-btn
-                v-else-if="item.status !== 'CANCELLED'"
-                :data-test="`correct-${item.id}`"
-                size="small"
-                variant="text"
-                @click="dialog = { kind: 'correct', expense: item }"
-              >
-                Correct
-              </v-btn>
-              <v-btn
-                :data-test="`details-${item.id}`"
-                size="small"
-                variant="text"
-                @click="dialog = { kind: 'details', expenseId: item.id }"
-              >
-                Details
-              </v-btn>
+              <ExpenseActions :expense="item" @choose="(action) => choose(action, item)" />
             </td>
           </tr>
         </tbody>
@@ -161,23 +159,24 @@
     <ExpenseDialog
       v-if="dialog?.kind === 'add'"
       :prefilled="dialog.prefilled"
-      @close="dialog = null"
+      :scope="dialog.scope"
+      @close="finish()"
       @saved="finish()"
     />
-    <PaymentDialog v-else-if="dialog?.kind === 'pay'" :expense="dialog.expense" @close="dialog = null" @saved="finish()" />
+    <PaymentDialog v-else-if="dialog?.kind === 'pay'" :expense="dialog.expense" @close="finish()" @saved="finish()" />
     <CorrectDialog
       v-else-if="dialog?.kind === 'correct'"
       :expense="dialog.expense"
-      @close="dialog = null"
+      @close="finish()"
       @saved="finish()"
     />
     <ReviewDialog
       v-else-if="dialog?.kind === 'review'"
       :expense="dialog.expense"
-      @close="dialog = null"
+      @close="finish()"
       @saved="finish()"
     />
-    <ImportDialog v-else-if="dialog?.kind === 'import'" @close="dialog = null" @saved="finish()" />
+    <ImportDialog v-else-if="dialog?.kind === 'import'" @close="finish()" @saved="finish()" />
     <ExpenseHistory
       v-else-if="dialog?.kind === 'details'"
       :key="dialog.expenseId"
@@ -195,7 +194,7 @@
       action="Cancel expense"
       done="Expense cancelled"
       :request="cancelExpense(dialog.expense.id)"
-      @close="dialog = null"
+      @close="finish()"
       @saved="finish()"
     />
     <ReasonDialog
@@ -207,7 +206,7 @@
       action="Reverse payment"
       done="Payment reversed"
       :request="reversePayment(dialog.payment.id)"
-      @close="dialog = null"
+      @close="finish()"
       @saved="(detail) => finish({ kind: 'details', expenseId: detail.expense.id })"
     />
   </v-container>
@@ -216,20 +215,24 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import { useDisplay } from 'vuetify'
 
 import { useBatches } from '@/api/batches'
 import { errorMessage } from '@/api/client'
 import { formatDay, lastDayOf, rupees, today } from '@/api/format'
 import {
-  type Expense, EXPENSE_STATUSES, EXPENSE_TYPES, type ExpenseStatus, type ExpenseType, type Payment,
+  type Expense, EXPENSE_STATUSES, EXPENSE_TYPES, type ExpenseRequest, type ExpenseStatus, type ExpenseType,
+  type Payment,
 } from '@/api/types'
 import PageHeader from '@/components/PageHeader.vue'
 import { useApiAction } from '@/composables/useApiAction'
+import { unansweredWrites } from '@/composables/useIdempotentWrite'
 import {
-  cancelExpense, downloadExpenses, type ExpenseQuery, type Period, reversePayment, useExpenses, useRefreshExpenses,
-  useSummary,
+  cancelExpense, downloadExpenses, ENTER, type ExpenseQuery, type Period, reversePayment, useExpenses,
+  useRefreshExpenses, useSummary,
 } from './api/expensesApi'
 import CorrectDialog from './components/CorrectDialog.vue'
+import ExpenseActions from './components/ExpenseActions.vue'
 import ExpenseDialog from './components/ExpenseDialog.vue'
 import ExpenseHistory from './components/ExpenseHistory.vue'
 import ImportDialog from './components/ImportDialog.vue'
@@ -238,7 +241,7 @@ import ReasonDialog from './components/ReasonDialog.vue'
 import ReviewDialog from './components/ReviewDialog.vue'
 import StatusChip from './components/StatusChip.vue'
 import SummaryCards from './components/SummaryCards.vue'
-import { type ExpenseForm, formFromAddress, madeBy, oldLabels } from './expenseForm'
+import { type ExpenseForm, formFromAddress, oldLabels } from './expenseForm'
 
 const PAGE_SIZE = 50
 
@@ -253,6 +256,8 @@ const STATUS_OPTIONS = [
 
 const route = useRoute()
 const router = useRouter()
+/** Too narrow for the table */
+const { smAndDown } = useDisplay()
 
 // --- Filters. A link to what is waiting shows it whatever its month ---
 
@@ -304,24 +309,41 @@ const exporting = useApiAction(downloadExpenses)
 // --- Dialogs, one at a time ---
 
 type Dialog =
-  | { kind: 'add'; prefilled?: ExpenseForm }
+  | { kind: 'add'; prefilled?: ExpenseForm; scope?: string }
   | { kind: 'pay' | 'correct' | 'review' | 'cancel'; expense: Expense }
   | { kind: 'details'; expenseId: string }
   | { kind: 'reverse'; payment: Payment }
   | { kind: 'import' }
 
-const dialog = ref<Dialog | null>(
-  route.params.form === 'new' ? { kind: 'add', prefilled: formFromAddress(route.query) } : null)
+/** The dialog of /expenses/new; an address that fills nothing in opens the same form as the button. */
+function linkedDialog(): Dialog | null {
+  if (route.params.form !== 'new') {
+    return null
+  }
+  return { kind: 'add', prefilled: Object.keys(route.query).length > 0 ? formFromAddress(route.query) : undefined }
+}
+
+const dialog = ref<Dialog | null>(linkedDialog())
+
+function choose(action: 'pay' | 'review' | 'correct' | 'details', expense: Expense) {
+  dialog.value = action === 'details' ? { kind: action, expenseId: expense.id } : { kind: action, expense }
+}
+
+/** Expenses that were sent and may or may not be recorded. */
+const listUnanswered = () => unansweredWrites(ENTER)
+  .map(({ scope, body }) => ({ scope, expense: body as ExpenseRequest }))
+const unanswered = ref(listUnanswered())
 
 const refresh = useRefreshExpenses()
 
-/** After a write: shows what is next, with fresh figures. */
+/** After a write, or a form closed without an answer: shows what is next, with fresh figures. */
 async function finish(next: Dialog | null = null) {
   dialog.value = next
   await refresh()
 }
 
 watch(dialog, (now) => {
+  unanswered.value = listUnanswered()
   // The form's address would open it again on a reload
   if (now === null && route.params.form === 'new') {
     router.replace('/expenses')

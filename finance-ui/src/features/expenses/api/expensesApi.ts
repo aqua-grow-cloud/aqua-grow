@@ -1,7 +1,7 @@
 import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/vue-query'
 import type { Ref } from 'vue'
 
-import { client, sendKeyed } from '@/api/client'
+import { client, FILE_TIMEOUT_MS, sendKeyed } from '@/api/client'
 import type {
   Expense, ExpenseDetail, ExpensePage, ExpenseStatus, ExpenseSummary, ExpenseType, ImportResult,
 } from '@/api/types'
@@ -32,6 +32,9 @@ async function get<T>(url: string, params?: object): Promise<T> {
 
 // Each write's body is JSON text, made once per dialog
 
+/** The form that enters expenses, under which its unanswered writes are kept */
+export const ENTER = 'expenses.enter'
+
 export const enterExpense = (key: string, body: string) => sendKeyed<Expense>('post', BASE, key, body)
 
 export const payExpense = (id: string) => (key: string, body: string) =>
@@ -52,13 +55,18 @@ export const reversePayment = (id: string) => (key: string, body: string) =>
 export async function importExpenses(key: string, file: File): Promise<ImportResult> {
   const form = new FormData()
   form.append('file', file)
-  const { data } = await client.post<ImportResult>(`${BASE}/import`, form, { headers: { 'Idempotency-Key': key } })
+  const { data } = await client.post<ImportResult>(`${BASE}/import`, form, {
+    headers: { 'Idempotency-Key': key },
+    timeout: FILE_TIMEOUT_MS,
+  })
   return data
 }
 
 /** Saves the period's expenses, up to today, as a CSV file. */
 export async function downloadExpenses(period: Period, fileName: string): Promise<true> {
-  const { data } = await client.get<Blob>(`${BASE}/export`, { params: period, responseType: 'blob' })
+  const { data } = await client.get<Blob>(`${BASE}/export`, {
+    params: period, responseType: 'blob', timeout: FILE_TIMEOUT_MS,
+  })
   const link = document.createElement('a')
   link.href = URL.createObjectURL(data)
   link.download = fileName

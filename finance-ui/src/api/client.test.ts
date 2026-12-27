@@ -60,3 +60,7 @@ describe('errorMessage', () => {
     expect(errorMessage(failure(403))).toBe("You don't have access to finance.")
   })
 })
+
+it('gives up on a call that hangs, so the person can close the form and retry', () => {
+  expect(client.defaults.timeout).toBeGreaterThan(0)
+})

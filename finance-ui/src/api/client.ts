@@ -3,14 +3,21 @@ import axios, { type AxiosInstance, type AxiosRequestConfig, isAxiosError } from
 import { keycloak } from '@/plugins/keycloak'
 import type { ErrorResponse } from './types'
 
+/** After this a call counts as unanswered. */
+const TIMEOUT_MS = 30_000
+/** For whole files, which take longer. */
+export const FILE_TIMEOUT_MS = 120_000
+
 /** The finance service. */
 export const client = withLogin(axios.create({
   baseURL: import.meta.env.VITE_FINANCE_URL || 'http://localhost:8093',
+  timeout: TIMEOUT_MS,
 }))
 
 /** The farm's own api. Finance only reads it, for the names of batches. */
 export const farmClient = withLogin(axios.create({
   baseURL: import.meta.env.VITE_FARM_API_URL || 'http://localhost:8080',
+  timeout: TIMEOUT_MS,
 }))
 
 /** Sends the user's login with every call. */
@@ -91,4 +98,12 @@ export function isUnknownOutcome(error: unknown): boolean {
     return true
   }
   return !error.response || error.response.status >= 500
+}
+
+/**
+ * Whether a refusal came before the service looked at the write (login, access, size, too many calls), so an earlier
+ * try with the same key may still have been carried out.
+ */
+export function saysNothingOfEarlierTries(error: unknown): boolean {
+  return isAxiosError(error) && [401, 403, 408, 413, 429].includes(error.response?.status ?? 0)
 }

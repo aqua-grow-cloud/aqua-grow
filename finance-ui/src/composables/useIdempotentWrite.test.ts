@@ -1,7 +1,8 @@
 import { AxiosError, AxiosHeaders } from 'axios'
 import { describe, expect, it, vi } from 'vitest'
 
-import { clearFrozenWrites, useIdempotentWrite } from './useIdempotentWrite'
+import { keycloak } from '@/plugins/keycloak'
+import { clearFrozenWrites, unansweredWrites, useIdempotentWrite } from './useIdempotentWrite'
 
 function refusal(status: number): AxiosError {
   const config = { headers: new AxiosHeaders() }
@@ -153,8 +154,8 @@ describe('useIdempotentWrite', () => {
     write.begin('item-a')
     await expect(write.send({ deltaKg: 80 }, vi.fn().mockRejectedValue(networkFailure()))).rejects.toThrow()
 
-    const stored = Object.keys(sessionStorage).map((name) => [name, JSON.parse(sessionStorage.getItem(name)!)])
-    expect(stored).toEqual([['finance-ui.write.expenses.pay.item-a', { key: write.key.value, body: '{"deltaKg":80}' }]])
+    const stored = Object.keys(sessionStorage).map((name) => JSON.parse(sessionStorage.getItem(name)!))
+    expect(stored).toEqual([{ key: write.key.value, body: '{"deltaKg":80}' }])
 
     // A reload: nothing in memory, only what the session kept
     vi.resetModules()
@@ -209,15 +210,74 @@ describe('useIdempotentWrite', () => {
   })
 
   it('ignores a corrupt stored entry', () => {
-    sessionStorage.setItem('finance-ui.write.expenses.pay.item-a', '{not json')
-    sessionStorage.setItem('finance-ui.write.expenses.pay.item-b', JSON.stringify({ key: 1, body: '{}' }))
-    sessionStorage.setItem('finance-ui.write.expenses.pay.item-c', JSON.stringify({ key: 'k', body: '{oops' }))
+    sessionStorage.setItem('finance-ui.write.:|expenses.pay|item-a', '{not json')
+    sessionStorage.setItem('finance-ui.write.:|expenses.pay|item-b', JSON.stringify({ key: 1, body: '{}' }))
+    sessionStorage.setItem('finance-ui.write.:|expenses.pay|item-c', JSON.stringify({ key: 'k', body: '{oops' }))
     const write = useIdempotentWrite('expenses.pay')
 
     for (const scope of ['item-a', 'item-b', 'item-c']) {
       write.begin(scope)
       expect(write.frozen.value).toBe(false)
       expect(write.key.value).toMatch(/^[0-9a-f-]{36}$/)
+    }
+  })
+
+  it('is kept from the moment it is sent, so a reload while it is out cannot make it twice', async () => {
+    const write = useIdempotentWrite('expenses.pay')
+    write.begin('item-a')
+    void write.send({ deltaKg: 80 }, () => new Promise(() => {}))
+
+    const reloaded = useIdempotentWrite('expenses.pay')
+    reloaded.begin('item-a')
+
+    expect(reloaded.frozen.value).toBe(true)
+    expect(reloaded.key.value).toBe(write.key.value)
+  })
+
+  it.each([401, 403, 408, 413, 429])('stays frozen when a retry gets a %i, which says nothing of the first try',
+    async (status) => {
+      const write = useIdempotentWrite('expenses.pay')
+      write.begin('item-a')
+      const request = vi.fn().mockRejectedValueOnce(networkFailure()).mockRejectedValueOnce(refusal(status))
+        .mockResolvedValueOnce('done')
+      await expect(write.send({ deltaKg: 80 }, request)).rejects.toThrow()
+      await expect(write.send({ deltaKg: 80 }, request)).rejects.toThrow()
+
+      expect(write.frozen.value).toBe(true)
+      expect(sessionStorage.length).toBe(1)
+      await write.send({ deltaKg: 1 }, request)
+      expect(request.mock.calls[2]).toEqual(request.mock.calls[0])
+    })
+
+  it('is not frozen by a first try that was refused for its login', async () => {
+    const write = useIdempotentWrite('expenses.pay')
+    write.begin('item-a')
+    await expect(write.send({ deltaKg: 80 }, vi.fn().mockRejectedValue(refusal(401)))).rejects.toThrow()
+
+    expect(write.frozen.value).toBe(false)
+    expect(sessionStorage.length).toBe(0)
+  })
+
+  it('belongs to one login of one farm', async () => {
+    const login = keycloak.tokenParsed
+    try {
+      keycloak.tokenParsed = { sub: 'a', tenant_id: 'farm-1' }
+      const write = useIdempotentWrite('expenses.pay')
+      write.begin('item-a')
+      await expect(write.send({ deltaKg: 80 }, vi.fn().mockRejectedValue(networkFailure()))).rejects.toThrow()
+
+      for (const other of [{ sub: 'b', tenant_id: 'farm-1' }, { sub: 'a', tenant_id: 'farm-2' }]) {
+        keycloak.tokenParsed = other
+        write.begin('item-a')
+        expect(write.frozen.value).toBe(false)
+        expect(unansweredWrites('expenses.pay')).toEqual([])
+      }
+
+      keycloak.tokenParsed = { sub: 'a', tenant_id: 'farm-1' }
+      expect(unansweredWrites('expenses.pay')).toEqual([{ scope: 'item-a', body: { deltaKg: 80 } }])
+      expect(unansweredWrites('expenses')).toEqual([])
+    } finally {
+      keycloak.tokenParsed = login
     }
   })
 })

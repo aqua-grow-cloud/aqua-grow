@@ -41,7 +41,7 @@
 <script setup lang="ts">
 import { computed, ref, shallowRef } from 'vue'
 
-import { errorMessage } from '@/api/client'
+import { errorMessage, isUnknownOutcome } from '@/api/client'
 import { useNotifyStore } from '@/stores/useNotifyStore'
 import { importExpenses } from '../api/expensesApi'
 
@@ -82,7 +82,11 @@ async function submit() {
     notifyStore.notify(`${imported} ${imported === 1 ? 'expense' : 'expenses'} imported`)
     emit('saved')
   } catch (failure) {
-    error.value = errorMessage(failure)
+    // A changed file would go in as a new one, on top of this one
+    error.value = isUnknownOutcome(failure)
+      ? 'Finance did not answer, so the file may have been imported. Import again sends the same file and cannot '
+        + 'record it twice. Do not change the file before you have looked for its expenses in the list.'
+      : errorMessage(failure)
   } finally {
     pending.value = false
   }

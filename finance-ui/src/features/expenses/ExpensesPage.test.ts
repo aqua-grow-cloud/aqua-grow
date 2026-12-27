@@ -92,6 +92,23 @@ describe('the list', () => {
     expect(row('old')).toContain('tavudu / phonepay / pellets')
   })
 
+  it('shows amount, status and Pay without a wide table on a phone', async () => {
+    const width = window.innerWidth
+    window.innerWidth = 375
+    try {
+      await open([BILL])
+
+      expect(find('table')).toBeNull()
+      for (const text of ['26 Dec 2026', 'Service company', 'Whole farm', '₹65,000', '₹40,000 due']) {
+        expect(row('bill')).toContain(text)
+      }
+      await click('[data-test="pay-bill"]')
+      expect(dialogInput('Amount').value).toBe('40,000')
+    } finally {
+      window.innerWidth = width
+    }
+  })
+
   it('says why it could not load, and does not call that an empty list', async () => {
     await open([], { 'GET /api/expenses': () => NO_ANSWER })
 
@@ -154,6 +171,38 @@ describe('adding an expense', () => {
     expect(sent).toHaveLength(2)
     expect(sent[1]!.headers['Idempotency-Key']).toBe(sent[0]!.headers['Idempotency-Key'])
     expect(sent[1]!.body).toBe(sent[0]!.body)
+  })
+
+  it('brings back an unanswered expense started from the overview when Add expense is clicked', async () => {
+    await open([], { 'POST /api/expenses': () => NO_ANSWER }, '/expenses/new')
+    await choose(wrapper, 'Type', 'FEED')
+    await typeInto('Amount', '100')
+    await click('[data-test="save"]')
+    await click('[data-test="dismiss"]')
+
+    await click('[data-test="add-expense"]')
+
+    expect(dialogInput('Amount').value).toBe('100')
+    expect(find('[data-test="save"]')!.textContent).toContain('Retry')
+  })
+
+  it('looks again after an unanswered form is closed, and offers to finish it until it is answered', async () => {
+    const answers: Answer[] = [NO_ANSWER, { body: FEED }]
+    await open([], { 'POST /api/expenses': () => answers.shift()! }, '/expenses/new?type=SEED&amount=12000')
+    expect(find('[data-test^="unanswered-"]')).toBeNull()
+    await click('[data-test="save"]')
+    const before = finance.to('GET', '/api/expenses').length
+    await click('[data-test="dismiss"]')
+
+    expect(finance.to('GET', '/api/expenses').length).toBeGreaterThan(before)
+    expect(find('[data-test="unanswered-0"]')!.textContent).toContain('₹12,000')
+    await click('[data-test="unanswered-0"] button')
+    expect(dialogInput('Amount').value).toBe('12,000')
+    await click('[data-test="save"]')
+
+    const sent = finance.to('POST', '/api/expenses')
+    expect(sent[1]!.headers['Idempotency-Key']).toBe(sent[0]!.headers['Idempotency-Key'])
+    expect(find('[data-test="unanswered-0"]')).toBeNull()
   })
 
   it("keeps the form open with the service's reason when it refuses", async () => {
@@ -366,6 +415,7 @@ describe('files', () => {
     await click('[data-test="import"]')
     await pick('rows')
     await click('[data-test="save"]')
+    expect(find('.v-dialog .v-alert')!.textContent).toContain('may have been imported')
     await click('[data-test="save"]')
 
     const sent = finance.to('POST', '/api/expenses/import')

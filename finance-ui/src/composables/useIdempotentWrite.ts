@@ -1,12 +1,13 @@
 import { readonly, ref } from 'vue'
 
-import { isUnknownOutcome } from '@/api/client'
+import { isUnknownOutcome, saysNothingOfEarlierTries } from '@/api/client'
+import { keycloak } from '@/plugins/keycloak'
 
 const PREFIX = 'finance-ui.write.'
 
 interface Write {
   scope: string
-  /** Where a frozen write is kept: the form's namespace and the scope */
+  /** Where a frozen write is kept: the login, the form's namespace and the scope */
   name: string
   key: string
   /** The JSON text sent, kept while the service may have acted on it */
@@ -17,6 +18,12 @@ interface Write {
 interface StoredWrite {
   key: string
   body: string
+}
+
+/** The start of the names of one form's writes. They hold money: only the same login of the same farm sees them. */
+function namesOf(namespace: string): string {
+  const { tenant_id: farm = '', sub = '' } = (keycloak.tokenParsed ?? {}) as { tenant_id?: string; sub?: string }
+  return `${PREFIX}${farm}:${sub}|${namespace}|`
 }
 
 function read(name: string): StoredWrite | null {
@@ -46,6 +53,15 @@ function keep(write: Write) {
   }
 }
 
+/** This login's writes of a form whose outcome is not known. */
+export function unansweredWrites(namespace: string): { scope: string; body: unknown }[] {
+  const start = namesOf(namespace)
+  return Object.keys(sessionStorage).filter((name) => name.startsWith(start)).flatMap((name) => {
+    const stored = read(name)
+    return stored ? [{ scope: name.slice(start.length), body: JSON.parse(stored.body) as unknown }] : []
+  })
+}
+
 /** Forgets every frozen write, as on sign-out. */
 export function clearFrozenWrites() {
   for (const name of Object.keys(sessionStorage)) {
@@ -61,11 +77,12 @@ export function clearFrozenWrites() {
  * nothing.
  *
  * After a failure whose outcome is unknown the body is frozen: the next send repeats the exact bytes, whatever the
- * form says now, so the service answers with the first result instead of refusing a changed body. A frozen write
- * is kept in session storage under its namespace and scope (the item, or the one "new" form), so closing the
- * dialog, leaving the screen or reloading the page brings it back with its key and body: it cannot be made twice.
- * It is forgotten once it succeeds, once it is refused (the service keeps no key for a refusal, so the corrected
- * form may go under the same key), and on sign-out.
+ * form says now, so the service answers with the first result instead of refusing a changed body. A write is kept
+ * in session storage from the moment it is sent, under its login, namespace and scope (the item, or the one "new"
+ * form), so closing the dialog, leaving the screen or reloading the page, even while it is out, brings it back
+ * with its key and body: it cannot be made twice. It is forgotten once it succeeds, once it is refused (the service
+ * keeps no key for a refusal, so the corrected form may go under the same key), and on sign-out. A retry that never
+ * reached the write, such as one with an expired login, is no such refusal.
  */
 export function useIdempotentWrite(namespace: string) {
   let current: Write = { scope: '', name: '', key: '', frozenBody: null }
@@ -75,7 +92,7 @@ export function useIdempotentWrite(namespace: string) {
 
   /** Opens the dialog for a scope: its frozen write if it has one, else a new key. */
   function begin(scope = '') {
-    const name = `${PREFIX}${namespace}.${scope}`
+    const name = `${namesOf(namespace)}${scope}`
     const stored = read(name)
     current = stored
       ? { scope, name, key: stored.key, frozenBody: stored.body }
@@ -97,9 +114,12 @@ export function useIdempotentWrite(namespace: string) {
       begin(current.scope)
     }
     const write = current
+    const isRetry = write.frozenBody !== null
     const text = write.frozenBody ?? JSON.stringify(body)
     pending.value = true
     try {
+      write.frozenBody = text
+      keep(write)
       const result = await request(write.key, text)
       write.frozenBody = null
       keep(write)
@@ -107,7 +127,7 @@ export function useIdempotentWrite(namespace: string) {
       write.key = ''
       return result
     } catch (error) {
-      write.frozenBody = isUnknownOutcome(error) ? text : null
+      write.frozenBody = isUnknownOutcome(error) || (isRetry && saysNothingOfEarlierTries(error)) ? text : null
       keep(write)
       throw error
     } finally {
