@@ -326,6 +326,8 @@ export interface Payslip {
   base: number
   bonus: number
   recovered: number
+  /** No more once it is cancelled: the month can then be paid again */
+  coversMonth: boolean
   /** What it cost and what is paid; cancelled with the slip. None if copied from the farm app, as an expense of its own */
   expense: Expense | null
 }

@@ -19,7 +19,7 @@ export function monthLine(employeeId: string, name: string, partial: Partial<Pay
 /** Ravi's December: 40,000 and 2,000 bonus, of which 5,000 was kept back. */
 export function payslip(id: string, partial: Partial<Payslip> = {}): Payslip {
   return {
-    id, employeeId: 'w1', employeeName: 'Ravi', month: '2026-12', base: 40000, bonus: 2000, recovered: 5000,
+    id, employeeId: 'w1', employeeName: 'Ravi', month: '2026-12', base: 40000, bonus: 2000, recovered: 5000, coversMonth: true,
     expense: expense(`e-${id}`, { type: 'SALARY', source: 'SALARY', sourceId: id, amount: 42000, settled: 5000 }),
     ...partial,
   }

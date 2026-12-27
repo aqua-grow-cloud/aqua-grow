@@ -13,17 +13,21 @@
 --     another farm's worker.
 --   * Expenses keep their id, date, amount and three labels. The labels give a type and, where the category was really a
 --     payment method, that method. Each is paid in full on its own date, except those labelled "Not Paid".
---     Marked for review: no type found, "Not Paid", no amount (copied as 0), and a batch that no longer exists.
+--     Marked for review: no type found, "Not Paid", no amount (copied as 0), a date still to come, and a batch that no
+--     longer exists.
 --   * Employees keep their id. An advance still owed becomes an advance from before the switchover. The api recorded
 --     no last working day, so an inactive worker gets one: the end of the last month they were paid for, but at least the
 --     end of the month before last, so that nobody is asked to pay them.
 --   * Salary payments become pay slips that cover their month. They create no expense: the farms entered that cost
 --     among the expenses. A worker who no longer exists is copied as "Unknown worker".
+--     The api filed each payment under the month it was made in, not the month worked. So one made up to the 15th is
+--     taken for the month before, and listed. To give a payment another month, set salary_payments.month before the
+--     copy: a month that is not the one of its date is kept. After the copy, cancel the slip in finance.
 --   * It only adds what finance does not have yet, by id. A second run changes nothing that is already there and
 --     adds the records the api got since.
---   * It ends by comparing the old and the copied totals: expenses per farm, batch and month, pay per farm and month,
---     and advances per farm. Any difference stops it, copying nothing. So if an old record was changed or deleted
---     after it was copied, the script says where.
+--   * It ends by comparing the old and the copied totals: expenses per farm, batch and month, and pay
+--     and advances per farm. Any difference stops it, copying nothing, also when an old amount, date or batch was
+--     changed or a record deleted after an earlier copy. Changed labels are not noticed, nor changes that cancel out.
 --   * Then it lists what the farms should look at.
 
 \set ON_ERROR_STOP on
@@ -75,7 +79,13 @@ BEGIN
                 UNION ALL
                 SELECT 'Salary payments to another farm''s employee', p.id
                 FROM public.salary_payments p JOIN public.employees e ON e.id = p.employee_id
-                WHERE e.tenant_id <> p.tenant_id) found
+                WHERE e.tenant_id <> p.tenant_id
+                UNION ALL
+                SELECT 'Salary payments to another farm''s employee', p.id
+                FROM public.salary_payments p
+                WHERE EXISTS (SELECT 1 FROM public.salary_payments o
+                              WHERE o.employee_id = p.employee_id AND o.tenant_id <> p.tenant_id)
+                  AND NOT EXISTS (SELECT 1 FROM public.employees e WHERE e.id = p.employee_id)) found
           GROUP BY problem) grouped;
     IF problems IS NOT NULL THEN
         RAISE EXCEPTION E'Nothing was copied. Correct these records first.\n%', problems;
@@ -128,9 +138,10 @@ SELECT t.id, t.tenant_id, t.date, t.type, t.method, t.unpaid, t.description, t.m
        nullif(t.batch_id, '') AS batch_id,
        CASE WHEN nullif(t.batch_id, '') IS NOT NULL
             THEN coalesce(nullif(btrim(b.name), ''), 'Unknown batch') END AS batch_name,
-       t.type = 'OTHER' OR t.unpaid OR t.amount IS NULL
+       t.type = 'OTHER' OR t.unpaid OR t.amount IS NULL OR t.date > d.today
            OR (nullif(t.batch_id, '') IS NOT NULL AND b.id IS NULL) AS needs_review
 FROM typed t
+CROSS JOIN copy_day d
 LEFT JOIN public.batches b ON b.id = t.batch_id AND b.tenant_id = t.tenant_id;
 
 WITH added AS (
@@ -153,8 +164,11 @@ WHERE NOT c.unpaid AND c.amount <> 0;
 
 CREATE TEMP TABLE copy_slips ON COMMIT DROP AS
 SELECT id, tenant_id, employee_id, date,
-       CASE WHEN btrim(month) <> '' THEN to_date(btrim(month), 'YYYY-MM')
+       CASE WHEN btrim(month) <> '' AND btrim(month) IS DISTINCT FROM to_char(date, 'YYYY-MM')
+                THEN to_date(btrim(month), 'YYYY-MM')
+            WHEN extract(day FROM date) <= 15 THEN (date_trunc('month', date) - interval '1 month')::date
             ELSE date_trunc('month', date)::date END AS month,
+       coalesce(btrim(month), '') IN ('', to_char(date, 'YYYY-MM')) AND extract(day FROM date) <= 15 AS paid_early,
        coalesce(base_salary, 0)::numeric(14, 2) AS base,
        coalesce(bonus, 0)::numeric(14, 2) AS bonus,
        coalesce(advance_deduction, 0)::numeric(14, 2) AS recovered
@@ -227,11 +241,11 @@ WITH old AS (
     FROM public.expenditures
     GROUP BY 2, 3, 4
     UNION ALL
-    SELECT 'pay', tenant_id, '', coalesce(nullif(btrim(month), ''), to_char(date, 'YYYY-MM')), count(*),
+    SELECT 'pay', tenant_id, '', '', count(*),
            sum(coalesce(base_salary::numeric, 0) + coalesce(bonus::numeric, 0)
                - coalesce(advance_deduction::numeric, 0))
     FROM public.salary_payments
-    GROUP BY 2, 4
+    GROUP BY 2
     UNION ALL
     SELECT 'advances', tenant_id, '', '', count(*), sum(advance_taken::numeric)
     FROM public.employees
@@ -245,10 +259,10 @@ new AS (
     WHERE created_by = :'copier'
     GROUP BY 2, 3, 4
     UNION ALL
-    SELECT 'pay', tenant_id, '', to_char(month, 'YYYY-MM'), count(*), sum(base + bonus - recovered)
+    SELECT 'pay', tenant_id, '', '', count(*), sum(base + bonus - recovered)
     FROM finance.payslips
     WHERE created_by = :'copier'
-    GROUP BY 2, 4
+    GROUP BY 2
     UNION ALL
     SELECT 'advances', tenant_id, '', '', count(*), sum(amount)
     FROM finance.advances
@@ -295,6 +309,13 @@ FROM copy_expenses WHERE needs_review GROUP BY 1, 2, 3, 4, 5 ORDER BY 1, 2, 3, 4
 
 \echo 'LAST WORKING DAY made up by this script, to be corrected in finance where it is known:'
 SELECT tenant_id AS farm, name, id, left_on FROM copy_workers WHERE gone ORDER BY 1, 2, 3;
+
+\echo 'PAID EARLY IN A MONTH, so taken for the month before. If that is wrong, cancel the slip in finance:'
+SELECT s.tenant_id AS farm, w.name, s.date AS paid_on, to_char(s.month, 'YYYY-MM') AS month, s.base + s.bonus AS pay, s.id
+FROM copy_slips s
+JOIN copy_workers w ON w.id = s.employee_id
+WHERE s.paid_early
+ORDER BY 1, 3, 2;
 
 \echo 'NO SALARY EXPENSE in the month of these salary payments or the next, so their cost may be missing:'
 SELECT s.tenant_id AS farm, w.name, to_char(s.month, 'YYYY-MM') AS month, s.base + s.bonus AS pay, s.id

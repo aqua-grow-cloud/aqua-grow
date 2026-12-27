@@ -41,12 +41,12 @@
               <div class="d-flex justify-space-between ga-2 text-body-2 text-grey-darken-1">
                 <span>{{ partsOf(slip) }}</span>
                 <StatusChip v-if="slip.expense" :expense="slip.expense" />
-                <span v-else>Copied from the farm app</span>
+                <span v-else>Copied from the farm app{{ slip.coversMonth ? '' : '. Cancelled' }}</span>
               </div>
-              <div v-if="slip.expense" class="d-flex flex-wrap justify-end">
-                <template v-if="slip.expense.status !== 'CANCELLED'">
+              <div class="d-flex flex-wrap justify-end">
+                <template v-if="slip.coversMonth">
                   <v-btn
-                    v-if="slip.expense.due !== 0"
+                    v-if="slip.expense && slip.expense.due !== 0"
                     :data-test="`pay-${slip.id}`"
                     size="small"
                     variant="tonal"
@@ -59,7 +59,7 @@
                     Cancel
                   </v-btn>
                 </template>
-                <v-btn :data-test="`details-${slip.id}`" size="small" variant="text" @click="dialog = { kind: 'details', expense: slip.expense }">
+                <v-btn v-if="slip.expense" :data-test="`details-${slip.id}`" size="small" variant="text" @click="dialog = { kind: 'details', expense: slip.expense }">
                   Details
                 </v-btn>
               </div>
@@ -119,7 +119,9 @@
         :id="dialog.slip.id"
         name="payslips.cancel"
         title="Cancel pay slip"
-        :text="`${formatMonth(dialog.slip.month)} can be paid again. Its payment is taken back, and the advance it kept back is owed again.`"
+        :text="`${formatMonth(dialog.slip.month)} can be paid again. ${dialog.slip.expense
+          ? 'Its payment is taken back, and the advance it kept back is owed again.'
+          : 'Its cost stays among the expenses: correct it there if it is wrong too.'}`"
         action="Cancel pay slip"
         done="Pay slip cancelled"
         :request="cancelPayslip(dialog.slip.id)"

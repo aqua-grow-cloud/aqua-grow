@@ -131,20 +131,32 @@ class PayRunServiceTest extends PayTestBase {
         assertThat(spent()).isEqualByComparingTo("0");
     }
 
-    /** Its cost is among the copied expenses, so taking it back here would let the month be paid and counted again. */
+    /** Its cost is among the copied expenses. The farm app did not know which month it was for, so that can be wrong. */
     @Test
-    void aSlipCopiedFromTheFarmAppHasNoExpenseAndStays() {
+    void aSlipCopiedFromTheFarmAppHasNoExpenseAndCanGiveItsMonthBack() {
         String ravi = worker("Ravi");
         jdbc.update("insert into finance.payslips (id, tenant_id, employee_id, month, base, bonus, recovered, created_at, "
                 + "version) values ('old', 't1', ?, '2026-11-01', 40000, 0, 5000, now(), 0)", ravi);
+        jdbc.update("insert into finance.work_coverage (id, tenant_id, employee_id, month, source_id, version) "
+                + "values ('c', 't1', ?, '2026-11-01', 'old', 0)", ravi);
         payDecember(line(ravi, "40000", "0", "0"));
 
         List<PayslipResponse> slips = payReports.payslips(ravi, null);
         assertThat(slips).hasSize(2);
         assertThat(slips).filteredOn(s -> s.id().equals("old")).singleElement()
-                .satisfies(s -> assertThat(s.expense()).isNull());
-        assertThatThrownBy(() -> pay.cancelPayslip("old", "Wrong"))
-                .isInstanceOf(BusinessException.class).hasMessageContaining("copied from the farm app");
+                .satisfies(s -> {
+                    assertThat(s.expense()).isNull();
+                    assertThat(s.coversMonth()).isTrue();
+                });
+        assertThatThrownBy(() -> pay.confirm(NOV, List.of(line(ravi, "40000", "0", "0")), null, null, null))
+                .hasMessageContaining("already paid");
+
+        pay.cancelPayslip("old", "Was for October");
+        assertThat(payReports.payslips(ravi, NOV)).singleElement()
+                .satisfies(s -> assertThat(s.coversMonth()).isFalse());
+        assertThat(spent()).isEqualByComparingTo("40000");
+        assertThatThrownBy(() -> pay.cancelPayslip("old", "x")).hasMessageContaining("already cancelled");
+        pay.confirm(NOV, List.of(line(ravi, "40000", "0", "0")), null, null, null);
     }
 
     @Test

@@ -151,9 +151,21 @@ class FinanceCopyScriptTest {
     @Test
     void whatIsLabelledNotPaidIsOwedAndNeedsReview() {
         expenditure("e1", "t1", DAY, "LEASE", "Not Paid", "LEASE", "1624700");
+        expenditure("e2", "t1", DAY, " not paid", "Feed", "Feed", "10");
+        expenditure("e3", "t1", DAY, "FEED", "Feed", "NOT PAID", "10");
         copied();
         assertThat(expense("e1")).containsEntry("type", "LEASE").containsEntry("needs_review", true);
         assertThat(count("finance.payments")).isZero();
+    }
+
+    /** Finance refuses such a date, so the farm has to decide what it is. */
+    @Test
+    void aDateStillToComeNeedsReview() {
+        expenditure("e1", "t1", today().plusDays(40).toString(), "LEASE", "Lease", "Lease", "10");
+        expenditure("e2", "t1", today().toString(), "LEASE", "Lease", "Lease", "10");
+        copied();
+        assertThat(expense("e1")).containsEntry("needs_review", true);
+        assertThat(expense("e2")).containsEntry("needs_review", false);
     }
 
     @Test
@@ -284,6 +296,21 @@ class FinanceCopyScriptTest {
         assertThat(count("finance.advances")).isZero();
     }
 
+    /** The farm app filed pay under the month it was handed over in, whatever month was chosen. */
+    @Test
+    void payHandedOverEarlyInAMonthIsForTheMonthBefore() {
+        employee("w1", "t1", "Ravi", "40000", "0", "Active");
+        salaryPayment("early", "t1", "w1", "2026-07-15", "2026-07", "40000", "0", "0");
+        salaryPayment("late", "t1", "w1", "2026-08-16", "2026-08", "40000", "0", "0");
+        salaryPayment("new-year", "t1", "w1", "2026-01-01", null, "40000", "0", "0");
+        salaryPayment("corrected", "t1", "w1", "2026-04-02", "2026-02", "40000", "0", "0");
+        ExecResult result = copied();
+        assertThat(finance.queryForList("select id || ' ' || month from finance.payslips order by month", String.class))
+                .containsExactly("new-year 2025-12-01", "corrected 2026-02-01", "early 2026-06-01", "late 2026-08-01");
+        assertThat(result.getStdout().split("PAID EARLY IN A MONTH")[1].split("rows\\)")[0])
+                .contains("early", "new-year").doesNotContain("late").doesNotContain("corrected");
+    }
+
     @Test
     void theSamePayTwiceIsKeptAndTheMonthCoveredOnce() {
         employee("w1", "t1", "Ravi", "40000", "0", "Active");
@@ -306,6 +333,13 @@ class FinanceCopyScriptTest {
                 .containsEntry("left_on", java.sql.Date.valueOf(YearMonth.from(today()).minusMonths(2).atEndOfMonth()));
         assertThat(count("finance.work_coverage")).isEqualTo(2);
         assertThat(result.getStdout()).contains("LAST WORKING DAY").contains("Unknown worker");
+    }
+
+    @Test
+    void aWorkerWhoIsGoneIsNeverSharedByTwoFarms() {
+        salaryPayment("p1", "t1", "gone", "2026-01-30", "2026-01", "24000", "0", "0");
+        salaryPayment("p2", "t2", "gone", "2026-01-30", "2026-01", "24000", "0", "0");
+        refused("another farm", "p1", "p2");
     }
 
     @Test
@@ -378,6 +412,18 @@ class FinanceCopyScriptTest {
 
         api.update("delete from public.expenditures where id = 'e1'");
         refused("t1", "2026-03");
+    }
+
+    @Test
+    void aDifferenceInPayOrAdvancesCopiesNothing() {
+        employee("w1", "t1", "Ravi", "40000", "15000", "Active");
+        salaryPayment("p1", "t1", "w1", "2026-01-30", "2026-01", "40000", "0", "0");
+        copied();
+        api.update("update public.salary_payments set bonus = 1");
+        refused("pay, farm t1", "40001", "40000");
+        api.update("update public.salary_payments set bonus = 0");
+        api.update("update public.employees set advance_taken = 14000");
+        refused("advances, farm t1", "14000", "15000");
     }
 
     // --- helpers ---
