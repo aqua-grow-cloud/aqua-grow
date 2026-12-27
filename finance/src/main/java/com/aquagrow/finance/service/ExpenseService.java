@@ -64,6 +64,23 @@ public class ExpenseService {
         return expenses.save(build(e, source, sourceId, recovered));
     }
 
+    /**
+     * Records an expense from a file, with what was paid for it on the same date. It may be negative, as a farm's
+     * old records can be.
+     */
+    public Expense enterImported(NewExpense e, BigDecimal paid, PaymentMethod method) {
+        requireNotAfterToday(e.date());
+        Expense expense = expenses.save(build(e, ExpenseSource.IMPORT, null, Money.ZERO));
+        BigDecimal amount = Money.exact(paid);
+        if (!Money.isPartOf(amount, expense.getAmount())) {
+            throw new BusinessException("What is paid cannot be more than the amount");
+        }
+        if (amount.signum() != 0) {
+            savePayment(expense, new NewPayment(e.date(), method, amount));
+        }
+        return expense;
+    }
+
     /** Records money handed over. It cannot be more than is due. */
     public Payment pay(String expenseId, NewPayment p) {
         BigDecimal amount = Money.positive(p.amount());
@@ -80,13 +97,17 @@ public class ExpenseService {
             throw new BusinessException(due.signum() > 0
                     ? "Only ₹" + due.toPlainString() + " is due" : "Nothing is due for this expense");
         }
+        return savePayment(expense, new NewPayment(p.date(), p.method(), amount));
+    }
+
+    private Payment savePayment(Expense expense, NewPayment p) {
         Caller caller = CallerContext.require();
         return payments.save(Payment.builder()
                 .tenantId(caller.tenantId())
                 .expenseId(expense.getId())
                 .date(p.date())
                 .method(p.method())
-                .amount(amount)
+                .amount(p.amount())
                 .createdAt(clock.instant())
                 .createdBy(caller.userName())
                 .build());
@@ -156,7 +177,7 @@ public class ExpenseService {
         corrected.setReason(why);
         reverse(original, why);
         expenses.save(corrected);
-        payments.findByExpenseIdOrderByCreatedAtAscIdAsc(original.getId())
+        payments.historyFor(original.getId())
                 .forEach(payment -> payment.setExpenseId(corrected.getId()));
         return corrected;
     }

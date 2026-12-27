@@ -11,6 +11,7 @@ import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 
@@ -21,9 +22,12 @@ import static com.aquagrow.finance.support.Logins.branchManager;
 import static com.aquagrow.finance.support.Logins.manager;
 import static com.aquagrow.finance.support.Logins.role;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.hamcrest.Matchers.containsString;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -232,6 +236,38 @@ class ExpenseApiTest {
         mvc.perform(get("/api/expenses/{id}", id).with(manager("t1")))
                 .andExpect(jsonPath("$.expense.due").value(40))
                 .andExpect(jsonPath("$.payments.length()").value(1));
+    }
+
+    private static MockMultipartFile file(byte[] content) {
+        return new MockMultipartFile("file", "expenses.csv", "text/csv", content);
+    }
+
+    @Test
+    void expensesAreExportedAndImportedOnce() throws Exception {
+        enter("t1", "2026-01-05", "100");
+        var exported = mvc.perform(get("/api/expenses/export").with(manager("t1")))
+                .andExpect(status().isOk())
+                .andExpect(header().string("Content-Type", "text/csv;charset=UTF-8"))
+                .andExpect(header().string("Content-Disposition", containsString("expenses.csv")))
+                .andReturn().getResponse().getContentAsByteArray();
+
+        for (int i = 0; i < 2; i++) {
+            mvc.perform(multipart("/api/expenses/import").file(file(exported)).with(manager("t2"))
+                            .header("Idempotency-Key", "k"))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.imported").value(1));
+        }
+
+        mvc.perform(get("/api/expenses/summary").with(manager("t2"))).andExpect(jsonPath("$.spent").value(100));
+    }
+
+    /** Excel's plain CSV is not UTF-8; reading it as such would quietly damage names. */
+    @Test
+    void aFileInAnotherEncodingIsRefused() throws Exception {
+        mvc.perform(multipart("/api/expenses/import").file(file(new byte[] {'D', (byte) 0xE9, 't'}))
+                        .with(manager("t1")).header("Idempotency-Key", "k"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message").value(containsString("UTF-8")));
     }
 
     @Test

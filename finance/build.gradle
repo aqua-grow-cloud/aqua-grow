@@ -21,6 +21,7 @@ dependencies {
     implementation 'org.springframework.boot:spring-boot-starter-liquibase'
     implementation 'org.apache.logging.log4j:log4j-jcl'
     implementation libs.springdoc.webmvc.ui
+    implementation libs.opencsv
 
     runtimeOnly 'org.postgresql:postgresql'
 

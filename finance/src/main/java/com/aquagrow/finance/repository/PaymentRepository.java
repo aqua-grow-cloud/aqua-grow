@@ -12,7 +12,14 @@ import java.util.List;
 @Repository
 public interface PaymentRepository extends JpaRepository<Payment, String> {
 
-    List<Payment> findByExpenseIdOrderByCreatedAtAscIdAsc(String expenseId);
+    /** Oldest first, and a reversal after its payment even when both have the same time. */
+    @Query("""
+            select p from Payment p where p.expenseId = :expenseId
+            order by p.createdAt, case when p.reversalOf is null then 0 else 1 end, p.id""")
+    List<Payment> historyFor(String expenseId);
+
+    /** Every payment that still stands. */
+    List<Payment> findByReversalOfIsNullAndReversedByIdIsNull();
 
     /** What is paid for one expense, reversals taken off. */
     @Query("select coalesce(sum(p.amount), 0) from Payment p where p.expenseId = :expenseId")

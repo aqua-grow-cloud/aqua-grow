@@ -151,7 +151,8 @@ class PaymentServiceTest {
         }
     }
 
-    @Test
+    /** The clock stands still here, so only the order rule can put the reversal last. */
+    @RepeatedTest(5)
     void aReversedPaymentIsDueAgainAndStaysInTheHistory() {
         Expense bill = service.enter(feed("100"));
         Payment payment = service.pay(bill.getId(), bank("60"));

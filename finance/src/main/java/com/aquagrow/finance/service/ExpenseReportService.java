@@ -89,7 +89,7 @@ public class ExpenseReportService {
     public ExpenseDetail detail(String id) {
         Expense expense = expenses.findById(id).orElseThrow(NotFoundException::new);
         return new ExpenseDetail(ExpenseResponse.of(expense, payments.paidFor(id), LocalDate.now(clock)),
-                payments.findByExpenseIdOrderByCreatedAtAscIdAsc(id).stream().map(PaymentResponse::of).toList(),
+                payments.historyFor(id).stream().map(PaymentResponse::of).toList(),
                 history(expense));
     }
 
