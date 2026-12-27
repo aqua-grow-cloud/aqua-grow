@@ -1,5 +1,5 @@
 <template>
-  <v-chip :color="COLORS[expense.status]" size="small" label>{{ text }}</v-chip>
+  <v-chip :color="COLORS[expense.status]" size="small" label class="flex-shrink-0">{{ text }}</v-chip>
 </template>
 
 <script setup lang="ts">
