@@ -89,6 +89,9 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
+          # The self-hosted runners share one Mac user and so one Docker login: a logout here would remove the login
+          # another images job is about to push with. The token stops working when its job ends anyway.
+          logout: false
 
       - name: Build the jar
         if: env.WEB != 'true'
