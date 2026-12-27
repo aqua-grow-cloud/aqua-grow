@@ -80,7 +80,8 @@ public class SecurityConfig {
                                 "/api/usage/mine").access(serviceWith("wh_read"))
                         .requestMatchers(POST, "/api/draws/*/returns").access(serviceWith("wh_return"))
                         .requestMatchers(POST, "/api/draws", "/api/enrolment", "/api/access-requests",
-                                "/api/access-requests/*/token", "/api/access-requests/*/close")
+                                "/api/access-requests/*/token", "/api/access-requests/*/close",
+                                "/api/access-requests/*/changes")
                         .access(serviceWith("wh_draw"))
                         // Ordering feed: wh-operator as well as warehouse-admin. Receiving and payment are not ordering
                         .requestMatchers(PUT, "/api/operator/orders/*/receive", "/api/operator/orders/*/payment")

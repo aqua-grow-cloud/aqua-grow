@@ -40,6 +40,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Optional;
 import java.util.function.BinaryOperator;
 import java.util.function.Function;
 import java.util.stream.Collectors;
@@ -95,7 +96,7 @@ public class AccessService {
                 throw new BusinessException("This batch already has an open request for feed");
             }
             // The api draws on the newest request, so a new one would stop feeding under the current access
-            if (lateEntry.isDrawable(existing, today)) {
+            if (lateEntry.isDrawable(existing, today) || waitingChange(existing).isPresent()) {
                 throw new BusinessException("Extend the current access instead");
             }
         }
@@ -299,7 +300,18 @@ public class AccessService {
                 access.getStatus(), status);
         access.setStatus(status);
         access.setDecidedAt(Instant.now());
+        if (!OPEN.contains(status)) {
+            waitingChange(access).ifPresent(change -> {
+                change.setStatus(AccessChangeStatus.CANCELLED);
+                change.setDecidedAt(access.getDecidedAt());
+                changes.saveAndFlush(change);
+            });
+        }
         return accesses.saveAndFlush(access);
+    }
+
+    private Optional<FeedAccessChange> waitingChange(FeedAccess access) {
+        return changes.findByAccessIdAndStatus(access.getId(), AccessChangeStatus.PENDING);
     }
 
     /**
@@ -327,7 +339,7 @@ public class AccessService {
         }
     }
 
-    private static void requireAccount(FeedAccess access) {
+    static void requireAccount(FeedAccess access) {
         Caller caller = CallerContext.get();
         if (caller == null || !access.getAccountId().equals(caller.accountId())) {
             throw new BusinessException("This access belongs to another account of your company");
@@ -342,7 +354,7 @@ public class AccessService {
     }
 
     /** The tenant guard admits a company's own records, so the operator's actions check the role here too. */
-    private static void requireOperator() {
+    static void requireOperator() {
         Caller caller = CallerContext.get();
         if (caller == null || !caller.operator()) {
             throw new AccessDeniedException("Only the warehouse operator may do this");
@@ -401,7 +413,7 @@ public class AccessService {
     }
 
     /** Trimmed, and one of each when compared without case, as stock compares them. */
-    private static List<String> distinctFeedTypes(List<String> feedTypes) {
+    static List<String> distinctFeedTypes(List<String> feedTypes) {
         Map<String, String> distinct = new LinkedHashMap<>();
         for (String feedType : feedTypes == null ? List.<String>of() : feedTypes) {
             String name = requireText(feedType, "A feed type");
@@ -410,7 +422,7 @@ public class AccessService {
         return new ArrayList<>(distinct.values());
     }
 
-    private static String key(String feedType) {
+    static String key(String feedType) {
         return feedType.trim().toLowerCase(Locale.ROOT);
     }
 

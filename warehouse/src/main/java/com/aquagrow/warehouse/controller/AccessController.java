@@ -1,5 +1,7 @@
 package com.aquagrow.warehouse.controller;
 
+import com.aquagrow.warehouse.dto.AccessChangeRequest;
+import com.aquagrow.warehouse.dto.AccessChangeResponse;
 import com.aquagrow.warehouse.dto.AccessRequest;
 import com.aquagrow.warehouse.dto.AccessResponse;
 import com.aquagrow.warehouse.dto.TokenResponse;
@@ -7,6 +9,7 @@ import com.aquagrow.warehouse.idempotency.IdempotencyService;
 import com.aquagrow.warehouse.idempotency.IdempotentRequest;
 import com.aquagrow.warehouse.security.Caller;
 import com.aquagrow.warehouse.security.CallerContext;
+import com.aquagrow.warehouse.service.AccessChangeService;
 import com.aquagrow.warehouse.service.AccessService;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
@@ -24,7 +27,7 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * A company's requests for feed. Only asking takes an Idempotency-Key: collecting a token must not be stored as a
+ * A company's requests for feed, and for changes to them. Only asking takes an Idempotency-Key: collecting a token must not be stored as a
  * response, and closing can simply be repeated.
  */
 @RestController
@@ -33,6 +36,8 @@ import java.util.Map;
 public class AccessController {
 
     private final AccessService accessService;
+
+    private final AccessChangeService changeService;
 
     private final IdempotencyService idempotency;
 
@@ -44,6 +49,16 @@ public class AccessController {
         return idempotency.execute(caller.companyId(), idempotencyKey,
                 IdempotentRequest.of("access-requests.create", request, caller.accountId()), AccessResponse.class,
                 () -> accessService.toResponse(accessService.request(request)));
+    }
+
+    /** Asks to extend or widen an approved access, which keeps working as it is until the operator approves. */
+    @PostMapping("/{id}/changes")
+    public AccessChangeResponse change(@RequestHeader("Idempotency-Key") String idempotencyKey,
+                                       @PathVariable String id, @Valid @RequestBody AccessChangeRequest request) {
+        Caller caller = CallerContext.get();
+        return idempotency.execute(caller.companyId(), idempotencyKey,
+                IdempotentRequest.of("access-changes.create", request, id, caller.accountId()),
+                AccessChangeResponse.class, () -> changeService.toResponse(changeService.ask(id, request)));
     }
 
     /** Every request of the caller's company. */

@@ -182,6 +182,67 @@ class AccessApiTest {
         assertThatThrownBy(() -> insertWaitingChange("change-2", id)).isInstanceOf(DuplicateKeyException.class);
     }
 
+    private ResultActions askChange(RequestPostProcessor login, String key, String accessId) throws Exception {
+        MockHttpServletRequestBuilder request = post("/api/access-requests/" + accessId + "/changes").with(login)
+                .contentType(MediaType.APPLICATION_JSON).content("""
+                        {"feedTypes":["Grower 3mm"],"maxKgPerDay":150,"validTo":"%s"}"""
+                        .formatted(today.plusDays(60)));
+        return mvc.perform(key == null ? request : request.header("Idempotency-Key", key));
+    }
+
+    private ResultActions decide(RequestPostProcessor login, String changeId, String decision) throws Exception {
+        return mvc.perform(post("/api/operator/access-changes/" + changeId + "/" + decision).with(login)
+                .contentType(MediaType.APPLICATION_JSON).content("""
+                        {"feedTypes":["Grower 3mm"],"maxKgPerDay":140,"validTo":"%s"}"""
+                        .formatted(today.plusDays(50))));
+    }
+
+    @Test
+    void aChangeIsAskedOnceShownToBothSidesAndApproved() throws Exception {
+        String id = asked(user("c1", "c1"), "batch-1");
+        approve(id).andExpect(status().isOk());
+        askChange(user("c1", "c1"), null, id).andExpect(status().isBadRequest());
+        String change = JsonPath.read(askChange(user("c1", "c1"), "c-1", id).andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("PENDING"))
+                .andReturn().getResponse().getContentAsString(), "$.id");
+        askChange(user("c1", "c1"), "c-1", id).andExpect(status().isOk()).andExpect(jsonPath("$.id").value(change));
+        askChange(user("c1-north", "c1"), "c-1", id).andExpect(status().isUnprocessableContent());
+
+        mine().andExpect(jsonPath("$[0].latestChange.id").value(change));
+        mvc.perform(get("/api/operator/access-changes").param("status", "PENDING").with(operator()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(1))
+                .andExpect(jsonPath("$[0].companyName").value("Blue Farm"))
+                .andExpect(jsonPath("$[0].batchName").value("Batch 1"))
+                .andExpect(jsonPath("$[0].pondNames[0]").value("Pond A"))
+                .andExpect(jsonPath("$[0].currentMaxKgPerDay").value(100))
+                .andExpect(jsonPath("$[0].askedMaxKgPerDay").value(150));
+
+        decide(operator(), change, "approve").andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("APPROVED"))
+                .andExpect(jsonPath("$.currentMaxKgPerDay").value(100))
+                .andExpect(jsonPath("$.grantedMaxKgPerDay").value(140));
+        mine().andExpect(jsonPath("$[0].maxKgPerDay").value(140))
+                .andExpect(jsonPath("$[0].validTo").value(today.plusDays(50).toString()));
+        decide(operator(), change, "decline").andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message").value("This change is no longer waiting: it was approved"));
+    }
+
+    @Test
+    void onlyTheFarmAsksForAChangeAndOnlyTheOperatorDecides() throws Exception {
+        String id = asked(user("c1", "c1"), "batch-1");
+        approve(id).andExpect(status().isOk());
+
+        askChange(operator(), "c-1", id).andExpect(status().isForbidden());
+        String change = JsonPath.read(askChange(user("c1", "c1"), "c-1", id).andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString(), "$.id");
+        mvc.perform(get("/api/operator/access-changes").with(user("c1", "c1"))).andExpect(status().isForbidden());
+        decide(user("c1", "c1"), change, "approve").andExpect(status().isForbidden());
+        decide(user("c1", "c1"), change, "decline").andExpect(status().isForbidden());
+        decide(operator(), change, "decline").andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("DECLINED"));
+    }
+
     @Test
     void aRequestRepeatedWithItsKeyIsMadeOnce() throws Exception {
         String first = ask(user("c1", "c1"), "k1", body("batch-1"))
