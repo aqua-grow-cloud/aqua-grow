@@ -1,11 +1,11 @@
 #!/bin/bash
 # Point the cloudpe manifests at new image tags and check that the affected overlays still build.
 #   scripts/bump-config.sh <aqua-grow-config checkout> <tag> <service>...
-# Services: api, mcp, resource-monitor, frontend, warehouse, warehouse-ui.
+# Services: api, mcp, resource-monitor, frontend, warehouse, warehouse-ui, finance, finance-ui.
 # The tag is the newTag of the image's `images:` entry in a kustomization.yaml (an entry is `- name:` then its
 # keys). A tag written on the image itself (`image: name:tag`, the older layout) is updated too.
-# The warehouse and its UI are published before the config repo deploys them: until a manifest there references
-# their image, they are skipped with a notice, so that they never hold back the bump of the other services.
+# The warehouse, finance and their UIs are published before the config repo deploys them: until a manifest there
+# references their image, they are skipped with a notice, so that they never hold back the bump of the other services.
 set -euo pipefail
 
 CONFIG="${1:?config repo checkout}"
@@ -36,7 +36,7 @@ for svc in "$@"; do
   end='([^0-9A-Za-z._/-]|$)'
   if ! grep -rqE --include='*.yaml' "$image$end" "$CONFIG/apps"; then
     case "$svc" in
-      warehouse|warehouse-ui) echo "$svc is not deployed yet (no manifest references $image), skipped"; continue ;;
+      warehouse|warehouse-ui|finance|finance-ui) echo "$svc is not deployed yet (no manifest references $image), skipped"; continue ;;
       *) echo "no manifest references $image" >&2; exit 1 ;;
     esac
   fi

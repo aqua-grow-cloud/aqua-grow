@@ -17,6 +17,12 @@
 
 \if :{?finance_password}
 \else
+    \set finance_password ''
+\endif
+-- An unset shell variable arrives here as an empty password, with which nobody can sign in
+SELECT :'finance_password' <> '' AS has_password \gset
+\if :has_password
+\else
     \echo 'Usage: psql <database> -v finance_password=<password> -f scripts/finance-db-user.sql'
     DO $$ BEGIN RAISE EXCEPTION 'The finance user''s password is missing: pass -v finance_password=<password>'; END $$;
 \endif

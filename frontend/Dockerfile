@@ -3,6 +3,9 @@ WORKDIR /app
 COPY package*.json ./
 RUN npm ci
 COPY . .
+# Finance's address and the finance app's, baked into the bundle. Unless both are given, the farm app keeps the money.
+ARG VITE_FINANCE_URL
+ARG VITE_FINANCE_APP_URL
 RUN npm run api:generate && npm run build
 
 FROM nginx:stable-alpine AS production-stage
