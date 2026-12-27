@@ -7,6 +7,17 @@ export interface FeedAvailability {
   availableKg: number
 }
 
+export interface FeedAccessChange {
+  id: string
+  accessId: string
+  askedFeedTypes: string[]
+  askedMaxKgPerDay: number
+  askedValidTo: string
+  status: 'PENDING' | 'APPROVED' | 'DECLINED' | 'REPLACED' | 'CANCELLED'
+  createdAt: string
+  decidedAt: string | null
+}
+
 export interface FeedAccess {
   id: string
   batchId: string
@@ -21,6 +32,13 @@ export interface FeedAccess {
   status: 'PENDING' | 'APPROVED' | 'REJECTED' | 'REVOKED' | 'CLOSED'
   expired: boolean
   closing: boolean
+  /** The last day on which feeding from within the dates can be entered. A warehouse not yet updated leaves out these four. */
+  lateEntryUntil?: string | null
+  /** Feeding can be entered now, late entry included. */
+  drawable?: boolean | null
+  /** It can be extended or widened. */
+  changeable?: boolean | null
+  latestChange?: FeedAccessChange | null
 }
 
 export interface FeedAccessOverview {
@@ -39,6 +57,13 @@ export interface FeedAccessRequest {
   feedTypes: string[]
   expectedKgPerDay: number
   validFrom: string
+  validTo: string
+}
+
+/** What an access should become: every value, changed or not. */
+export interface FeedAccessChangeRequest {
+  feedTypes: string[]
+  maxKgPerDay: number
   validTo: string
 }
 
@@ -80,6 +105,20 @@ export function useRequestFeedAccess() {
       const response = await AXIOS_INSTANCE.post<FeedAccess>('/api/feed-access', data, {
         headers: { 'Idempotency-Key': idempotencyKey },
       })
+      return response.data
+    },
+    onSettled: () => queryClient.invalidateQueries({ queryKey: ['feed-access'] }),
+  })
+}
+
+export function useChangeFeedAccess() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: async ({ accessId, data, idempotencyKey }:
+      { accessId: string; data: FeedAccessChangeRequest; idempotencyKey: string }) => {
+      const response = await AXIOS_INSTANCE.post<FeedAccessChange>(
+        `/api/feed-access/${encodeURIComponent(accessId)}/changes`, data,
+        { headers: { 'Idempotency-Key': idempotencyKey } })
       return response.data
     },
     onSettled: () => queryClient.invalidateQueries({ queryKey: ['feed-access'] }),
