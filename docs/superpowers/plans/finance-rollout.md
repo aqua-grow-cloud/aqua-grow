@@ -21,7 +21,7 @@ Other addresses work too; use the same ones in every step.
 Finance refuses a token that does not name it as an audience, or whose user has neither the role `Admin` nor
 `Manager`. The farm app and `mcp` pass on their user's own token, so their clients need the audience as well.
 
-Add this as `keycloak-base/finance.tf` in `aqua-grow-infrastructure`, then plan and apply. The plan must only add.
+Add this as `terraform/stacks/keycloak-base/finance.tf` in `aqua-grow-infrastructure`, then plan and apply. The plan must only add.
 
 ```hcl
 # Finance: the sign-in for its web app, and finance as an audience of every login whose token reaches it.
@@ -98,8 +98,13 @@ Then check:
 - **The farm app's token.** Sign in to the farm app again. In the browser's developer tools, take the `Authorization`
   header of any call to `api` and read its payload on your own machine, not on a website. `aud` must hold
   `aqua-grow-finance`; `tenant_id` must be there.
-- **The AI assistant's token.** The same must hold for the client the assistant really signs in with. A client that
-  registered itself does not get the mappers above: its users then see "Expenses are unavailable" after the switch.
+- **The AI assistant's token.** The same must hold for the client the assistant really signs in with, and that may not
+  be `aqua-grow-mcp-connector`: an assistant can register a client of its own, which gets none of the mappers above.
+  In the Keycloak console, look at the sessions of a user who has the assistant connected to see the client. If it is
+  another one, add an audience mapper for `aqua-grow-finance` to it (Client scopes > the client's dedicated scope > Add
+  mapper > Audience, "Add to access token" on), then connect the assistant again and check. An assistant that later
+  registers again needs the mapper again. **Do not switch before this is right:** the assistant would answer every
+  question about money with "Expenses are unavailable".
 - **Roles.** Everyone who should see money needs the realm role `Admin` or `Manager` on their login. The role picked
   in the farm app's menu does not count. Everyone else loses the farm app's money views at the switch.
 
@@ -109,10 +114,10 @@ Finance shares `api`'s PostgreSQL database, in the schema `finance`, with its ow
 only read the four old tables the copy needs.
 
 1. Make a password without special characters, so that it fits in a connection address, and store it in the
-   deployment's secret for finance:
+   deployment's secret for finance. Load it into `$FINANCE_PASSWORD` again in steps 5 and 6.
 
    ```bash
-   openssl rand -hex 24
+   FINANCE_PASSWORD="$(openssl rand -hex 24)"
    ```
 
 2. Run the user script **once, before finance first starts**. It creates a role, which `api`'s own database user may not
@@ -123,10 +128,11 @@ only read the four old tables the copy needs.
      psql -U postgres -d aquagrow -v finance_password="$FINANCE_PASSWORD" -f - < scripts/finance-db-user.sql
    ```
 
-   It must end with `COMMIT`.
+   It must end with `COMMIT`. If the password is lost, set a new one as `postgres` with `\password aquagrow_finance`;
+   the script cannot run twice.
 3. **Keep backups working.** `pg_dump` stops at the first table its user may not read. If a backup job dumps this
-   database as `api`'s user, let that user read everything (it still cannot change finance), then run the job once and
-   see it succeed:
+   database as `api`'s user, let that user read everything (it still cannot change finance). Run the job once after
+   finance has started in step 3, not before, and see it succeed:
 
    ```sql
    GRANT pg_read_all_data TO aquagrow;
@@ -150,8 +156,12 @@ Put the overlays at `apps/finance/overlays/cloudpe` and `apps/finance-ui/overlay
 then `scripts/bump-config.sh` skips both with a notice; from then on every publish bumps them.
 
 - **`aqua-grow-finance`:** container port **8093**, probes on `/actuator/health/liveness` and
-  `/actuator/health/readiness`, an ingress for its public address. One replica is enough; more are safe.
-- **`aqua-grow-finance-ui`:** nginx, container port **80**, its own ingress, no settings.
+  `/actuator/health/readiness`. Its Service is named `aqua-grow-finance` and listens on port **8093** too, not 80: `mcp`
+  calls it there. One replica is enough; more are safe.
+- **`aqua-grow-finance-ui`:** nginx, container and Service port **80**, no settings.
+- An ingress for each, listed in the ingress kustomization. Finance answers browsers' CORS requests itself, so give its
+  ingress no CORS annotations.
+- An ArgoCD application for each.
 
 Settings of `aqua-grow-finance`:
 
@@ -173,8 +183,15 @@ The finance app reads batches and ponds from `api`. Allow `https://finance.aqua-
 - `nginx.ingress.kubernetes.io/cors-allow-origin` on `api`'s ingress, if it has that annotation. The value may be a
   comma-separated list.
 
+### Update `api`, `mcp` and the farm app
+
+Merge the image update that Publish opened, so that all three run an image built from this release or later. **The switch
+depends on it:** an older `api` ignores `FINANCE_OWNS_MONEY`, and farms would go on writing to the old records. Nothing
+changes for the farms yet.
+
 ### Check
 
+- `api` and `mcp` run the new tag.
 - Finance is healthy, and its log shows that its changelog ran.
 - Sign in to `https://finance.aqua-grow.cloud` as a Manager. The Overview opens, empty. Starting a new expense offers the
   farm's batches (this proves the CORS change); leave without saving.
@@ -190,8 +207,11 @@ Do this in the farm app some days before the switch, with each farm. After the s
 - **Advances:** each worker's "advance taken" is what they still owe. Editing an employee in the farm app may have
   cleared it.
 - **Months of pay.** The old records hold the month a payment was made in, not the month worked. The copy takes a payment
-  made up to the 15th as pay for the month before. For one that is not, set `salary_payments.month` to a month other than
-  that of its date; such a month is kept.
+  made up to the 15th as pay for the month before. Correct the exceptions in the database:
+  - Pay made up to the 15th **for that same month**: set `salary_payments.date` to the 16th. Setting only the month does
+    nothing, because it is the month the old records hold anyway.
+  - Pay for **any other month:** set `salary_payments.month` to that month (`YYYY-MM`). A month that is not the one of its
+    date is kept.
 - **Branches.** Finance shows employees and pay only to main accounts, and each account sees its own. List the accounts
   that have employees and compare them with the users in Keycloak: one whose users have a `parentTenantId` is a branch.
   Its employees would be copied but nobody could open them. Settle with the farm which account should have them, and
@@ -203,7 +223,7 @@ Do this in the farm app some days before the switch, with each farm. After the s
 
 ## 5. Rehearse on a copy of the database
 
-Restore a backup into a **new, separate** database cluster, and forward a local port to it (15432 below). Never point
+Restore a backup of the whole database cluster, users included, into a **new, separate** one, and forward a local port to it (15432 below). Never point
 these commands at the live database. It holds real people's pay: keep it, and every output below, off shared
 places, and delete it afterwards.
 
@@ -241,7 +261,7 @@ If the backup is older than step 2, run the user script on the restored copy fir
    | `Nothing was copied. Correct these records first.` | Correct the listed records in the live farm app or database, then rehearse again |
    | `EXPENSES TO REVIEW` | Nothing yet: these are reviewed in finance after the switch |
    | `LAST WORKING DAY made up` | Note the real days, to correct in finance |
-   | `PAID EARLY IN A MONTH`, `PAID MORE THAN ONCE` | Check each month; where it is wrong, set `salary_payments.month` on the live database before the switch (step 4) |
+   | `PAID EARLY IN A MONTH`, `PAID MORE THAN ONCE` | Check each month; correct a wrong one on the live database before the switch, as in step 4 |
    | `NO SALARY EXPENSE` | Ask the farm: this pay is in no expense, so its cost is missing from the farm's profit |
 
 3. Try it with a real login, none of which has been tried before:
@@ -263,18 +283,31 @@ changed in the farm app from now on, and are entered in the finance app once you
    - Set the repository variable **`FINANCE_APP_URL`** to `https://finance.aqua-grow.cloud`.
    - Run Publish by hand with **all** ticked. A variable alone counts as no change, so without it the farm app is not
      rebuilt. This opens a pull request in the deployment repository. **Leave it open.**
+   - **Its image tag must differ from the one the farm app runs now.** A tag is the UTC date and the commit, so a second
+     publish of the same commit on the same day reuses the tag, and the cluster may keep the image it already has. If it
+     is the same, close the pull request and publish again on the next day (UTC).
    - Prepare a second one that gives `mcp` `FINANCE_URL=http://aqua-grow-finance:8093` (finance's address inside the
      cluster).
    - Until item 5, merge no other image update there, and nothing in this repository: any farm app built from now on
      reads money from finance.
-2. **Stop changes to the old records.** Deploy `FINANCE_OWNS_MONEY=true` on `api`. Wait until **every** old `api` pod is gone,
-   since one that is still running accepts changes:
+2. **Stop changes to the old records.** Deploy `FINANCE_OWNS_MONEY=true` on `api`, and wait until ArgoCD has applied it.
+   Before that, `rollout status` reports the old version as finished. Then see that only new pods are left, since an old
+   one still accepts changes, and that they have the setting:
 
    ```bash
-   kubectl -n "$NS" rollout status deploy/aqua-grow-api && kubectl -n "$NS" get pods -l app=aqua-grow-api
+   kubectl -n "$NS" rollout status deploy/aqua-grow-api
+   kubectl -n "$NS" get pods -l app=aqua-grow-api
+   kubectl -n "$NS" exec deploy/aqua-grow-api -- printenv FINANCE_OWNS_MONEY
    ```
 
-   Adding an expense in the farm app is now refused.
+   **Prove it before you go on:** delete an expense that does not exist, with a manager's token from the farm app in
+   `$TOKEN`. It must print `409`. With any other answer the old records can still change, and what a farm enters after
+   the copy would be missing from finance.
+
+   ```bash
+   curl -s -o /dev/null -w '%{http_code}\n' -X DELETE -H "Authorization: Bearer $TOKEN" \
+     https://api.aqua-grow.cloud/api/expenditures/no-such-expense
+   ```
 3. **Take a backup** and see it complete.
 4. **Copy.** The totals per farm, batch and month are compared at the end; any difference copies nothing.
 
@@ -320,7 +353,11 @@ change.
 
 ## Going back
 
-First see whether anyone has entered something in finance, as `postgres`. No rows means no:
+First close finance, so that nothing is entered while you go back: remove the ingress of the finance app and that of the
+finance service in the deployment repository, and wait until both addresses stop answering. The farm app's money views
+say "Expenses are unavailable" until item 1 below is done.
+
+Then see whether anyone has entered something, as `postgres`. No rows means no:
 
 ```sql
 SELECT what, count(*) FROM (
@@ -328,6 +365,7 @@ SELECT what, count(*) FROM (
   UNION ALL SELECT 'payments', created_by FROM finance.payments
   UNION ALL SELECT 'leases', created_by FROM finance.leases
   UNION ALL SELECT 'employees', created_by FROM finance.employees
+  UNION ALL SELECT 'pay arrangements', created_by FROM finance.pay_arrangements
   UNION ALL SELECT 'pay slips', created_by FROM finance.payslips
   UNION ALL SELECT 'advances', created_by FROM finance.advances
   UNION ALL SELECT 'service companies', created_by FROM finance.service_companies
@@ -338,23 +376,28 @@ WHERE created_by IS DISTINCT FROM 'Copied from the farm app' GROUP BY what;
 It does not show edits to copied records, such as a reviewed type. **If there are rows, those entries exist only in
 finance:** after going back they must be typed into the farm app by hand. Prefer fixing the problem and staying.
 
-1. Revert the farm app's image and remove `FINANCE_URL` from `mcp` in the deployment repository.
+1. Put the farm app back on the image tag it ran before the switch, and remove `FINANCE_URL` from `mcp` in the deployment repository.
 2. Remove the repository variable `FINANCE_APP_URL`, or the next farm app that is built reads from finance again.
-   Close any open image update made while it was set, and run Publish with **all** ticked.
+   Close any open image update made while it was set. Do **not** publish again on the same day: the same commit would get
+   the same tag as the switched farm app, and the cluster may bring that one back.
 3. Set `FINANCE_OWNS_MONEY=false` on `api`. The farm app's forms work again, on the old records as they were at the switch.
-4. Close the finance app to the farms, for example by removing its ingress.
 
 ### Before trying again
 
 The old records change again after going back, and a second copy stops when a record that was already copied has changed.
-So start with an empty finance. **This deletes everything in finance and cannot be undone:** do it only when the query
-above gave no rows, or those entries were typed over. Take a backup, stop finance, then as `postgres`:
+So start with an empty finance. **This deletes everything in finance and cannot be undone.**
 
-```sql
-DROP SCHEMA finance CASCADE;
-DROP TABLE public.finance_databasechangelog, public.finance_databasechangeloglock;
-GRANT SELECT ON public.expenditures, public.employees, public.salary_payments, public.batches
-    TO aquagrow_finance;
-```
+1. Take a backup.
+2. Stop finance by setting its replicas to 0 in the deployment repository; ArgoCD undoes a change made by hand.
+3. Run the query above **again**. Go on only if it gives no rows, or those entries were typed over.
+4. As `postgres`:
 
-Start finance again, which creates its tables, and continue from step 4. Do not run the user script again.
+   ```sql
+   DROP SCHEMA finance CASCADE;
+   DROP TABLE public.finance_databasechangelog, public.finance_databasechangeloglock;
+   GRANT SELECT ON public.expenditures, public.employees, public.salary_payments, public.batches
+       TO aquagrow_finance;
+   ```
+
+5. Start finance again, which creates its tables, put both ingresses back, and continue from step 4 of this guide. Do not
+   run the user script again.

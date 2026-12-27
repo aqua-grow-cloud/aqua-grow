@@ -45,12 +45,17 @@ public final class FarmDatabase implements AutoCloseable {
         update(Path.of("../api/src/main/resources"), API, null);
         // As in production: not every role may use the schema public, so the script has to grant it
         succeed(psql(superuser, NAME, "-v", "ON_ERROR_STOP=1", "-c", "REVOKE ALL ON SCHEMA public FROM PUBLIC"));
-        succeed(psql(API, NAME, "-v", "finance_password=" + PASSWORD, "-f", "/tmp/user.sql"));
+        succeed(createFinanceUser(PASSWORD));
         update(Path.of("src/main/resources"), FINANCE, "finance_");
     }
 
     public JdbcTemplate as(String user) {
         return new JdbcTemplate(new DriverManagerDataSource(url(), user, PASSWORD));
+    }
+
+    /** Runs the script that makes finance's user, as the api's user. */
+    public ExecResult createFinanceUser(String password) {
+        return psql(API, NAME, "-v", "finance_password=" + password, "-f", "/tmp/user.sql");
     }
 
     /** Runs the copy script as finance's user. */

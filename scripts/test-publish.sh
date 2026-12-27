@@ -56,6 +56,14 @@ for svc in $SERVICES; do
     grep -qE "matrix.service == '$svc' && '$port'" "$SCRIPTS/../.github/workflows/publish.yml" || wrong="$wrong $svc:$port"
 done
 build_check "every jar's image exposes its service's port" "$wrong"
+# Every web app is built by its own Dockerfile, and one that needs its service's address is added once that is set.
+wrong=""
+for svc in $SERVICES; do
+    [ -f "$SCRIPTS/../$svc/package.json" ] || continue
+    grep -E '^ +WEB: ' "$SCRIPTS/../.github/workflows/publish.yml" | grep -q "\"$svc\"" || wrong="$wrong $svc:not-web"
+    [ "$svc" = frontend ] || grep -qF "jq -c '. + [\"$svc\"]'" "$SCRIPTS/../.github/workflows/publish.yml" || wrong="$wrong $svc:not-published"
+done
+build_check "every web app is published as one" "$wrong"
 # An address a web app's image takes but a publish does not pass, or the reverse, leaves the app calling localhost, or
 # finance switched off, without an error. VITE_KEYCLOAK_URL's default is the real one.
 declared="$(sed -nE 's/^ARG (VITE_[A-Z_]+).*/\1/p' "$SCRIPTS"/../{frontend,warehouse-ui,finance-ui}/Dockerfile | grep -vx VITE_KEYCLOAK_URL | sort -u)"

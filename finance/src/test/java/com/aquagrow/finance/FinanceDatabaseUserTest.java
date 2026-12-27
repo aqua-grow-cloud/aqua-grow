@@ -25,4 +25,11 @@ class FinanceDatabaseUserTest {
                             "batches SELECT");
         }
     }
+
+    @Test
+    void anEmptyPasswordIsRefused_asPostgresWouldMakeAUserThatCannotSignIn() throws Exception {
+        try (FarmDatabase database = new FarmDatabase()) {
+            assertThat(database.createFinanceUser("").getStderr()).contains("The finance user's password is missing");
+        }
+    }
 }
