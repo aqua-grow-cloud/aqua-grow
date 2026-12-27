@@ -11,5 +11,6 @@
     <include file="db/changelog/changesets/02-idempotency.xml"/>
     <include file="db/changelog/changesets/03-expenses.xml"/>
     <include file="db/changelog/changesets/04-payments.xml"/>
+    <include file="db/changelog/changesets/05-leases.xml"/>
 
 </databaseChangeLog>
