@@ -206,6 +206,16 @@ public class ExpenseService {
         reverse(original, why);
     }
 
+    /** Cancels an expense of any source together with its payments, for a pay slip. */
+    public void withdrawWithPayments(String expenseId, String reason) {
+        String why = requireReason(reason);
+        Expense original = lockLive(expenseId);
+        payments.historyFor(expenseId).stream()
+                .filter(payment -> payment.getReversalOf() == null && payment.getReversedById() == null)
+                .forEach(payment -> reversePayment(payment.getId(), why));
+        reverse(original, why);
+    }
+
     /** Settles the type of a copied expense. It was never right or wrong, so nothing is reversed. */
     public Expense review(String expenseId, ExpenseType type, String detail) {
         Expense expense = lockLive(expenseId);
@@ -324,10 +334,18 @@ public class ExpenseService {
         }
     }
 
-    private void requireNotAfterToday(LocalDate date) {
+    void requireNotAfterToday(LocalDate date) {
         if (date != null && date.isAfter(LocalDate.now(clock))) {
             throw new BusinessException("The date cannot be after today");
         }
+    }
+
+    static String required(String value, String what) {
+        String text = text(value, MAX_TEXT, what);
+        if (text == null) {
+            throw new BusinessException("The " + what + " is needed");
+        }
+        return text;
     }
 
     /** Trimmed, with nothing for a blank. */

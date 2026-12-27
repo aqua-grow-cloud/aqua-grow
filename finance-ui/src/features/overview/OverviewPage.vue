@@ -31,10 +31,15 @@
 import { computed, ref } from 'vue'
 
 import { errorMessage } from '@/api/client'
-import { formatMonth, lastDayOf, today } from '@/api/format'
+import { formatDay, formatMonth, lastDayOf, today } from '@/api/format'
+import type { Todo } from '@/api/types'
 import PageHeader from '@/components/PageHeader.vue'
+import { billForm } from '../companies/billForm'
 import { type ExpenseQuery, useExpenses, useSummary } from '../expenses/api/expensesApi'
 import SummaryCards from '../expenses/components/SummaryCards.vue'
+import { renewalForm } from '../leases/leaseForm'
+import { payRun } from '../pay/payForm'
+import { useTodos } from './api/todosApi'
 
 const month = today().slice(0, 7)
 const summary = useSummary(ref({ from: `${month}-01`, to: lastDayOf(month) }))
@@ -47,7 +52,26 @@ const partPaid = count({ status: 'PART_PAID' })
 
 const words = (total: number, one: string, many: string) => `${total} ${total === 1 ? one : many}`
 
-const waiting = computed(() => [
+const todos = useTodos()
+
+function describe(todo: Todo): { title: string; to: string } {
+  switch (todo.kind) {
+    case 'LEASE_ENDING': return {
+      title: `Lease for ${todo.ponds.join(', ')} ends ${formatDay(todo.endsOn)}. Renew it?`,
+      to: renewalForm(todo.leaseId),
+    }
+    case 'BILL_MISSING': return {
+      title: `Bill from ${todo.companyName} for ${formatMonth(todo.month)} is not entered`,
+      to: billForm(todo.companyId, todo.month),
+    }
+    case 'PAY_NOT_CONFIRMED': return {
+      title: `${words(todo.workers, 'worker is', 'workers are')} not paid for ${formatMonth(todo.month)}`,
+      to: payRun(todo.month),
+    }
+  }
+}
+
+const waiting = computed(() => [...(todos.data.value ?? []).map(describe), ...[
   {
     total: review.data.value?.total ?? 0,
     title: words(review.data.value?.total ?? 0, 'copied expense needs a type', 'copied expenses need a type'),
@@ -63,9 +87,9 @@ const waiting = computed(() => [
     title: words(partPaid.data.value?.total ?? 0, 'part-paid expense', 'part-paid expenses'),
     to: '/expenses?status=PART_PAID',
   },
-].filter((task) => task.total > 0))
+].filter((task) => task.total > 0)])
 
-const queries = [summary, review, unpaid, partPaid]
+const queries = [summary, todos, review, unpaid, partPaid]
 const isLoading = computed(() => queries.some((query) => query.isLoading.value))
 const loadError = computed(() => {
   const failed = queries.find((query) => query.error.value)

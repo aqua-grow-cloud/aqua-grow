@@ -1,0 +1,214 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<databaseChangeLog
+        xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+        xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog
+        http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-latest.xsd">
+
+    <changeSet id="finance-06-pay" author="aquagrow">
+        <createTable schemaName="finance" tableName="service_companies">
+            <column name="id" type="varchar(255)">
+                <constraints nullable="false" primaryKey="true" primaryKeyName="pk_service_companies"/>
+            </column>
+            <column name="tenant_id" type="varchar(255)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="name" type="varchar(255)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="phone" type="varchar(255)"/>
+            <column name="created_at" type="timestamp with time zone">
+                <constraints nullable="false"/>
+            </column>
+            <column name="created_by" type="varchar(255)"/>
+            <column name="version" type="bigint">
+                <constraints nullable="false"/>
+            </column>
+        </createTable>
+        <addUniqueConstraint schemaName="finance" tableName="service_companies" columnNames="tenant_id, name"
+                             constraintName="uq_service_companies_tenant_name"/>
+        <createTable schemaName="finance" tableName="employees">
+            <column name="id" type="varchar(255)">
+                <constraints nullable="false" primaryKey="true" primaryKeyName="pk_employees"/>
+            </column>
+            <column name="tenant_id" type="varchar(255)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="name" type="varchar(255)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="role" type="varchar(255)"/>
+            <column name="monthly_salary" type="numeric(14,2)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="joined_on" type="date"/>
+            <column name="left_on" type="date"/>
+            <column name="whatsapp_number" type="varchar(255)"/>
+            <column name="created_at" type="timestamp with time zone">
+                <constraints nullable="false"/>
+            </column>
+            <column name="created_by" type="varchar(255)"/>
+            <column name="version" type="bigint">
+                <constraints nullable="false"/>
+            </column>
+        </createTable>
+        <createIndex schemaName="finance" tableName="employees" indexName="ix_employees_tenant_name">
+            <column name="tenant_id"/>
+            <column name="name"/>
+        </createIndex>
+        <createTable schemaName="finance" tableName="pay_arrangements">
+            <column name="id" type="varchar(255)">
+                <constraints nullable="false" primaryKey="true" primaryKeyName="pk_pay_arrangements"/>
+            </column>
+            <column name="tenant_id" type="varchar(255)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="employee_id" type="varchar(255)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="from_month" type="date">
+                <constraints nullable="false"/>
+            </column>
+            <column name="kind" type="varchar(20)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="service_company_id" type="varchar(255)"/>
+            <column name="created_at" type="timestamp with time zone">
+                <constraints nullable="false"/>
+            </column>
+            <column name="created_by" type="varchar(255)"/>
+            <column name="version" type="bigint">
+                <constraints nullable="false"/>
+            </column>
+        </createTable>
+        <addForeignKeyConstraint baseTableSchemaName="finance" baseTableName="pay_arrangements" baseColumnNames="employee_id"
+                                 referencedTableSchemaName="finance" referencedTableName="employees"
+                                 referencedColumnNames="id" constraintName="fk_pay_arrangements_employee"/>
+        <addForeignKeyConstraint baseTableSchemaName="finance" baseTableName="pay_arrangements" baseColumnNames="service_company_id"
+                                 referencedTableSchemaName="finance" referencedTableName="service_companies"
+                                 referencedColumnNames="id" constraintName="fk_pay_arrangements_company"/>
+        <addUniqueConstraint schemaName="finance" tableName="pay_arrangements" columnNames="employee_id, from_month"
+                             constraintName="uq_pay_arrangements_employee_month"/>
+        <createTable schemaName="finance" tableName="payslips">
+            <column name="id" type="varchar(255)">
+                <constraints nullable="false" primaryKey="true" primaryKeyName="pk_payslips"/>
+            </column>
+            <column name="tenant_id" type="varchar(255)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="employee_id" type="varchar(255)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="month" type="date">
+                <constraints nullable="false"/>
+            </column>
+            <column name="base" type="numeric(14,2)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="bonus" type="numeric(14,2)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="recovered" type="numeric(14,2)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="created_at" type="timestamp with time zone">
+                <constraints nullable="false"/>
+            </column>
+            <column name="created_by" type="varchar(255)"/>
+            <column name="version" type="bigint">
+                <constraints nullable="false"/>
+            </column>
+        </createTable>
+        <addForeignKeyConstraint baseTableSchemaName="finance" baseTableName="payslips" baseColumnNames="employee_id"
+                                 referencedTableSchemaName="finance" referencedTableName="employees"
+                                 referencedColumnNames="id" constraintName="fk_payslips_employee"/>
+        <createIndex schemaName="finance" tableName="payslips" indexName="ix_payslips_tenant_month">
+            <column name="tenant_id"/>
+            <column name="month"/>
+        </createIndex>
+        <createTable schemaName="finance" tableName="advances">
+            <column name="id" type="varchar(255)">
+                <constraints nullable="false" primaryKey="true" primaryKeyName="pk_advances"/>
+            </column>
+            <column name="tenant_id" type="varchar(255)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="employee_id" type="varchar(255)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="kind" type="varchar(20)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="amount" type="numeric(14,2)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="advance_date" type="date">
+                <constraints nullable="false"/>
+            </column>
+            <column name="method" type="varchar(20)"/>
+            <column name="pre_switchover" type="boolean">
+                <constraints nullable="false"/>
+            </column>
+            <column name="payslip_id" type="varchar(255)"/>
+            <column name="reason" type="varchar(500)"/>
+            <column name="reversal_of" type="varchar(255)"/>
+            <column name="reversed_by_id" type="varchar(255)"/>
+            <column name="created_at" type="timestamp with time zone">
+                <constraints nullable="false"/>
+            </column>
+            <column name="created_by" type="varchar(255)"/>
+            <column name="version" type="bigint">
+                <constraints nullable="false"/>
+            </column>
+        </createTable>
+        <addForeignKeyConstraint baseTableSchemaName="finance" baseTableName="advances" baseColumnNames="employee_id"
+                                 referencedTableSchemaName="finance" referencedTableName="employees"
+                                 referencedColumnNames="id" constraintName="fk_advances_employee"/>
+        <addForeignKeyConstraint baseTableSchemaName="finance" baseTableName="advances" baseColumnNames="payslip_id"
+                                 referencedTableSchemaName="finance" referencedTableName="payslips"
+                                 referencedColumnNames="id" constraintName="fk_advances_payslip"/>
+        <addUniqueConstraint schemaName="finance" tableName="advances" columnNames="reversal_of"
+                             constraintName="uq_advances_reversal_of"/>
+        <createIndex schemaName="finance" tableName="advances" indexName="ix_advances_employee">
+            <column name="employee_id"/>
+        </createIndex>
+        <!-- One pay slip or bill for each worker and month -->
+        <createTable schemaName="finance" tableName="work_coverage">
+            <column name="id" type="varchar(255)">
+                <constraints nullable="false" primaryKey="true" primaryKeyName="pk_work_coverage"/>
+            </column>
+            <column name="tenant_id" type="varchar(255)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="employee_id" type="varchar(255)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="month" type="date">
+                <constraints nullable="false"/>
+            </column>
+            <column name="source_id" type="varchar(255)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="version" type="bigint">
+                <constraints nullable="false"/>
+            </column>
+        </createTable>
+        <addForeignKeyConstraint baseTableSchemaName="finance" baseTableName="work_coverage" baseColumnNames="employee_id"
+                                 referencedTableSchemaName="finance" referencedTableName="employees"
+                                 referencedColumnNames="id" constraintName="fk_work_coverage_employee"/>
+        <addUniqueConstraint schemaName="finance" tableName="work_coverage" columnNames="tenant_id, employee_id, month"
+                             constraintName="uq_work_coverage_employee_month"/>
+        <createIndex schemaName="finance" tableName="work_coverage" indexName="ix_work_coverage_source">
+            <column name="source_id"/>
+        </createIndex>
+        <rollback>
+            <dropTable schemaName="finance" tableName="work_coverage"/>
+            <dropTable schemaName="finance" tableName="advances"/>
+            <dropTable schemaName="finance" tableName="payslips"/>
+            <dropTable schemaName="finance" tableName="pay_arrangements"/>
+            <dropTable schemaName="finance" tableName="employees"/>
+            <dropTable schemaName="finance" tableName="service_companies"/>
+        </rollback>
+    </changeSet>
+
+</databaseChangeLog>

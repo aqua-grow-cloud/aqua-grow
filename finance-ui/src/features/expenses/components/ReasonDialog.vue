@@ -15,10 +15,10 @@
   </WriteDialog>
 </template>
 
-<script setup lang="ts">
+<script setup lang="ts" generic="T">
 import { ref } from 'vue'
 
-import type { ExpenseDetail, ReasonRequest } from '@/api/types'
+import type { ReasonRequest } from '@/api/types'
 import WriteDialog from '@/components/WriteDialog.vue'
 import { useIdempotentWrite } from '@/composables/useIdempotentWrite'
 
@@ -30,9 +30,9 @@ const props = defineProps<{
   text: string
   action: string
   done: string
-  request: (key: string, body: string) => Promise<ExpenseDetail>
+  request: (key: string, body: string) => Promise<T>
 }>()
-defineEmits<{ close: []; saved: [detail: ExpenseDetail] }>()
+defineEmits<{ close: []; saved: [result: T] }>()
 
 const write = useIdempotentWrite(props.name)
 write.begin(props.id)

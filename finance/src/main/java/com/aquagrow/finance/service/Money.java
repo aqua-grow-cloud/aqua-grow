@@ -38,6 +38,14 @@ final class Money {
         return exact;
     }
 
+    static BigDecimal notNegative(BigDecimal amount) {
+        BigDecimal exact = exact(amount);
+        if (exact.signum() < 0) {
+            throw new BusinessException("The amount cannot be less than zero");
+        }
+        return exact;
+    }
+
     /** Whether {@code part} lies between nothing and the whole, on the whole's side of zero. */
     static boolean isPartOf(BigDecimal part, BigDecimal whole) {
         return part.signum() == 0

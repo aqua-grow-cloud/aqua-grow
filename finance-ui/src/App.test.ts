@@ -67,6 +67,16 @@ describe('App', () => {
     expect(memoryRouter.currentRoute.value.path).toBe('/')
   })
 
+  it.each(['/pay/run', '/pay/employees/w1', '/service-companies/bills/new'])(
+    'sends the manager of a branch from %s to the overview', async (path) => {
+      keycloak.tokenParsed = { realm_access: { roles: ['Manager'] }, parent_tenant_id: 'main' }
+      const memoryRouter = await routerAt(path)
+      wrapper = await mountPage(App, [memoryRouter])
+      await flushPromises()
+
+      expect(memoryRouter.currentRoute.value.path).toBe('/')
+    })
+
   it('says the sign-in failed when Keycloak could not start, not that access is refused', async () => {
     authState.failed = true
     keycloak.tokenParsed = undefined

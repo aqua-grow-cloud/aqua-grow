@@ -6,6 +6,11 @@ export function rupees(value: number): string {
   return `${value < 0 ? '-' : ''}₹${digits}`
 }
 
+/** Adds rupees without the crumbs that adding decimals leaves. */
+export function sumRupees(...amounts: number[]): number {
+  return amounts.reduce((sum, amount) => sum + Math.round(amount * 100), 0) / 100
+}
+
 /** Plain digits, or grouped as 5,92,350 or 592,350; at most two decimals. The service reads files the same way. */
 const AMOUNT = /^-?(\d+|\d{1,3}(,\d{2,3})*,\d{3})(\.\d{1,2})?$/
 
