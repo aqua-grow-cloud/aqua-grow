@@ -26,6 +26,18 @@
       </template>
     </PageHeader>
 
+    <UnansweredWrite v-if="unansweredOrder" data-test="unanswered-order" @finish="openCreate">
+      ordered {{ formatKg(unansweredOrder.quantity) }} kg of {{ unansweredOrder.feedType }}
+    </UnansweredWrite>
+    <UnansweredWrite
+      v-for="id in unansweredReceipts"
+      :key="id"
+      :data-test="`unanswered-receipt-${id}`"
+      @finish="receive(id)"
+    >
+      marked {{ describe(id) }} as received
+    </UnansweredWrite>
+
     <v-alert v-if="loadError" type="error" variant="tonal" class="mb-4">{{ loadError }}</v-alert>
 
     <v-card variant="outlined" class="rounded-lg mt-4">
@@ -104,7 +116,7 @@
                 title="Mark received (adds to stock)"
                 :loading="receiving.has(item.id)"
                 :disabled="receiving.has(item.id)"
-                @click="receive(item)"
+                @click="receive(item.id)"
               >
                 <v-icon>mdi-package-variant-closed</v-icon>
               </v-btn>
@@ -211,8 +223,9 @@ import { errorMessage } from '@/api/client'
 import { formatDateTime, formatKg, formatMoney, parseNumber, sentenceCase } from '@/api/format'
 import type { PaymentStatus, PurchaseOrder, PurchaseOrderRequest } from '@/api/types'
 import PageHeader from '@/components/PageHeader.vue'
+import UnansweredWrite from '@/components/UnansweredWrite.vue'
 import { useApiAction } from '@/composables/useApiAction'
-import { useIdempotentWrite } from '@/composables/useIdempotentWrite'
+import { unansweredWrites, useIdempotentWrite } from '@/composables/useIdempotentWrite'
 import { useStock } from '@/features/stock/api/stockApi'
 import { useSuppliers } from '@/features/suppliers/api/suppliersApi'
 import { keycloak } from '@/plugins/keycloak'
@@ -287,6 +300,10 @@ const form = ref({
 })
 const canCreate = computed(() => Boolean(form.value.supplierId) && Boolean(form.value.feedType?.trim())
   && (parseNumber(form.value.quantity) ?? 0) > 0 && (parseNumber(form.value.pricePerKg) ?? -1) >= 0)
+/** An order that may have been placed; its dialog says so itself while it is open. */
+const unansweredOrder = computed(() => (createDialog.value
+  ? undefined
+  : unansweredWrites('orders.create')[0]?.body as PurchaseOrderRequest | undefined))
 
 function openCreate() {
   createWrite.begin('new-order')
@@ -382,16 +399,27 @@ function receiveWrite(orderId: string) {
   return write
 }
 
-async function receive(item: PurchaseOrder) {
-  if (receiving.value.has(item.id) || !confirm('Mark this order as received? Its feed is added to stock.')) {
+/** Orders whose receipt may have been recorded. Their status does not tell: it can be older than the receipt. */
+const unansweredReceipts = computed(() => {
+  const out = receiving.value
+  return unansweredWrites('orders.receive').map((write) => write.scope).filter((id) => !out.has(id))
+})
+
+function describe(orderId: string): string {
+  const item = orders.value.find((candidate) => candidate.id === orderId)
+  return item ? `the order of ${formatKg(item.quantity)} kg of ${item.feedType}` : 'an order'
+}
+
+async function receive(orderId: string) {
+  if (receiving.value.has(orderId) || !confirm('Mark this order as received? Its feed is added to stock.')) {
     return
   }
-  const write = receiveWrite(item.id)
-  write.begin(item.id)
-  receiving.value = new Set(receiving.value).add(item.id)
+  const write = receiveWrite(orderId)
+  write.begin(orderId)
+  receiving.value = new Set(receiving.value).add(orderId)
   try {
     // No body: the order's id is in the path
-    if (await write.send(null, (key) => receiveOrder(key, item.id))) {
+    if (await write.send(null, (key) => receiveOrder(key, orderId))) {
       notifyStore.notify('Order received; stock updated')
       await refresh()
     }
@@ -399,7 +427,7 @@ async function receive(item: PurchaseOrder) {
     notifyStore.notify(errorMessage(failure), 'error')
   } finally {
     const next = new Set(receiving.value)
-    next.delete(item.id)
+    next.delete(orderId)
     receiving.value = next
   }
 }

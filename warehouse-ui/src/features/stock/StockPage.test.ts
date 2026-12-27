@@ -167,6 +167,33 @@ describe('StockPage', () => {
     expect(sent[1]!.body).toBe(sent[0]!.body)
   })
 
+  it('shows an adjustment left unanswered by a reload during the save, and finishes it with the same key', async () => {
+    const answers: (Answer | Promise<Answer>)[] = [new Promise<Answer>(() => {}), { body: STOCK[0] }]
+    serve({ 'POST /api/operator/stock/adjustments': () => answers.shift()! })
+    wrapper = await mountPage(StockPage)
+    await openAdjust('s1')
+    await typeInto('Change (kg)', '20')
+    await typeInto('Reason', 'Recount')
+    find('[data-test="confirm-adjust"]')!.click()
+    await flushPromises()
+
+    // Still out when the page goes
+    wrapper.unmount()
+    wrapper = await mountPage(StockPage)
+
+    expect(find('[data-test="unanswered-s1"]')!.textContent).toContain('Grower 3mm by +20 kg (Recount)')
+    find('[data-test="unanswered-s1"] button')!.click()
+    await flushPromises()
+    find('[data-test="confirm-adjust"]')!.click()
+    await flushPromises()
+
+    const sent = warehouse!.to('POST', '/api/operator/stock/adjustments')
+    expect(sent).toHaveLength(2)
+    expect(sent[1]!.headers['Idempotency-Key']).toBe(sent[0]!.headers['Idempotency-Key'])
+    expect(sent[1]!.body).toBe(sent[0]!.body)
+    expect(find('[data-test="unanswered-s1"]')).toBeNull()
+  })
+
   it("shows the warehouse's refusal of an adjustment", async () => {
     serve({
       'POST /api/operator/stock/adjustments': () =>

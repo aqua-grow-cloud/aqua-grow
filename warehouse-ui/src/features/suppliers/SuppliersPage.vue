@@ -16,6 +16,10 @@
       </template>
     </PageHeader>
 
+    <UnansweredWrite v-if="unanswered" data-test="unanswered-supplier" @finish="openCreate">
+      added the supplier {{ unanswered.name }}
+    </UnansweredWrite>
+
     <v-alert v-if="loadError" type="error" variant="tonal" class="mb-4">{{ loadError }}</v-alert>
 
     <v-card variant="outlined" class="rounded-lg mt-4">
@@ -159,8 +163,9 @@ import { computed, ref } from 'vue'
 import { errorMessage } from '@/api/client'
 import type { Supplier, SupplierRequest } from '@/api/types'
 import PageHeader from '@/components/PageHeader.vue'
+import UnansweredWrite from '@/components/UnansweredWrite.vue'
 import { useApiAction } from '@/composables/useApiAction'
-import { useIdempotentWrite } from '@/composables/useIdempotentWrite'
+import { unansweredWrites, useIdempotentWrite } from '@/composables/useIdempotentWrite'
 import { useStock } from '@/features/stock/api/stockApi'
 import { useNotifyStore } from '@/stores/useNotifyStore'
 import { createSupplier, deleteSupplier, updateSupplier, useRefreshSuppliers, useSuppliers } from './api/suppliersApi'
@@ -187,6 +192,10 @@ const updateAction = useApiAction(updateSupplier, { successMessage: 'Supplier sa
 const deleteAction = useApiAction(deleteSupplier, { successMessage: 'Supplier deleted' })
 const saving = computed(() => createWrite.pending.value || updateAction.pending.value)
 const locked = computed(() => editingId.value === null && createWrite.frozen.value)
+/** A new supplier that may have been added; its dialog says so itself while it is open. */
+const unanswered = computed(() => (dialog.value
+  ? undefined
+  : unansweredWrites('suppliers.create')[0]?.body as SupplierRequest | undefined))
 
 function blankToNull(value: string): string | null {
   return value.trim() ? value.trim() : null

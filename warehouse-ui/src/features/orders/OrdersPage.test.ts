@@ -175,7 +175,7 @@ describe('OrdersPage', () => {
   })
 
   it('repeats an unanswered receipt\'s key after a reload, from what the session kept', async () => {
-    sessionStorage.setItem('warehouse-ui.write.orders.receive.c', JSON.stringify({ key: 'kept-key', body: 'null' }))
+    sessionStorage.setItem('warehouse-ui.write.:|orders.receive|c', JSON.stringify({ key: 'kept-key', body: 'null' }))
     serve({ [`PUT ${BASE}/c/receive`]: () => ({ body: order('c', 'RECEIVED') }) })
     vi.spyOn(window, 'confirm').mockReturnValue(true)
     wrapper = await mountPage(OrdersPage)
@@ -184,7 +184,56 @@ describe('OrdersPage', () => {
     await flushPromises()
 
     expect(warehouse!.to('PUT', `${BASE}/c/receive`)[0]!.headers['Idempotency-Key']).toBe('kept-key')
-    expect(sessionStorage.getItem('warehouse-ui.write.orders.receive.c')).toBeNull()
+    expect(sessionStorage.getItem('warehouse-ui.write.:|orders.receive|c')).toBeNull()
+  })
+
+  it('shows an order left unanswered by a reload, and finishes it with the same key and bytes', async () => {
+    const body = '{"supplierId":"sup1","feedType":"Grower 3mm","quantity":1000,"pricePerKg":1.2,"notes":null}'
+    sessionStorage.setItem('warehouse-ui.write.:|orders.create|new-order', JSON.stringify({ key: 'kept-key', body }))
+    serve({ [`POST ${BASE}`]: () => ({ body: order('n', 'PENDING') }) })
+    wrapper = await mountPage(OrdersPage)
+
+    expect(find('[data-test="unanswered-order"]')!.textContent).toContain('1,000 kg of Grower 3mm')
+    find('[data-test="unanswered-order"] button')!.click()
+    await flushPromises()
+    expect(find('[data-test="confirm-order"]')!.textContent).toContain('Retry')
+    find('[data-test="confirm-order"]')!.click()
+    await flushPromises()
+
+    const sent = warehouse!.to('POST', BASE)
+    expect(sent).toHaveLength(1)
+    expect(sent[0]!.headers['Idempotency-Key']).toBe('kept-key')
+    expect(sent[0]!.body).toBe(body)
+    expect(find('[data-test="unanswered-order"]')).toBeNull()
+  })
+
+  it('shows a receipt left unanswered by a reload, even once the order shows as received', async () => {
+    sessionStorage.setItem('warehouse-ui.write.:|orders.receive|r', JSON.stringify({ key: 'kept-key', body: 'null' }))
+    serve({ [`PUT ${BASE}/r/receive`]: () => ({ body: order('r', 'RECEIVED') }) })
+    vi.spyOn(window, 'confirm').mockReturnValue(true)
+    wrapper = await mountPage(OrdersPage)
+
+    expect(find('[data-test="unanswered-receipt-r"]')!.textContent).toContain('1,000 kg of Grower 3mm')
+    find('[data-test="unanswered-receipt-r"] button')!.click()
+    await flushPromises()
+
+    expect(warehouse!.to('PUT', `${BASE}/r/receive`)[0]!.headers['Idempotency-Key']).toBe('kept-key')
+    expect(find('[data-test="unanswered-receipt-r"]')).toBeNull()
+  })
+
+  it('does not call a receipt unanswered while it is still out', async () => {
+    const answer = deferred<Answer>()
+    serve({ [`PUT ${BASE}/c/receive`]: () => answer.promise })
+    vi.spyOn(window, 'confirm').mockReturnValue(true)
+    wrapper = await mountPage(OrdersPage)
+
+    find('[data-test="receive-c"]')!.click()
+    await flushPromises()
+    expect(find('[data-test="unanswered-receipt-c"]')).toBeNull()
+
+    answer.resolve(NO_ANSWER)
+    await flushPromises()
+    expect(find('[data-test="unanswered-receipt-c"]')).not.toBeNull()
   })
 
   it('forgets a refused receipt\'s key', async () => {

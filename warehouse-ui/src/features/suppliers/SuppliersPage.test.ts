@@ -86,6 +86,25 @@ describe('SuppliersPage', () => {
     expect(sent[1]!.body).toBe(sent[0]!.body)
   })
 
+  it('shows a new supplier left unanswered by a reload, and opens it to retry', async () => {
+    const body = JSON.stringify({
+      name: 'Pond Pellets', phone: null, whatsappNumber: null, email: null, address: null, externalId: null,
+      feedTypes: [], orderTemplate: null,
+    })
+    sessionStorage.setItem('warehouse-ui.write.:|suppliers.create|new-supplier', JSON.stringify({ key: 'kept-key', body }))
+    serve({ [`POST ${BASE}`]: () => ({ body: { ...SUPPLIER, id: 'sup2', name: 'Pond Pellets' } }) })
+    wrapper = await mountPage(SuppliersPage)
+
+    expect(find('[data-test="unanswered-supplier"]')!.textContent).toContain('Pond Pellets')
+    find('[data-test="unanswered-supplier"] button')!.click()
+    await flushPromises()
+    find('[data-test="save-supplier"]')!.click()
+    await flushPromises()
+
+    expect(warehouse!.to('POST', BASE)[0]!.headers['Idempotency-Key']).toBe('kept-key')
+    expect(find('[data-test="unanswered-supplier"]')).toBeNull()
+  })
+
   it('edits a supplier in place, without a key', async () => {
     serve({ [`PUT ${BASE}/sup1`]: () => ({ body: SUPPLIER }) })
     wrapper = await mountPage(SuppliersPage)

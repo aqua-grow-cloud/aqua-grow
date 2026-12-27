@@ -3,9 +3,13 @@ import axios, { type AxiosRequestConfig, isAxiosError } from 'axios'
 import { keycloak } from '@/plugins/keycloak'
 import type { ErrorResponse } from './types'
 
+/** After this a call counts as unanswered. */
+const TIMEOUT_MS = 30_000
+
 /** The warehouse service. Every call carries the operator's login; nothing here ever handles a feed token. */
 export const client = axios.create({
   baseURL: import.meta.env.VITE_WAREHOUSE_URL || 'http://localhost:8092',
+  timeout: TIMEOUT_MS,
 })
 
 client.interceptors.request.use(async (config) => {
@@ -82,4 +86,14 @@ export function isUnknownOutcome(error: unknown): boolean {
     return true
   }
   return !error.response || error.response.status >= 500
+}
+
+/**
+ * Whether a refused retry leaves open, or even confirms, that an earlier try with the same key was carried out.
+ * 401, 403, 408, 413 and 429 come before the warehouse looks at the key. 422 says that the key is already used, so an
+ * earlier try was recorded. The other refusals (400, 404, 409) come from a request that ran, which it only does when
+ * no earlier one with its key was recorded.
+ */
+export function mayFollowRecordedTry(error: unknown): boolean {
+  return isAxiosError(error) && [401, 403, 408, 413, 422, 429].includes(error.response?.status ?? 0)
 }
