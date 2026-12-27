@@ -234,7 +234,7 @@ describe('useIdempotentWrite', () => {
     expect(reloaded.key.value).toBe(write.key.value)
   })
 
-  it.each([401, 403, 408, 413, 429])('stays frozen when a retry gets a %i, which says nothing of the first try',
+  it.each([401, 403, 408, 413, 422, 429])('stays frozen when a retry gets a %i, which does not undo the first try',
     async (status) => {
       const write = useIdempotentWrite('expenses.pay')
       write.begin('item-a')
@@ -256,6 +256,64 @@ describe('useIdempotentWrite', () => {
 
     expect(write.frozen.value).toBe(false)
     expect(sessionStorage.length).toBe(0)
+  })
+
+  it.each([400, 404, 409])('is forgotten when a retry gets a %i', async (status) => {
+    const write = useIdempotentWrite('expenses.pay')
+    write.begin('item-a')
+    const request = vi.fn().mockRejectedValueOnce(networkFailure()).mockRejectedValueOnce(refusal(status))
+    await expect(write.send({ deltaKg: 80 }, request)).rejects.toThrow()
+    await expect(write.send({ deltaKg: 80 }, request)).rejects.toThrow()
+
+    expect(write.frozen.value).toBe(false)
+    expect(sessionStorage.length).toBe(0)
+  })
+
+  describe('when the answer to a write comes after its screen was left and the write finished on a new one', () => {
+    /** Sends a write whose answer is still out, and finishes it from a new screen. */
+    async function finishedElsewhere() {
+      let resolve: (value: string) => void = () => {}
+      let reject: (error: Error) => void = () => {}
+      const left = useIdempotentWrite('expenses.pay')
+      left.begin('item-a')
+      const late = left.send({ deltaKg: 80 }, () => new Promise<string>((res, rej) => { resolve = res; reject = rej }))
+
+      const back = useIdempotentWrite('expenses.pay')
+      back.begin('item-a')
+      await back.send({}, vi.fn().mockResolvedValue('done'))
+      back.begin('item-a')
+      return { late, back, resolve, reject }
+    }
+
+    it.each([
+      ['a success', null],
+      ['a refusal', refusal(400)],
+      ['no answer', networkFailure()],
+    ])('leaves a newer write alone: %s', async (_, error) => {
+      const { late, back, resolve, reject } = await finishedElsewhere()
+      await expect(back.send({ deltaKg: 5 }, vi.fn().mockRejectedValue(networkFailure()))).rejects.toThrow()
+
+      if (error) {
+        reject(error)
+        await expect(late).rejects.toThrow()
+      } else {
+        resolve('done')
+        await late
+      }
+
+      expect(unansweredWrites('expenses.pay')).toEqual([{ scope: 'item-a', body: { deltaKg: 5 } }])
+      const stored = Object.keys(sessionStorage).map((name) => JSON.parse(sessionStorage.getItem(name)!))
+      expect(stored).toEqual([{ key: back.key.value, body: '{"deltaKg":5}' }])
+    })
+
+    it('does not bring the finished write back', async () => {
+      const { late, reject } = await finishedElsewhere()
+
+      reject(networkFailure())
+      await expect(late).rejects.toThrow()
+
+      expect(unansweredWrites('expenses.pay')).toEqual([])
+    })
   })
 
   it('belongs to one login of one farm', async () => {
