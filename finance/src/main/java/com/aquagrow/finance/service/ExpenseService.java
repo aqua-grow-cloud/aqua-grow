@@ -35,6 +35,9 @@ public class ExpenseService {
 
     private static final int MAX_REASON = 500;
 
+    /** Anything earlier is a year still being typed, such as 0026. */
+    private static final LocalDate EARLIEST = LocalDate.of(2000, 1, 1);
+
     private final ExpenseRepository expenses;
     private final PaymentRepository payments;
     private final EntityManager entityManager;
@@ -67,10 +70,12 @@ public class ExpenseService {
     /**
      * Records an expense from a file, with what was paid for it on the same date. It may be negative, as a farm's
      * old records can be.
+     *
+     * @param fileId tells the expenses of one file apart from another's
      */
-    public Expense enterImported(NewExpense e, BigDecimal paid, PaymentMethod method) {
+    public Expense enterImported(NewExpense e, BigDecimal paid, PaymentMethod method, String fileId) {
         requireNotAfterToday(e.date());
-        Expense expense = expenses.save(build(e, ExpenseSource.IMPORT, null, Money.ZERO));
+        Expense expense = expenses.save(build(e, ExpenseSource.IMPORT, fileId, Money.ZERO));
         BigDecimal amount = Money.exact(paid);
         if (!Money.isPartOf(amount, expense.getAmount())) {
             throw new BusinessException("What is paid cannot be more than the amount");
@@ -81,21 +86,25 @@ public class ExpenseService {
         return expense;
     }
 
-    /** Records money handed over. It cannot be more than is due. */
+    /** Records money handed over, or for a negative expense money that came back. It cannot be more than is due. */
     public Payment pay(String expenseId, NewPayment p) {
-        BigDecimal amount = Money.positive(p.amount());
-        if (p.date() == null) {
-            throw new BusinessException("A date is needed");
-        }
+        BigDecimal amount = Money.exact(p.amount());
+        requireDate(p.date());
         requireNotAfterToday(p.date());
         if (p.method() == null) {
             throw new BusinessException("A payment method is needed");
         }
         Expense expense = lockLive(expenseId);
         BigDecimal due = expense.getAmount().subtract(settled(expense));
-        if (amount.compareTo(due) > 0) {
-            throw new BusinessException(due.signum() > 0
-                    ? "Only ₹" + due.toPlainString() + " is due" : "Nothing is due for this expense");
+        if (due.signum() == 0) {
+            throw new BusinessException("Nothing is due for this expense");
+        }
+        if (amount.signum() != due.signum()) {
+            throw new BusinessException(due.signum() > 0 ? "The amount must be more than zero"
+                    : "This expense is negative, so its payment must be negative too");
+        }
+        if (!Money.isPartOf(amount, due)) {
+            throw new BusinessException("Only ₹" + due.toPlainString() + " is due");
         }
         return savePayment(expense, new NewPayment(p.date(), p.method(), amount));
     }
@@ -119,6 +128,8 @@ public class ExpenseService {
         Payment payment = payments.findById(paymentId).orElseThrow(NotFoundException::new);
         String expenseId = payment.getExpenseId();
         lock(expenseId);
+        // A payment made earlier in this transaction may not be in the database yet
+        entityManager.flush();
         entityManager.refresh(payment);
         if (!payment.getExpenseId().equals(expenseId)) {
             throw new BusinessException("This expense was just corrected. Refresh and try again.");
@@ -175,6 +186,9 @@ public class ExpenseService {
         }
         corrected.setReplacesId(original.getId());
         corrected.setReason(why);
+        corrected.setLegacyMacro(original.getLegacyMacro());
+        corrected.setLegacyCategory(original.getLegacyCategory());
+        corrected.setLegacySubType(original.getLegacySubType());
         reverse(original, why);
         expenses.save(corrected);
         payments.historyFor(original.getId())
@@ -268,9 +282,7 @@ public class ExpenseService {
     }
 
     private Expense build(NewExpense e, ExpenseSource source, String sourceId, BigDecimal recovered) {
-        if (e.date() == null) {
-            throw new BusinessException("A date is needed");
-        }
+        requireDate(e.date());
         if (e.type() == null) {
             throw new BusinessException("A type is needed");
         }
@@ -301,6 +313,15 @@ public class ExpenseService {
                 .createdAt(clock.instant())
                 .createdBy(caller.userName())
                 .build();
+    }
+
+    private static void requireDate(LocalDate date) {
+        if (date == null) {
+            throw new BusinessException("A date is needed");
+        }
+        if (date.isBefore(EARLIEST)) {
+            throw new BusinessException("The year " + date.getYear() + " cannot be right");
+        }
     }
 
     private void requireNotAfterToday(LocalDate date) {

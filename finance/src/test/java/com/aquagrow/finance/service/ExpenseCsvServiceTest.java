@@ -31,6 +31,7 @@ import java.util.List;
 
 import static com.aquagrow.finance.support.Expenses.expense;
 import static com.aquagrow.finance.support.Expenses.inBatch;
+import static com.aquagrow.finance.support.Race.race;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
@@ -179,5 +180,23 @@ class ExpenseCsvServiceTest {
         assertThat(csv.export(DEC_1, null, null)).contains("11.00").doesNotContain("22.00", "33.00");
         signIn("t2");
         assertThat(csv.export(null, null, null).lines()).hasSize(1);
+    }
+
+    /** After a lost answer people upload the file again; every cost would be counted twice. */
+    @Test
+    void theSameFileIsNotImportedTwiceWhileItsExpensesStand() throws Exception {
+        String file = HEADER + "2026-12-01,Feed,,100,,,,,\n";
+
+        var results = race(() -> csv.importCsv(file), () -> csv.importCsv(file));
+
+        assertThat(results).filteredOn(r -> r.succeeded()).hasSize(1);
+        assertThatThrownBy(() -> csv.importCsv("\uFEFF" + file)).isInstanceOf(BusinessException.class)
+                .hasMessageContaining("already imported");
+        Expense fixed = service.correct(all().getFirst().id(), expense(ExpenseType.FEED, DEC_1, "90"), "Typo");
+        assertThatThrownBy(() -> csv.importCsv(file)).isInstanceOf(BusinessException.class);
+        service.cancel(fixed.getId(), "Start again");
+        assertThat(csv.importCsv(file)).isOne();
+        signIn("t2");
+        assertThat(csv.importCsv(file)).isOne();
     }
 }

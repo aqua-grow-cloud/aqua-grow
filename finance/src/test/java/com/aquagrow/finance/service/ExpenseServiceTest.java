@@ -4,6 +4,7 @@ import com.aquagrow.finance.exception.BusinessException;
 import com.aquagrow.finance.model.Expense;
 import com.aquagrow.finance.model.ExpenseSource;
 import com.aquagrow.finance.model.ExpenseType;
+import com.aquagrow.finance.model.PaymentMethod;
 import com.aquagrow.finance.repository.ExpenseRepository;
 import com.aquagrow.finance.security.Caller;
 import com.aquagrow.finance.security.CallerContext;
@@ -142,5 +143,14 @@ class ExpenseServiceTest {
             assertThatThrownBy(() -> service.post(expense(ExpenseType.SALARY, TODAY, "42000"), ExpenseSource.SALARY,
                     "p1", new BigDecimal(recovered))).as(recovered).isInstanceOf(BusinessException.class);
         }
+    }
+
+    /** What a date field holds while its year is being typed. Such an expense would be in no month anyone looks at. */
+    @Test
+    void aYearThatCannotBeMeantIsRefused() {
+        assertThatThrownBy(() -> service.enter(feedOn(LocalDate.of(26, 12, 1)))).isInstanceOf(BusinessException.class);
+        Expense bill = service.enter(feedOn(LocalDate.of(2000, 1, 1)));
+        assertThatThrownBy(() -> service.pay(bill.getId(), new ExpenseService.NewPayment(LocalDate.of(26, 12, 1),
+                PaymentMethod.CASH, BigDecimal.ONE))).isInstanceOf(BusinessException.class);
     }
 }

@@ -5,7 +5,9 @@ import com.aquagrow.finance.exception.BusinessException;
 import com.aquagrow.finance.model.ExpenseType;
 import com.aquagrow.finance.model.Payment;
 import com.aquagrow.finance.model.PaymentMethod;
+import com.aquagrow.finance.repository.ExpenseRepository;
 import com.aquagrow.finance.repository.PaymentRepository;
+import com.aquagrow.finance.security.CallerContext;
 import com.aquagrow.finance.service.ExpenseService.NewExpense;
 import com.opencsv.CSVReader;
 import com.opencsv.CSVReaderBuilder;
@@ -23,9 +25,12 @@ import java.math.BigDecimal;
 import java.nio.ByteBuffer;
 import java.nio.charset.CharacterCodingException;
 import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.time.LocalDate;
 import java.time.format.DateTimeParseException;
 import java.util.Arrays;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -53,6 +58,7 @@ public class ExpenseCsvService {
 
     private final ExpenseService expenseService;
     private final ExpenseReportService reportService;
+    private final ExpenseRepository expenses;
     private final PaymentRepository payments;
 
     /** The period's expenses up to today, without what was corrected or cancelled. */
@@ -93,11 +99,18 @@ public class ExpenseCsvService {
 
     /**
      * Records every row, or none: the first wrong one stops the import and is named by its row in the spreadsheet.
+     * A file whose expenses still stand is refused, so that uploading it again does not count them twice.
      *
      * @return how many expenses were recorded
      */
     public int importCsv(String file) {
-        List<String[]> rows = read(file.startsWith(BYTE_ORDER_MARK) ? file.substring(1) : file);
+        String table = file.startsWith(BYTE_ORDER_MARK) ? file.substring(1) : file;
+        String fileId = "csv:" + sha256(table);
+        expenses.holdImport(CallerContext.require().tenantId() + ":" + fileId);
+        if (expenses.isImported(fileId)) {
+            throw new BusinessException("This file was already imported. To import it again, cancel its expenses first.");
+        }
+        List<String[]> rows = read(table);
         if (rows.isEmpty() || !isHeader(rows.getFirst())) {
             throw new BusinessException("The first row must be " + String.join(",", COLUMNS));
         }
@@ -108,13 +121,22 @@ public class ExpenseCsvService {
                 continue;
             }
             try {
-                importRow(row);
+                importRow(row, fileId);
             } catch (BusinessException e) {
                 throw new BusinessException("Row " + (i + 1) + ": " + e.getMessage(), e);
             }
             imported++;
         }
         return imported;
+    }
+
+    private static String sha256(String text) {
+        try {
+            return HexFormat.of().formatHex(
+                    MessageDigest.getInstance("SHA-256").digest(text.getBytes(StandardCharsets.UTF_8)));
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException(e);
+        }
     }
 
     private static List<String[]> read(String file) {
@@ -132,7 +154,7 @@ public class ExpenseCsvService {
                 .equals(COLUMNS.stream().map(String::toLowerCase).toList());
     }
 
-    private void importRow(String[] row) {
+    private void importRow(String[] row, String fileId) {
         if (row.length > COLUMNS.size()) {
             throw new BusinessException("There are more than " + COLUMNS.size() + " columns");
         }
@@ -144,7 +166,7 @@ public class ExpenseCsvService {
                 : match(cells[8], PaymentMethod.values(), PaymentMethod::getLabel, "payment method");
         expenseService.enterImported(new NewExpense(date(cells[0]),
                 match(cells[1], ExpenseType.values(), ExpenseType::getLabel, "type"), cells[2], amount(cells[3]),
-                cells[4], cells[5], null, cells[6]), paid, method);
+                cells[4], cells[5], null, cells[6]), paid, method, fileId);
     }
 
     private static LocalDate date(String text) {

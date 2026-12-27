@@ -48,5 +48,16 @@ public interface ExpenseRepository extends JpaRepository<Expense, String>, JpaSp
     @Query("select e from Expense e where e.id = :id")
     Optional<Expense> lock(String id);
 
+    /** Whether any expense of this imported file, or a correction of one, still counts. */
+    @Query("""
+            select count(e) > 0 from Expense e
+            where e.source = com.aquagrow.finance.model.ExpenseSource.IMPORT and e.sourceId = :fileId
+              and e.reversalOf is null and e.reversedById is null""")
+    boolean isImported(String fileId);
+
+    /** Makes a second import of the same file wait until the first has committed or failed. */
+    @Query(value = "select cast(pg_advisory_xact_lock(hashtextextended(:name, 0)) as text)", nativeQuery = true)
+    String holdImport(String name);
+
     Optional<Expense> findByReplacesId(String replacesId);
 }

@@ -22,6 +22,8 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.math.BigDecimal;
 import java.time.Instant;
@@ -45,6 +47,7 @@ class CorrectionTest {
     @Autowired ExpenseReportService reports;
     @Autowired TestClock clock;
     @Autowired JdbcTemplate jdbc;
+    @Autowired PlatformTransactionManager transactions;
 
     @BeforeEach
     void start() {
@@ -279,5 +282,60 @@ class CorrectionTest {
         assertThat(now(copied).detail()).isEqualTo("Pellets");
         assertThat(now(copied).needsReview()).isFalse();
         assertThat(jdbc.queryForObject("select count(*) from finance.expenses", Integer.class)).isOne();
+    }
+
+    /** Old recoveries of advances are negative rows; what is still open on one must be payable too. */
+    @Test
+    void aNegativeExpenseCanBeSettledAgainAfterACorrection() {
+        Expense copied = service.enterImported(feed("-7000"), new BigDecimal("-7000"), PaymentMethod.OTHER, null);
+        Expense more = service.correct(copied.getId(), feed("-8000"), "Typo");
+        assertThat(now(more).due()).isEqualByComparingTo("-1000");
+        for (String wrong : new String[] {"1000", "-1000.01", "0"}) {
+            assertThatThrownBy(() -> service.pay(more.getId(), bank(wrong))).as(wrong)
+                    .isInstanceOf(BusinessException.class);
+        }
+
+        service.pay(more.getId(), bank("-1000"));
+
+        assertThat(now(more).status()).isEqualTo(ExpenseStatus.PAID);
+        for (var payment : reports.detail(more.getId()).payments()) {
+            service.reversePayment(payment.id(), "Less");
+        }
+        Expense less = service.correct(more.getId(), feed("-5000"), "Less");
+        service.pay(less.getId(), bank("-5000"));
+        assertThat(december().due()).isEqualByComparingTo("0");
+    }
+
+    @Test
+    void nothingIsDueForACancelledExpense() {
+        Expense e = service.enter(feed("100"));
+
+        service.cancel(e.getId(), "Twice");
+
+        assertThat(now(e).due()).isEqualByComparingTo("0");
+    }
+
+    @Test
+    void aCopiedExpenseKeepsItsOldLabelsWhenCorrected() {
+        Expense copied = service.enterImported(feed("100"), BigDecimal.ZERO, PaymentMethod.OTHER, null);
+        jdbc.update("update finance.expenses set legacy_macro = 'tavudu', legacy_category = 'phonepay', "
+                + "legacy_sub_type = 'pellets'");
+
+        ExpenseResponse fixed = now(service.correct(copied.getId(), feed("90"), "Typo"));
+
+        assertThat(fixed.legacyMacro()).isEqualTo("tavudu");
+        assertThat(fixed.legacyCategory()).isEqualTo("phonepay");
+        assertThat(fixed.legacySubType()).isEqualTo("pellets");
+    }
+
+    /** The lease and pay services do several steps in one transaction. */
+    @Test
+    void aPaymentCanBeReversedInTheTransactionThatMadeIt() {
+        Expense e = service.enter(feed("100"));
+
+        new TransactionTemplate(transactions).executeWithoutResult(status ->
+                service.reversePayment(service.pay(e.getId(), bank("100")).getId(), "Undone"));
+
+        assertThat(now(e).status()).isEqualTo(ExpenseStatus.UNPAID);
     }
 }

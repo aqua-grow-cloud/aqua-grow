@@ -11,7 +11,7 @@ import java.time.LocalDate;
 
 /**
  * @param settled what is paid, or covered by a recovered advance
- * @param due     the rest of the amount
+ * @param due     the rest of the amount; nothing once the expense is corrected or cancelled
  */
 public record ExpenseResponse(String id, LocalDate date, ExpenseType type, String detail, BigDecimal amount,
                               BigDecimal settled, BigDecimal due, ExpenseStatus status, String description,
@@ -21,8 +21,9 @@ public record ExpenseResponse(String id, LocalDate date, ExpenseType type, Strin
 
     public static ExpenseResponse of(Expense e, BigDecimal paid, LocalDate today) {
         BigDecimal settled = e.getRecoveredAmount().add(paid);
+        BigDecimal due = e.isLive() ? e.getAmount().subtract(settled) : BigDecimal.ZERO.setScale(2);
         return new ExpenseResponse(e.getId(), e.getDate(), e.getType(), e.getDetail(), e.getAmount(), settled,
-                e.getAmount().subtract(settled), ExpenseStatus.of(e, settled, today), e.getDescription(),
+                due, ExpenseStatus.of(e, settled, today), e.getDescription(),
                 e.getPayee(), e.getBatchId(), e.getBatchName(), e.getSource(), e.getSourceId(), e.isNeedsReview(),
                 e.getLegacyMacro(), e.getLegacyCategory(), e.getLegacySubType(), e.getCreatedAt(), e.getCreatedBy());
     }
