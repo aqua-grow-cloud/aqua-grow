@@ -14,5 +14,6 @@
     <include file="db/changelog/changesets/05-idempotency.xml"/>
     <include file="db/changelog/changesets/06-access.xml"/>
     <include file="db/changelog/changesets/07-issues.xml"/>
+    <include file="db/changelog/changesets/08-access-changes.xml"/>
 
 </databaseChangeLog>

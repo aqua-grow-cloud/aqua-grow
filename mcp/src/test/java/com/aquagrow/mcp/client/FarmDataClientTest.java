@@ -459,7 +459,7 @@ class FarmDataClientTest {
         assertThat(overview.switchedOn()).isTrue();
         assertThat(overview.availability()).containsExactly(new FeedAccessOverview.Availability("Grower 3mm", 500.0));
         assertThat(overview.accesses()).containsExactly(
-                new FeedAccessOverview.Access("b1", List.of("Grower 3mm"), "APPROVED", false, false));
+                new FeedAccessOverview.Access("b1", List.of("Grower 3mm"), "APPROVED", false, false, null));
     }
 
     @Test

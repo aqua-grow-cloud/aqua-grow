@@ -462,7 +462,7 @@ class FeedingWriteMcpServiceTest {
     // ---- feed warehouse ----
 
     private static Access access(String status, boolean expired, boolean closing) {
-        return new Access("b-3", List.of(FEED), status, expired, closing);
+        return new Access("b-3", List.of(FEED), status, expired, closing, null);
     }
 
     private void givenWarehouse(boolean reachable, double availableKg, Access... accesses) {
@@ -491,7 +491,7 @@ class FeedingWriteMcpServiceTest {
         for (Access[] accesses : List.of(new Access[0], new Access[]{access("PENDING", false, false)},
                 new Access[]{access("REVOKED", false, false)}, new Access[]{access("APPROVED", true, false)},
                 new Access[]{access("APPROVED", false, true)},
-                new Access[]{new Access("another-batch", List.of(FEED), "APPROVED", false, false)})) {
+                new Access[]{new Access("another-batch", List.of(FEED), "APPROVED", false, false, null)})) {
             givenWarehouse(true, 6000.0, accesses);
 
             FeedingPreview p = previewExample();
@@ -513,7 +513,7 @@ class FeedingWriteMcpServiceTest {
         assertThat(p.status()).isEqualTo("BLOCKED");
         assertThat(p.previewToken()).isNull();
 
-        givenWarehouse(true, 6000.0, new Access("another-batch", List.of(FEED), "REVOKED", false, false),
+        givenWarehouse(true, 6000.0, new Access("another-batch", List.of(FEED), "REVOKED", false, false, null),
                 access("APPROVED", false, false), access("REVOKED", false, false));
 
         assertThat(previewExample().status()).isEqualTo("READY_TO_CONFIRM");

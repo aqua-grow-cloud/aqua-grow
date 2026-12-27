@@ -1,0 +1,66 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<databaseChangeLog
+        xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+        xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog
+        http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-latest.xsd">
+
+    <changeSet id="warehouse-08-access-changes" author="aquagrow">
+        <!-- What a farm asked to change on an approved access, and what became of it. A company record: tenant_id is
+             the company. Changed only under its access's row lock. -->
+        <createTable schemaName="warehouse" tableName="feed_access_changes">
+            <column name="id" type="varchar(36)">
+                <constraints nullable="false" primaryKey="true" primaryKeyName="pk_feed_access_changes"/>
+            </column>
+            <column name="tenant_id" type="varchar(255)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="account_id" type="varchar(255)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="access_id" type="varchar(36)">
+                <constraints nullable="false"/>
+            </column>
+            <!-- The access when the change was approved or declined; empty until then -->
+            <column name="previous_feed_types" type="text[]"/>
+            <column name="previous_max_kg_per_day" type="numeric(14,3)"/>
+            <column name="previous_valid_to" type="date"/>
+            <column name="asked_feed_types" type="text[]">
+                <constraints nullable="false"/>
+            </column>
+            <column name="asked_max_kg_per_day" type="numeric(14,3)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="asked_valid_to" type="date">
+                <constraints nullable="false"/>
+            </column>
+            <column name="granted_feed_types" type="text[]"/>
+            <column name="granted_max_kg_per_day" type="numeric(14,3)"/>
+            <column name="granted_valid_to" type="date"/>
+            <column name="status" type="varchar(20)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="created_at" type="timestamp with time zone">
+                <constraints nullable="false"/>
+            </column>
+            <column name="decided_at" type="timestamp with time zone"/>
+            <column name="version" type="bigint">
+                <constraints nullable="false"/>
+            </column>
+        </createTable>
+        <addForeignKeyConstraint constraintName="fk_feed_access_changes_access"
+                                 baseTableSchemaName="warehouse" baseTableName="feed_access_changes"
+                                 baseColumnNames="access_id"
+                                 referencedTableSchemaName="warehouse" referencedTableName="feed_access"
+                                 referencedColumnNames="id"/>
+        <createIndex schemaName="warehouse" tableName="feed_access_changes" indexName="ix_feed_access_changes_access">
+            <column name="access_id"/>
+        </createIndex>
+        <sql>CREATE UNIQUE INDEX ux_feed_access_changes_pending
+            ON warehouse.feed_access_changes (access_id) WHERE status = 'PENDING'</sql>
+        <rollback>
+            <dropTable schemaName="warehouse" tableName="feed_access_changes"/>
+        </rollback>
+    </changeSet>
+
+</databaseChangeLog>

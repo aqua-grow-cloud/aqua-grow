@@ -49,12 +49,47 @@ export interface Access {
   tokenIssued: boolean
   createdAt: string
   decidedAt: string | null
+  /** Feeding can be entered now, late entry included. */
+  drawable?: boolean
+  /** The farm can ask to extend or widen it. */
+  changeable?: boolean
 }
 
 export interface AccessApproval {
   feedTypes: string[]
   maxKgPerDay: number
   validFrom: string
+  validTo: string
+}
+
+export type AccessChangeStatus = 'PENDING' | 'APPROVED' | 'DECLINED' | 'REPLACED' | 'CANCELLED'
+
+/** A farm's request to extend or widen an approved access. Current: what the access is, or was when decided. */
+export interface AccessChange {
+  id: string
+  accessId: string
+  companyId: string
+  companyName: string | null
+  batchId: string
+  batchName: string
+  pondNames: string[]
+  currentFeedTypes: string[]
+  currentMaxKgPerDay: number
+  currentValidTo: string
+  askedFeedTypes: string[]
+  askedMaxKgPerDay: number
+  askedValidTo: string
+  grantedFeedTypes: string[] | null
+  grantedMaxKgPerDay: number | null
+  grantedValidTo: string | null
+  status: AccessChangeStatus
+  createdAt: string
+  decidedAt: string | null
+}
+
+export interface AccessChangeApproval {
+  feedTypes: string[]
+  maxKgPerDay: number
   validTo: string
 }
 

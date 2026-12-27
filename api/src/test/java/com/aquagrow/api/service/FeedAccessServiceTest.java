@@ -1,5 +1,6 @@
 package com.aquagrow.api.service;
 
+import com.aquagrow.api.dto.FeedAccessChangeRequest;
 import com.aquagrow.api.dto.FeedAccessOverview;
 import com.aquagrow.api.dto.FeedAccessRequest;
 import com.aquagrow.api.dto.FeedAccessView;
@@ -648,6 +649,90 @@ class FeedAccessServiceTest {
         assertThat(TenantContext.getTenantId()).isNull();
     }
 
+    // ---- Changing ----
+
+    @Test
+    void aChangeIsPassedOnWithItsKey() {
+        service.request("k-1", request(batchId));
+        when(warehouse.changeAccess(anyString(), anyString(), any())).thenReturn(pendingChange());
+
+        WarehouseApi.AccessChange change = service.change("c-1", "a-k-1", change());
+
+        assertThat(change).isEqualTo(pendingChange());
+        verify(warehouse).changeAccess("c-1", "a-k-1", new WarehouseApi.AccessChangeRequest(
+                List.of("Grower 3mm"), new BigDecimal("280"), LocalDate.of(2027, 3, 31)));
+    }
+
+    @Test
+    void aFinishedBatchCannotChangeItsAccess() {
+        service.request("k-1", request(batchId));
+        jdbcTemplate.update("UPDATE fish_seeds SET status = 'Harvested'");
+
+        assertThatThrownBy(() -> service.change("c-1", "a-k-1", change())).isInstanceOf(BusinessException.class)
+                .hasMessageContaining("finished");
+        verify(warehouse, never()).changeAccess(anyString(), anyString(), any());
+    }
+
+    @Test
+    void anAccessBeingClosedCannotBeChanged() {
+        service.request("k-1", request(batchId));
+        jdbcTemplate.update("UPDATE feed_access_links SET close_requested_at = now()");
+
+        assertThatThrownBy(() -> service.change("c-1", "a-k-1", change())).isInstanceOf(BusinessException.class)
+                .hasMessageContaining("closed");
+        verify(warehouse, never()).changeAccess(anyString(), anyString(), any());
+    }
+
+    @Test
+    void anotherFarmsAccessCannotBeChanged() {
+        service.request("k-1", request(batchId));
+        signIn("tenant-2", COMPANY);
+
+        assertThatThrownBy(() -> service.change("c-1", "a-k-1", change())).isInstanceOf(BusinessException.class)
+                .hasMessage("There is no such access request");
+        verify(warehouse, never()).changeAccess(anyString(), anyString(), any());
+    }
+
+    @Test
+    void aRefusedChangePassesTheWarehousesMessageOn() {
+        service.request("k-1", request(batchId));
+        when(warehouse.changeAccess(anyString(), anyString(), any()))
+                .thenThrow(new WarehouseRefusalException(400, "Change at least one value"));
+
+        assertThatThrownBy(() -> service.change("c-1", "a-k-1", change()))
+                .isInstanceOf(WarehouseRefusalException.class).hasMessage("Change at least one value");
+    }
+
+    @Test
+    void theOverviewShowsAChangeWhoseAnswerWasLost() {
+        service.request("k-1", request(batchId));
+        when(warehouse.changeAccess(anyString(), anyString(), any())).thenThrow(new WarehouseUnavailableException());
+        assertThatThrownBy(() -> service.change("c-1", "a-k-1", change()))
+                .isInstanceOf(WarehouseUnavailableException.class);
+        LocalDate lastEntry = LocalDate.of(2027, 3, 4);
+        when(warehouse.myAccesses()).thenReturn(List.of(new WarehouseApi.Access("a-k-1", COMPANY, null, TENANT,
+                batchId, "Batch 7", List.of("North"), List.of("Grower 3mm"), new BigDecimal("100"),
+                LocalDate.of(2026, 12, 20), LocalDate.of(2027, 3, 1), List.of("Grower 3mm"), new BigDecimal("100"),
+                LocalDate.of(2026, 12, 20), LocalDate.of(2027, 3, 1), "APPROVED", false, true, Instant.now(), null,
+                lastEntry, true, true, pendingChange())));
+
+        assertThat(service.overview(batchId).accesses()).singleElement().satisfies(access -> {
+            assertThat(access.latestChange()).isEqualTo(pendingChange());
+            assertThat(access.lateEntryUntil()).isEqualTo(lastEntry);
+            assertThat(access.drawable()).isTrue();
+            assertThat(access.changeable()).isTrue();
+        });
+    }
+
+    private static FeedAccessChangeRequest change() {
+        return new FeedAccessChangeRequest(List.of("Grower 3mm"), new BigDecimal("280"), LocalDate.of(2027, 3, 31));
+    }
+
+    private static WarehouseApi.AccessChange pendingChange() {
+        return new WarehouseApi.AccessChange("c1", "a-k-1", List.of("Grower 3mm"), new BigDecimal("280"),
+                LocalDate.of(2027, 3, 31), "PENDING", Instant.parse("2026-12-27T08:00:00Z"), null);
+    }
+
     private void loseTheFirstAnswer() {
         AtomicInteger calls = new AtomicInteger();
         when(warehouse.requestAccess(eq("k-1"), anyString())).thenAnswer(call -> {
@@ -679,7 +764,8 @@ class FeedAccessServiceTest {
     private static WarehouseApi.Access access(String id, String status, String batchId, String accountId) {
         return new WarehouseApi.Access(id, COMPANY, null, accountId, batchId, "Batch 7", List.of("North", "South"),
                 List.of("Grower 3mm"), new BigDecimal("100"), LocalDate.of(2026, 12, 20), LocalDate.of(2027, 3, 1),
-                List.of(), null, null, null, status, false, false, Instant.now(), null);
+                List.of(), null, null, null, status, false, false, Instant.now(), null, null, null,
+                null, null);
     }
 
     private static void signIn(String tenant, String parent) {

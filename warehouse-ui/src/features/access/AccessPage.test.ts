@@ -1,13 +1,14 @@
 import { flushPromises, type VueWrapper } from '@vue/test-utils'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import type { Access, AccessStatus } from '@/api/types'
+import type { Access, AccessChange, AccessStatus } from '@/api/types'
 import { useNotifyStore } from '@/stores/useNotifyStore'
 import { type Answer, fakeWarehouse, refusal } from '@/test/fakeWarehouse'
-import { deferred, find, mountPage } from '@/test/mountPage'
+import { deferred, dialogInput, find, mountPage, typeInto } from '@/test/mountPage'
 import AccessPage from './AccessPage.vue'
 
 const BASE = '/api/operator/access-requests'
+const CHANGES = '/api/operator/access-changes'
 
 function access(id: string, status: AccessStatus, extra: Partial<Access> = {}): Access {
   return {
@@ -35,6 +36,32 @@ function access(id: string, status: AccessStatus, extra: Partial<Access> = {}): 
   }
 }
 
+/** From 200 kg a day until 2 January to 280 kg until 31 March, with Finisher added. */
+function change(extra: Partial<AccessChange> = {}): AccessChange {
+  return {
+    id: 'c1',
+    accessId: 'a',
+    companyId: 'company-a',
+    companyName: 'Farm a',
+    batchId: 'batch-a',
+    batchName: 'Batch a',
+    pondNames: ['Pond 1'],
+    currentFeedTypes: ['Starter', 'Grower'],
+    currentMaxKgPerDay: 200,
+    currentValidTo: '2027-01-02',
+    askedFeedTypes: ['Starter', 'Grower', 'Finisher'],
+    askedMaxKgPerDay: 280,
+    askedValidTo: '2027-03-31',
+    grantedFeedTypes: null,
+    grantedMaxKgPerDay: null,
+    grantedValidTo: null,
+    status: 'PENDING',
+    createdAt: '2026-12-27T08:00:00Z',
+    decidedAt: null,
+    ...extra,
+  }
+}
+
 const ALL = [
   access('p', 'PENDING'),
   access('a', 'APPROVED'),
@@ -47,7 +74,11 @@ let wrapper: VueWrapper | undefined
 let warehouse: ReturnType<typeof fakeWarehouse> | undefined
 
 function serve(routes: Record<string, () => Answer | Promise<Answer>> = {}, list: Access[] = ALL) {
-  warehouse = fakeWarehouse({ [`GET ${BASE}`]: () => ({ body: list }), ...routes })
+  warehouse = fakeWarehouse({
+    [`GET ${BASE}`]: () => ({ body: list }),
+    [`GET ${CHANGES}`]: () => ({ body: [] }),
+    ...routes,
+  })
   return warehouse
 }
 
@@ -75,6 +106,17 @@ describe('AccessPage', () => {
       expect(find(`[data-test="approve-${id}"]`)).toBeNull()
       expect(find(`[data-test="reject-${id}"]`)).toBeNull()
     }
+  })
+
+  it('shows revoke for an expired access only while it can still be changed', async () => {
+    serve({}, [
+      access('late', 'APPROVED', { expired: true, drawable: true, changeable: true }),
+      access('over', 'APPROVED', { expired: true, drawable: false, changeable: false }),
+    ])
+    wrapper = await mountPage(AccessPage)
+
+    expect(find('[data-test="revoke-late"]')).not.toBeNull()
+    expect(find('[data-test="revoke-over"]')).toBeNull()
   })
 
   it('shows revoke only for an approved access that has not expired', async () => {
@@ -170,5 +212,116 @@ describe('AccessPage', () => {
 
     expect(useNotifyStore().message).toBe('Only a pending request can be rejected; this one is APPROVED')
     expect(useNotifyStore().type).toBe('error')
+  })
+
+  describe('changes', () => {
+    const rowText = () => find('[data-test="change-c1"]')!.textContent!.replace(/\s+/g, ' ')
+    const serveChange = (routes: Record<string, () => Answer | Promise<Answer>> = {}, one = change()) =>
+      serve({ [`GET ${CHANGES}`]: () => ({ body: [one] }), ...routes }, [])
+
+    async function press(name: string) {
+      find(`[data-test="${name}"]`)!.click()
+      await flushPromises()
+    }
+
+    it('shows a waiting change before and after, with the pending requests', async () => {
+      serveChange()
+      wrapper = await mountPage(AccessPage)
+
+      expect(warehouse!.to('GET', CHANGES)[0]!.params).toEqual({ status: 'PENDING' })
+      expect(rowText()).toContain('Farm a, Batch a')
+      expect(rowText()).toContain('Change')
+      expect(rowText()).toContain('200 → 280 kg')
+      expect(rowText()).toContain('2 Jan 2027 → 31 Mar 2027')
+      expect(rowText()).toContain('Starter, Grower + Finisher')
+      expect(document.body.textContent).not.toContain('No requests')
+    })
+
+    it('shows a value that stays once', async () => {
+      serveChange({}, change({ askedMaxKgPerDay: 200, askedFeedTypes: ['Starter', 'Grower'] }))
+      wrapper = await mountPage(AccessPage)
+
+      expect(rowText()).toContain('200 kg')
+      expect(rowText()).not.toContain('200 →')
+      expect(rowText()).not.toContain('+')
+    })
+
+    it('shows no changes on the other tabs', async () => {
+      serveChange()
+      wrapper = await mountPage(AccessPage)
+      const approved = [...document.body.querySelectorAll('button')].find((b) => b.textContent!.trim() === 'Approved')!
+      approved.click()
+      await flushPromises()
+
+      expect(find('[data-test="change-c1"]')).toBeNull()
+      expect(document.body.textContent).toContain('No requests')
+    })
+
+    it('sends one approval for a double click, with what the operator granted', async () => {
+      const answer = deferred<Answer>()
+      serveChange({ [`POST ${CHANGES}/c1/approve`]: () => answer.promise })
+      wrapper = await mountPage(AccessPage)
+      await press('approve-change-c1')
+      expect(dialogInput('Maximum kg per feeding date').value).toBe('280')
+      expect(dialogInput('Valid to').value).toBe('2027-03-31')
+      await typeInto('Maximum kg per feeding date', '240')
+      const confirm = find('[data-test="confirm-approve-change"]')!
+      confirm.click()
+      confirm.click()
+      answer.resolve({ body: change({ status: 'APPROVED' }) })
+      await flushPromises()
+
+      const approvals = warehouse!.to('POST', `${CHANGES}/c1/approve`)
+      expect(approvals).toHaveLength(1)
+      expect(JSON.parse(approvals[0]!.body!)).toEqual({
+        feedTypes: ['Starter', 'Grower', 'Finisher'], maxKgPerDay: 240, validTo: '2027-03-31',
+      })
+      expect(warehouse!.to('GET', CHANGES)).toHaveLength(2)
+    })
+
+    it.each([
+      ['Maximum kg per feeding date', '199', 'between 200 and 280 kg'],
+      ['Maximum kg per feeding date', '281', 'between 200 and 280 kg'],
+      ['Maximum kg per feeding date', '', 'between 200 and 280 kg'],
+      ['Valid to', '2027-01-01', 'between 2 Jan 2027 and 31 Mar 2027'],
+      ['Valid to', '2027-04-01', 'between 2 Jan 2027 and 31 Mar 2027'],
+    ])('sends nothing with %s "%s"', async (label, value, message) => {
+      serveChange()
+      wrapper = await mountPage(AccessPage)
+      await press('approve-change-c1')
+      await typeInto(label, value)
+      await press('confirm-approve-change')
+
+      expect(find('.v-dialog')!.textContent).toContain(message)
+      expect(warehouse!.to('POST', `${CHANGES}/c1/approve`)).toHaveLength(0)
+    })
+
+    it('declines once, after asking', async () => {
+      const answer = deferred<Answer>()
+      serveChange({ [`POST ${CHANGES}/c1/decline`]: () => answer.promise })
+      const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
+      wrapper = await mountPage(AccessPage)
+      await press('decline-change-c1')
+      expect(warehouse!.to('POST', `${CHANGES}/c1/decline`)).toHaveLength(0)
+
+      confirm.mockReturnValue(true)
+      const button = find('[data-test="decline-change-c1"]')!
+      button.click()
+      button.click()
+      answer.resolve({ body: change({ status: 'DECLINED' }) })
+      await flushPromises()
+      expect(warehouse!.to('POST', `${CHANGES}/c1/decline`)).toHaveLength(1)
+    })
+
+    it('says that a change was replaced, and loads the list again', async () => {
+      const why = 'This change is no longer waiting: it was replaced'
+      serveChange({ [`POST ${CHANGES}/c1/approve`]: () => refusal(why) })
+      wrapper = await mountPage(AccessPage)
+      await press('approve-change-c1')
+      await press('confirm-approve-change')
+
+      expect(useNotifyStore().message).toBe(why)
+      expect(warehouse!.to('GET', CHANGES)).toHaveLength(2)
+    })
   })
 })

@@ -29,13 +29,26 @@ public final class WarehouseApi {
                                 BigDecimal expectedKgPerDay, LocalDate validFrom, LocalDate validTo) {
     }
 
-    /** A batch's access as the warehouse shows it. It never carries the token. */
+    /** What an approved access should become: every value, changed or not. */
+    public record AccessChangeRequest(List<String> feedTypes, BigDecimal maxKgPerDay, LocalDate validTo) {
+    }
+
+    /** A change asked for. {@code status} is PENDING, APPROVED, DECLINED, REPLACED or CANCELLED. */
+    public record AccessChange(String id, String accessId, List<String> askedFeedTypes, BigDecimal askedMaxKgPerDay,
+                               LocalDate askedValidTo, String status, Instant createdAt, Instant decidedAt) {
+    }
+
+    /**
+     * A batch's access as the warehouse shows it. It never carries the token. The last four are null from a
+     * warehouse that does not know them yet.
+     */
     public record Access(String id, String companyId, String companyName, String accountId, String batchId,
                          String batchName, List<String> pondNames, List<String> requestedFeedTypes,
                          BigDecimal expectedKgPerDay, LocalDate requestedFrom, LocalDate requestedTo,
                          List<String> feedTypes, BigDecimal maxKgPerDay, LocalDate validFrom, LocalDate validTo,
                          String status, boolean expired, boolean tokenIssued, Instant createdAt,
-                         Instant decidedAt) {
+                         Instant decidedAt, LocalDate lateEntryUntil, Boolean drawable, Boolean changeable,
+                         AccessChange latestChange) {
     }
 
     /** Sent once by the warehouse. Never logged. */

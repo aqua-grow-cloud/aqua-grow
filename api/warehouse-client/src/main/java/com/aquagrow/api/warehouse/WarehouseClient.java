@@ -104,6 +104,16 @@ public class WarehouseClient {
                         .body(jsonBody.getBytes(StandardCharsets.UTF_8)));
     }
 
+    /** Asks to extend or widen an approved access. */
+    public WarehouseApi.AccessChange changeAccess(String idempotencyKey, String accessId,
+                                                  WarehouseApi.AccessChangeRequest request) {
+        return forCompany(true, WarehouseApi.AccessChange.class,
+                () -> rest.post().uri(url("/api/access-requests/{id}/changes"), accessId)
+                        .header("Idempotency-Key", idempotencyKey)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .body(request));
+    }
+
     /** Every request of the company, newest first. */
     public List<WarehouseApi.Access> myAccesses() {
         return forCompany(true, ACCESSES, () -> rest.get().uri(url("/api/access-requests/mine")));

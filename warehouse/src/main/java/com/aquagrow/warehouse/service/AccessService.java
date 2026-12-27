@@ -1,11 +1,16 @@
 package com.aquagrow.warehouse.service;
 
 import com.aquagrow.warehouse.dto.AccessApproval;
+import com.aquagrow.warehouse.dto.AccessChangeResponse;
 import com.aquagrow.warehouse.dto.AccessRequest;
+import com.aquagrow.warehouse.dto.AccessResponse;
 import com.aquagrow.warehouse.exception.BusinessException;
+import com.aquagrow.warehouse.model.AccessChangeStatus;
 import com.aquagrow.warehouse.model.AccessStatus;
 import com.aquagrow.warehouse.model.Company;
 import com.aquagrow.warehouse.model.FeedAccess;
+import com.aquagrow.warehouse.model.FeedAccessChange;
+import com.aquagrow.warehouse.repository.FeedAccessChangeRepository;
 import com.aquagrow.warehouse.repository.FeedAccessRepository;
 import com.aquagrow.warehouse.security.Caller;
 import com.aquagrow.warehouse.security.CallerContext;
@@ -29,11 +34,17 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.Base64;
+import java.util.Comparator;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
+import java.util.function.BinaryOperator;
+import java.util.function.Function;
+import java.util.stream.Collectors;
 
 /**
  * Batches ask for feed, the operator decides, and the account that asked collects a token to draw with.
@@ -61,7 +72,9 @@ public class AccessService {
     private static final String NOT_VALID = "The feed token is not valid";
 
     private final FeedAccessRepository accesses;
+    private final FeedAccessChangeRepository changes;
     private final CompanyService companies;
+    private final LateEntry lateEntry;
     private final EntityManager entityManager;
     private final Clock clock;
 
@@ -78,10 +91,19 @@ public class AccessService {
         // Requests of one company wait for each other here, so that only one can be the open one for a batch
         entityManager.refresh(company, LockModeType.PESSIMISTIC_WRITE);
         LocalDate today = today();
-        boolean open = accesses.findByAccountIdAndBatchIdAndStatusIn(caller.accountId(), access.getBatchId(), OPEN)
-                .stream().anyMatch(existing -> !existing.isExpiredOn(today));
-        if (open) {
-            throw new BusinessException("This batch already has an open request for feed");
+        for (FeedAccess existing : accesses.findByAccountIdAndBatchIdAndStatusIn(caller.accountId(),
+                access.getBatchId(), OPEN)) {
+            if (existing.getStatus() == AccessStatus.PENDING) {
+                throw new BusinessException("This batch already has an open request for feed");
+            }
+            // The api draws on the newest request, so a new one would stop feeding under the current access. An older
+            // access is not drawn on any more, so it holds nothing up.
+            if (isSuperseded(existing)) {
+                continue;
+            }
+            if (lateEntry.isDrawable(existing, today) || waitingChange(existing).isPresent()) {
+                throw new BusinessException("Extend the current access instead");
+            }
         }
         log.info("Account {} of company {} asks for feed for batch {}", caller.accountId(), caller.companyId(),
                 access.getBatchId());
@@ -99,6 +121,52 @@ public class AccessService {
     public List<FeedAccess> findAll(AccessStatus status) {
         requireOperator();
         return status == null ? accesses.findAll(newestFirst()) : accesses.findByStatus(status, newestFirst());
+    }
+
+    /**
+     * The accesses as callers see them, each with the last change asked for.
+     *
+     * @param companyNames by company id, for the operator; empty for a farm
+     */
+    @Transactional(readOnly = true)
+    public List<AccessResponse> toResponses(List<FeedAccess> found, Map<String, String> companyNames) {
+        if (found.isEmpty()) {
+            return List.of();
+        }
+        LocalDate today = today();
+        Map<String, FeedAccessChange> latest = changes.findByAccessIdIn(found.stream().map(FeedAccess::getId).toList())
+                .stream().collect(Collectors.toMap(FeedAccessChange::getAccessId, Function.identity(),
+                        BinaryOperator.maxBy(Comparator.comparing(FeedAccessChange::getCreatedAt))));
+        Set<String> superseded = accesses.findSuperseded(found.stream().map(FeedAccess::getId).toList());
+        return found.stream().map(access -> toResponse(access, latest.get(access.getId()),
+                companyNames.get(access.getTenantId()), superseded.contains(access.getId()), today)).toList();
+    }
+
+    /** One access as its farm, or the operator who decided on it, sees it. */
+    @Transactional(readOnly = true)
+    public AccessResponse toResponse(FeedAccess access) {
+        return toResponses(List.of(access), Map.of()).getFirst();
+    }
+
+    /** Whether the batch has a newer request, which the api draws on instead of this access. */
+    boolean isSuperseded(FeedAccess access) {
+        return !accesses.findSuperseded(List.of(access.getId())).isEmpty();
+    }
+
+    private AccessResponse toResponse(FeedAccess access, FeedAccessChange latest, String companyName,
+                                      boolean superseded, LocalDate today) {
+        boolean drawable = !superseded && lateEntry.isDrawable(access, today);
+        // A change sent in time can still be approved after late entry, so the farm may still replace it
+        boolean waiting = latest != null && latest.getStatus() == AccessChangeStatus.PENDING;
+        return new AccessResponse(access.getId(), access.getTenantId(), companyName, access.getAccountId(),
+                access.getBatchId(), access.getBatchName(), List.copyOf(access.getPondNames()),
+                List.copyOf(access.getRequestedFeedTypes()), access.getExpectedKgPerDay(),
+                access.getRequestedFrom(), access.getRequestedTo(), List.copyOf(access.getFeedTypes()),
+                access.getMaxKgPerDay(), access.getValidFrom(), access.getValidTo(), access.getStatus(),
+                access.isExpiredOn(today), access.getTokenIssuedAt() != null, access.getCreatedAt(),
+                access.getDecidedAt(), lateEntry.lastDay(access), drawable,
+                access.getStatus() == AccessStatus.APPROVED && !superseded && (drawable || waiting),
+                latest == null ? null : AccessChangeResponse.of(latest, access, companyName));
     }
 
     /** Grants no more than was asked: fewer feed types, a lower daily maximum, a shorter period. */
@@ -221,7 +289,7 @@ public class AccessService {
     /**
      * The access, locked until the caller's transaction ends, if the caller may draw on it with this token: it
      * belongs to the caller's company and account, the token is the last one collected, and it is approved and not
-     * expired.
+     * past its days for late entry.
      */
     public FeedAccess requireUsable(String accessId, String token) {
         FeedAccess access = lock(accessId);
@@ -243,7 +311,18 @@ public class AccessService {
                 access.getStatus(), status);
         access.setStatus(status);
         access.setDecidedAt(Instant.now());
+        if (!OPEN.contains(status)) {
+            waitingChange(access).ifPresent(change -> {
+                change.setStatus(AccessChangeStatus.CANCELLED);
+                change.setDecidedAt(access.getDecidedAt());
+                changes.saveAndFlush(change);
+            });
+        }
         return accesses.saveAndFlush(access);
+    }
+
+    private Optional<FeedAccessChange> waitingChange(FeedAccess access) {
+        return changes.findByAccessIdAndStatus(access.getId(), AccessChangeStatus.PENDING);
     }
 
     /**
@@ -264,14 +343,14 @@ public class AccessService {
             case REVOKED -> throw new BusinessException("This access has been revoked");
             case CLOSED -> throw new BusinessException("This access is closed");
             case APPROVED -> {
-                if (access.isExpiredOn(today())) {
+                if (!lateEntry.isDrawable(access, today())) {
                     throw new BusinessException("This access has expired");
                 }
             }
         }
     }
 
-    private static void requireAccount(FeedAccess access) {
+    static void requireAccount(FeedAccess access) {
         Caller caller = CallerContext.get();
         if (caller == null || !access.getAccountId().equals(caller.accountId())) {
             throw new BusinessException("This access belongs to another account of your company");
@@ -286,7 +365,7 @@ public class AccessService {
     }
 
     /** The tenant guard admits a company's own records, so the operator's actions check the role here too. */
-    private static void requireOperator() {
+    static void requireOperator() {
         Caller caller = CallerContext.get();
         if (caller == null || !caller.operator()) {
             throw new AccessDeniedException("Only the warehouse operator may do this");
@@ -345,7 +424,7 @@ public class AccessService {
     }
 
     /** Trimmed, and one of each when compared without case, as stock compares them. */
-    private static List<String> distinctFeedTypes(List<String> feedTypes) {
+    static List<String> distinctFeedTypes(List<String> feedTypes) {
         Map<String, String> distinct = new LinkedHashMap<>();
         for (String feedType : feedTypes == null ? List.<String>of() : feedTypes) {
             String name = requireText(feedType, "A feed type");
@@ -354,7 +433,7 @@ public class AccessService {
         return new ArrayList<>(distinct.values());
     }
 
-    private static String key(String feedType) {
+    static String key(String feedType) {
         return feedType.trim().toLowerCase(Locale.ROOT);
     }
 

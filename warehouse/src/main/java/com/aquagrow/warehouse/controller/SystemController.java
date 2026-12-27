@@ -51,7 +51,6 @@ public class SystemController {
 
     @PostMapping("/access/{id}/close")
     public AccessResponse close(@PathVariable String id, @RequestBody SystemCloseRequest request) {
-        return OperatorScope.call(() -> AccessResponse.of(accessService.closeAsSystem(request.companyId(), id),
-                accessService.today()));
+        return OperatorScope.call(() -> accessService.toResponse(accessService.closeAsSystem(request.companyId(), id)));
     }
 }

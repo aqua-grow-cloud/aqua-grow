@@ -10,6 +10,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.context.annotation.Import;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
@@ -22,6 +23,7 @@ import java.time.LocalDate;
 import java.time.ZoneId;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -50,6 +52,7 @@ class AccessApiTest {
     @AfterEach
     void clear() {
         jdbc.update("delete from warehouse.idempotency_keys");
+        jdbc.update("delete from warehouse.feed_access_changes");
         jdbc.update("delete from warehouse.feed_access");
         jdbc.update("delete from warehouse.companies");
     }
@@ -94,6 +97,150 @@ class AccessApiTest {
 
     private int count() {
         return jdbc.queryForObject("select count(*) from warehouse.feed_access", Integer.class);
+    }
+
+    /** What the farm reads about its only access. */
+    private ResultActions mine() throws Exception {
+        return mvc.perform(get("/api/access-requests/mine").with(user("c1", "c1"))).andExpect(status().isOk());
+    }
+
+    private void endOn(String accessId, LocalDate lastDay) {
+        jdbc.update("update warehouse.feed_access set valid_to = ? where id = ?", lastDay, accessId);
+    }
+
+    private void insertWaitingChange(String id, String accessId) {
+        jdbc.update("insert into warehouse.feed_access_changes (id, version, tenant_id, account_id, access_id, "
+                + "asked_feed_types, asked_max_kg_per_day, asked_valid_to, status, created_at) "
+                + "values (?, 0, 'c1', 'c1', ?, '{Grower 3mm}', 110, ?, 'PENDING', now())", id, accessId,
+                today.plusDays(60));
+    }
+
+    @Test
+    void anApprovedAccessSaysHowLongItCanBeUsedAndChanged() throws Exception {
+        approve(asked(user("c1", "c1"), "batch-1")).andExpect(status().isOk());
+
+        mine().andExpect(jsonPath("$[0].lateEntryUntil").value(today.plusDays(13).toString()))
+                .andExpect(jsonPath("$[0].drawable").value(true))
+                .andExpect(jsonPath("$[0].changeable").value(true))
+                .andExpect(jsonPath("$[0].latestChange").isEmpty());
+    }
+
+    @Test
+    void aPendingRequestIsNeitherDrawableNorChangeable() throws Exception {
+        asked(user("c1", "c1"), "batch-1");
+
+        mine().andExpect(jsonPath("$[0].lateEntryUntil").isEmpty())
+                .andExpect(jsonPath("$[0].drawable").value(false))
+                .andExpect(jsonPath("$[0].changeable").value(false));
+    }
+
+    @Test
+    void anEndedAccessStaysDrawableDuringLateEntry() throws Exception {
+        String id = asked(user("c1", "c1"), "batch-1");
+        approve(id).andExpect(status().isOk());
+
+        endOn(id, today.minusDays(1));
+        mine().andExpect(jsonPath("$[0].expired").value(true))
+                .andExpect(jsonPath("$[0].drawable").value(true))
+                .andExpect(jsonPath("$[0].changeable").value(true));
+
+        endOn(id, today.minusDays(4));
+        mine().andExpect(jsonPath("$[0].expired").value(true))
+                .andExpect(jsonPath("$[0].drawable").value(false))
+                .andExpect(jsonPath("$[0].changeable").value(false));
+    }
+
+    @Test
+    void aWaitingChangeKeepsAnEndedAccessChangeable() throws Exception {
+        String id = asked(user("c1", "c1"), "batch-1");
+        approve(id).andExpect(status().isOk());
+        insertWaitingChange("change-1", id);
+        endOn(id, today.minusDays(10));
+
+        mine().andExpect(jsonPath("$[0].drawable").value(false))
+                .andExpect(jsonPath("$[0].changeable").value(true))
+                .andExpect(jsonPath("$[0].latestChange.status").value("PENDING"))
+                .andExpect(jsonPath("$[0].latestChange.askedMaxKgPerDay").value(110))
+                .andExpect(jsonPath("$[0].latestChange.currentMaxKgPerDay").value(100));
+    }
+
+    @Test
+    void anAnswerStoredBeforeTheUpgradeIsStillReplayed() throws Exception {
+        String id = asked(user("c1", "c1"), "batch-1");
+        assertThat(jdbc.update("update warehouse.idempotency_keys set response = (response::jsonb - 'drawable' "
+                + "- 'changeable' - 'lateEntryUntil' - 'latestChange')::text")).isOne();
+
+        ask(user("c1", "c1"), "batch-1-key", body("batch-1")).andExpect(status().isOk())
+                .andExpect(jsonPath("$.id").value(id));
+    }
+
+    @Test
+    void onlyOneChangeMayWaitPerAccess() throws Exception {
+        String id = asked(user("c1", "c1"), "batch-1");
+        insertWaitingChange("change-1", id);
+
+        assertThatThrownBy(() -> insertWaitingChange("change-2", id)).isInstanceOf(DuplicateKeyException.class);
+    }
+
+    private ResultActions askChange(RequestPostProcessor login, String key, String accessId) throws Exception {
+        MockHttpServletRequestBuilder request = post("/api/access-requests/" + accessId + "/changes").with(login)
+                .contentType(MediaType.APPLICATION_JSON).content("""
+                        {"feedTypes":["Grower 3mm"],"maxKgPerDay":150,"validTo":"%s"}"""
+                        .formatted(today.plusDays(60)));
+        return mvc.perform(key == null ? request : request.header("Idempotency-Key", key));
+    }
+
+    private ResultActions decide(RequestPostProcessor login, String changeId, String decision) throws Exception {
+        return mvc.perform(post("/api/operator/access-changes/" + changeId + "/" + decision).with(login)
+                .contentType(MediaType.APPLICATION_JSON).content("""
+                        {"feedTypes":["Grower 3mm"],"maxKgPerDay":140,"validTo":"%s"}"""
+                        .formatted(today.plusDays(50))));
+    }
+
+    @Test
+    void aChangeIsAskedOnceShownToBothSidesAndApproved() throws Exception {
+        String id = asked(user("c1", "c1"), "batch-1");
+        approve(id).andExpect(status().isOk());
+        askChange(user("c1", "c1"), null, id).andExpect(status().isBadRequest());
+        String change = JsonPath.read(askChange(user("c1", "c1"), "c-1", id).andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("PENDING"))
+                .andReturn().getResponse().getContentAsString(), "$.id");
+        askChange(user("c1", "c1"), "c-1", id).andExpect(status().isOk()).andExpect(jsonPath("$.id").value(change));
+        askChange(user("c1-north", "c1"), "c-1", id).andExpect(status().isUnprocessableContent());
+
+        mine().andExpect(jsonPath("$[0].latestChange.id").value(change));
+        mvc.perform(get("/api/operator/access-changes").param("status", "PENDING").with(operator()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(1))
+                .andExpect(jsonPath("$[0].companyName").value("Blue Farm"))
+                .andExpect(jsonPath("$[0].batchName").value("Batch 1"))
+                .andExpect(jsonPath("$[0].pondNames[0]").value("Pond A"))
+                .andExpect(jsonPath("$[0].currentMaxKgPerDay").value(100))
+                .andExpect(jsonPath("$[0].askedMaxKgPerDay").value(150));
+
+        decide(operator(), change, "approve").andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("APPROVED"))
+                .andExpect(jsonPath("$.currentMaxKgPerDay").value(100))
+                .andExpect(jsonPath("$.grantedMaxKgPerDay").value(140));
+        mine().andExpect(jsonPath("$[0].maxKgPerDay").value(140))
+                .andExpect(jsonPath("$[0].validTo").value(today.plusDays(50).toString()));
+        decide(operator(), change, "decline").andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message").value("This change is no longer waiting: it was approved"));
+    }
+
+    @Test
+    void onlyTheFarmAsksForAChangeAndOnlyTheOperatorDecides() throws Exception {
+        String id = asked(user("c1", "c1"), "batch-1");
+        approve(id).andExpect(status().isOk());
+
+        askChange(operator(), "c-1", id).andExpect(status().isForbidden());
+        String change = JsonPath.read(askChange(user("c1", "c1"), "c-1", id).andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString(), "$.id");
+        mvc.perform(get("/api/operator/access-changes").with(user("c1", "c1"))).andExpect(status().isForbidden());
+        decide(user("c1", "c1"), change, "approve").andExpect(status().isForbidden());
+        decide(user("c1", "c1"), change, "decline").andExpect(status().isForbidden());
+        decide(operator(), change, "decline").andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("DECLINED"));
     }
 
     @Test

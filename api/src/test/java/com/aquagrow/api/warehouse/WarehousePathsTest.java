@@ -36,6 +36,7 @@ import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.when;
@@ -98,7 +99,10 @@ class WarehousePathsTest {
         when(warehouse.requestAccess(anyString(), anyString())).thenAnswer(call -> observe(new WarehouseApi.Access(
                 "a1", TENANT, null, TENANT, batchId, "Batch 7", List.of("North"), List.of("Grower"),
                 new BigDecimal("100"), LocalDate.of(2026, 12, 20), LocalDate.of(2027, 3, 1), List.of(), null, null,
-                null, "PENDING", false, false, Instant.now(), null)));
+                null, "PENDING", false, false, Instant.now(), null, null, null, null, null)));
+        when(warehouse.changeAccess(anyString(), anyString(), any())).thenAnswer(call -> observe(
+                new WarehouseApi.AccessChange("c1", "a1", List.of("Grower"), new BigDecimal("280"),
+                        LocalDate.of(2027, 3, 31), "PENDING", Instant.now(), null)));
         when(pondService.getAllPonds()).thenAnswer(call -> observe(List.of()));
     }
 
@@ -120,6 +124,22 @@ class WarehousePathsTest {
                 .andExpect(status().isOk());
 
         assertThat(connectionsDuringCalls).isNotEmpty().containsOnly(0);
+        assertThat(sessionDuringCalls).containsOnly(false);
+    }
+
+    @Test
+    void changingAccessHoldsNoConnectionWhileTheWarehouseIsAsked() throws Exception {
+        askingForFeedHoldsNoConnectionWhileTheWarehouseIsAsked();
+        connectionsDuringCalls.clear();
+        sessionDuringCalls.clear();
+
+        mockMvc.perform(signedIn(post("/api/feed-access/a1/changes"))
+                        .header("Idempotency-Key", "k-2")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"feedTypes\":[\"Grower\"],\"maxKgPerDay\":280,\"validTo\":\"2027-03-31\"}"))
+                .andExpect(status().isOk());
+
+        assertThat(connectionsDuringCalls).hasSize(1).containsOnly(0);
         assertThat(sessionDuringCalls).containsOnly(false);
     }
 
