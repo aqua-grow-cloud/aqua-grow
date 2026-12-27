@@ -39,6 +39,7 @@ class ExpenseReportServiceTest {
 
     @BeforeEach
     void start() {
+        jdbc.update("delete from finance.payments");
         jdbc.update("delete from finance.expenses");
         clock.set(Instant.parse("2026-12-27T06:00:00Z"));
         signIn("t1");

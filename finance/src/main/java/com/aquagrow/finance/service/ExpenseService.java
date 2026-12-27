@@ -1,12 +1,17 @@
 package com.aquagrow.finance.service;
 
 import com.aquagrow.finance.exception.BusinessException;
+import com.aquagrow.finance.exception.NotFoundException;
 import com.aquagrow.finance.model.Expense;
 import com.aquagrow.finance.model.ExpenseSource;
 import com.aquagrow.finance.model.ExpenseType;
+import com.aquagrow.finance.model.Payment;
+import com.aquagrow.finance.model.PaymentMethod;
 import com.aquagrow.finance.repository.ExpenseRepository;
+import com.aquagrow.finance.repository.PaymentRepository;
 import com.aquagrow.finance.security.Caller;
 import com.aquagrow.finance.security.CallerContext;
+import jakarta.persistence.EntityManager;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -15,7 +20,10 @@ import java.math.BigDecimal;
 import java.time.Clock;
 import java.time.LocalDate;
 
-/** Every write to the farm's expenses. */
+/**
+ * Every write to the farm's expenses and their payments. A change to an existing expense holds its row, so what is due
+ * cannot be paid twice. Nothing is deleted: a mistake is reversed, and stays in the history.
+ */
 @Service
 @RequiredArgsConstructor
 @Transactional
@@ -25,11 +33,18 @@ public class ExpenseService {
 
     private static final int MAX_DESCRIPTION = 2000;
 
+    private static final int MAX_REASON = 500;
+
     private final ExpenseRepository expenses;
+    private final PaymentRepository payments;
+    private final EntityManager entityManager;
     private final Clock clock;
 
     public record NewExpense(LocalDate date, ExpenseType type, String detail, BigDecimal amount, String description,
                              String payee, String batchId, String batchName) {
+    }
+
+    public record NewPayment(LocalDate date, PaymentMethod method, BigDecimal amount) {
     }
 
     /** Records an expense a person typed in. */
@@ -47,6 +62,188 @@ public class ExpenseService {
      */
     public Expense post(NewExpense e, ExpenseSource source, String sourceId, BigDecimal recovered) {
         return expenses.save(build(e, source, sourceId, recovered));
+    }
+
+    /** Records money handed over. It cannot be more than is due. */
+    public Payment pay(String expenseId, NewPayment p) {
+        BigDecimal amount = Money.positive(p.amount());
+        if (p.date() == null) {
+            throw new BusinessException("A date is needed");
+        }
+        requireNotAfterToday(p.date());
+        if (p.method() == null) {
+            throw new BusinessException("A payment method is needed");
+        }
+        Expense expense = lockLive(expenseId);
+        BigDecimal due = expense.getAmount().subtract(settled(expense));
+        if (amount.compareTo(due) > 0) {
+            throw new BusinessException(due.signum() > 0
+                    ? "Only ₹" + due.toPlainString() + " is due" : "Nothing is due for this expense");
+        }
+        Caller caller = CallerContext.require();
+        return payments.save(Payment.builder()
+                .tenantId(caller.tenantId())
+                .expenseId(expense.getId())
+                .date(p.date())
+                .method(p.method())
+                .amount(amount)
+                .createdAt(clock.instant())
+                .createdBy(caller.userName())
+                .build());
+    }
+
+    /** Takes a payment back, on its original date. */
+    public Payment reversePayment(String paymentId, String reason) {
+        String why = requireReason(reason);
+        Payment payment = payments.findById(paymentId).orElseThrow(NotFoundException::new);
+        String expenseId = payment.getExpenseId();
+        lock(expenseId);
+        entityManager.refresh(payment);
+        if (!payment.getExpenseId().equals(expenseId)) {
+            throw new BusinessException("This expense was just corrected. Refresh and try again.");
+        }
+        if (payment.getReversalOf() != null || payment.getReversedById() != null) {
+            throw new BusinessException("This payment was already reversed");
+        }
+        Caller caller = CallerContext.require();
+        Payment reversal = payments.save(Payment.builder()
+                .tenantId(caller.tenantId())
+                .expenseId(expenseId)
+                .date(payment.getDate())
+                .method(payment.getMethod())
+                .amount(payment.getAmount().negate())
+                .reversalOf(payment.getId())
+                .reason(why)
+                .createdAt(clock.instant())
+                .createdBy(caller.userName())
+                .build());
+        payment.setReversedById(reversal.getId());
+        return reversal;
+    }
+
+    /** Reverses an expense a person entered or imported, and records what it should have been. */
+    public Expense correct(String expenseId, NewExpense replacement, String reason) {
+        ExpenseSource source = requireMadeByHand(expenseId);
+        // Copied and imported expenses may be negative
+        if (source == ExpenseSource.ENTERED) {
+            Money.positive(replacement.amount());
+        }
+        requireNotAfterToday(replacement.date());
+        return replace(expenseId, replacement, reason);
+    }
+
+    /** Reverses an expense a person entered or imported. Its payments must be reversed first. */
+    public void cancel(String expenseId, String reason) {
+        requireMadeByHand(expenseId);
+        withdraw(expenseId, reason);
+    }
+
+    /**
+     * Corrects an expense of any source, for the lease, pay and bill services. Its payments and recovered advance
+     * move to the replacement.
+     */
+    public Expense replace(String expenseId, NewExpense replacement, String reason) {
+        String why = requireReason(reason);
+        Expense original = lockLive(expenseId);
+        Expense corrected = build(replacement, original.getSource(), original.getSourceId(),
+                original.getRecoveredAmount());
+        BigDecimal settled = settled(original);
+        if (!Money.isPartOf(settled, corrected.getAmount())) {
+            throw new BusinessException("₹" + settled.toPlainString()
+                    + " is already settled. Reverse a payment before correcting the amount below that.");
+        }
+        corrected.setReplacesId(original.getId());
+        corrected.setReason(why);
+        reverse(original, why);
+        expenses.save(corrected);
+        payments.findByExpenseIdOrderByCreatedAtAscIdAsc(original.getId())
+                .forEach(payment -> payment.setExpenseId(corrected.getId()));
+        return corrected;
+    }
+
+    /** Cancels an expense of any source, for the lease, pay and bill services. */
+    public void withdraw(String expenseId, String reason) {
+        String why = requireReason(reason);
+        Expense original = lockLive(expenseId);
+        if (payments.paidFor(original.getId()).signum() != 0) {
+            throw new BusinessException("Reverse the payments of this expense before cancelling it");
+        }
+        reverse(original, why);
+    }
+
+    /** Settles the type of a copied expense. It was never right or wrong, so nothing is reversed. */
+    public Expense review(String expenseId, ExpenseType type, String detail) {
+        Expense expense = lockLive(expenseId);
+        if (!expense.isNeedsReview()) {
+            throw new BusinessException("This expense is not waiting for review");
+        }
+        if (type == null) {
+            throw new BusinessException("A type is needed");
+        }
+        expense.setType(type);
+        expense.setDetail(text(detail, MAX_TEXT, "detail"));
+        expense.setNeedsReview(false);
+        return expense;
+    }
+
+    /** Adds the expense again with its amounts negated, on its own date. */
+    private void reverse(Expense original, String reason) {
+        Caller caller = CallerContext.require();
+        Expense reversal = expenses.save(Expense.builder()
+                .tenantId(caller.tenantId())
+                .date(original.getDate())
+                .type(original.getType())
+                .detail(original.getDetail())
+                .amount(original.getAmount().negate())
+                .description(original.getDescription())
+                .payee(original.getPayee())
+                .batchId(original.getBatchId())
+                .batchName(original.getBatchName())
+                .source(original.getSource())
+                .sourceId(original.getSourceId())
+                .recoveredAmount(original.getRecoveredAmount().negate())
+                .reversalOf(original.getId())
+                .reason(reason)
+                .createdAt(clock.instant())
+                .createdBy(caller.userName())
+                .build());
+        original.setReversedById(reversal.getId());
+    }
+
+    /** The expense as it is now, held until the transaction ends. */
+    private Expense lock(String expenseId) {
+        Expense expense = expenses.lock(expenseId).orElseThrow(NotFoundException::new);
+        // If it was already loaded in this transaction, the query returned it as it was then
+        entityManager.refresh(expense);
+        return expense;
+    }
+
+    private Expense lockLive(String expenseId) {
+        Expense expense = lock(expenseId);
+        if (!expense.isLive()) {
+            throw new BusinessException("This expense was already corrected or cancelled");
+        }
+        return expense;
+    }
+
+    private BigDecimal settled(Expense expense) {
+        return expense.getRecoveredAmount().add(payments.paidFor(expense.getId()));
+    }
+
+    private ExpenseSource requireMadeByHand(String expenseId) {
+        ExpenseSource source = expenses.findById(expenseId).orElseThrow(NotFoundException::new).getSource();
+        if (source != ExpenseSource.ENTERED && source != ExpenseSource.IMPORT) {
+            throw new BusinessException("This expense was made by a lease, a pay run or a bill. Correct it there.");
+        }
+        return source;
+    }
+
+    private static String requireReason(String reason) {
+        String text = text(reason, MAX_REASON, "reason");
+        if (text == null) {
+            throw new BusinessException("A reason is needed");
+        }
+        return text;
     }
 
     private Expense build(NewExpense e, ExpenseSource source, String sourceId, BigDecimal recovered) {

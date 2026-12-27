@@ -117,4 +117,9 @@ public class Expense implements TenantOwned {
     /** Also tells Spring Data that an expense without one is new, though its id is already assigned. */
     @Version
     private Long version;
+
+    /** Counts in the totals: neither taken back nor a reversal. */
+    public boolean isLive() {
+        return reversalOf == null && reversedById == null;
+    }
 }

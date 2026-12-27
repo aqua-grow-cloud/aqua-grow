@@ -23,6 +23,7 @@ import static com.aquagrow.finance.support.Logins.role;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -39,6 +40,7 @@ class ExpenseApiTest {
     @AfterEach
     void clear() {
         jdbc.update("delete from finance.idempotency_keys");
+        jdbc.update("delete from finance.payments");
         jdbc.update("delete from finance.expenses");
     }
 
@@ -64,6 +66,7 @@ class ExpenseApiTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.expense.amount").value(59500.5))
                 .andExpect(jsonPath("$.expense.due").value(59500.5))
+                .andExpect(jsonPath("$.expense.status").value("UNPAID"))
                 .andExpect(jsonPath("$.expense.createdBy").value("ravi"));
         mvc.perform(get("/api/expenses?from=2026-01-01&to=2026-01-31&type=FEED").with(manager("t1")))
                 .andExpect(jsonPath("$.total").value(1))
@@ -144,6 +147,91 @@ class ExpenseApiTest {
                 .andExpect(status().isBadRequest());
         mvc.perform(keyed(post("/api/expenses").with(manager("t1")), feed(LocalDate.now().plusDays(2).toString(), "1")))
                 .andExpect(status().isBadRequest());
+    }
+
+    private static String payment(String amount) {
+        return "{\"date\":\"2026-01-06\",\"method\":\"UPI\",\"amount\":%s}".formatted(amount);
+    }
+
+    private static String correction(String amount) {
+        return "{\"expense\":%s,\"reason\":\"Wrong bill\"}".formatted(feed("2026-01-05", amount));
+    }
+
+    @Test
+    void anExpenseIsPaidCorrectedAndCancelled() throws Exception {
+        String id = enter("t1", "2026-01-05", "100");
+        String paid = mvc.perform(keyed(post("/api/expenses/{id}/payments", id).with(manager("t1")), payment("60")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.expense.status").value("PART_PAID"))
+                .andExpect(jsonPath("$.payments[0].method").value("UPI"))
+                .andReturn().getResponse().getContentAsString();
+        String corrected = mvc.perform(keyed(post("/api/expenses/{id}/correct", id).with(manager("t1")),
+                        correction("90")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.expense.due").value(30))
+                .andExpect(jsonPath("$.history.length()").value(3))
+                .andExpect(jsonPath("$.history[1].reason").value("Wrong bill"))
+                .andReturn().getResponse().getContentAsString();
+        String fixed = JsonPath.read(corrected, "$.expense.id");
+        String paymentId = JsonPath.read(paid, "$.payments[0].id");
+        mvc.perform(keyed(post("/api/payments/{id}/reverse", paymentId).with(manager("t1")), "{\"reason\":\"x\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.expense.id").value(fixed))
+                .andExpect(jsonPath("$.expense.status").value("UNPAID"));
+        mvc.perform(keyed(post("/api/expenses/{id}/cancel", fixed).with(manager("t1")), "{\"reason\":\"x\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.expense.status").value("CANCELLED"));
+
+        mvc.perform(get("/api/expenses").with(manager("t1"))).andExpect(jsonPath("$.total").value(0));
+        mvc.perform(get("/api/expenses?status=CANCELLED").with(manager("t1"))).andExpect(jsonPath("$.total").value(2));
+    }
+
+    @Test
+    void aRepeatedPaymentIsMadeOnce() throws Exception {
+        String id = enter("t1", "2026-01-05", "100");
+        for (int i = 0; i < 2; i++) {
+            mvc.perform(post("/api/expenses/{id}/payments", id).with(manager("t1")).header("Idempotency-Key", "k")
+                            .contentType(MediaType.APPLICATION_JSON).content(payment("60")))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.expense.due").value(40));
+        }
+    }
+
+    @Test
+    void aCopiedExpenseIsReviewed() throws Exception {
+        String id = enter("t1", "2026-01-05", "100");
+        jdbc.update("update finance.expenses set needs_review = true, legacy_macro = 'tavudu'");
+        mvc.perform(get("/api/expenses?needsReview=true").with(manager("t1")))
+                .andExpect(jsonPath("$.items[0].legacyMacro").value("tavudu"));
+
+        mvc.perform(keyed(put("/api/expenses/{id}/review", id).with(manager("t1")), "{\"type\":\"SEED\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.expense.type").value("SEED"))
+                .andExpect(jsonPath("$.expense.needsReview").value(false));
+    }
+
+    @Test
+    void anotherTenantsExpenseCannotBeChanged() throws Exception {
+        String id = enter("t1", "2026-01-05", "100");
+        String paid = mvc.perform(keyed(post("/api/expenses/{id}/payments", id).with(manager("t1")), payment("60")))
+                .andReturn().getResponse().getContentAsString();
+        String paymentId = JsonPath.read(paid, "$.payments[0].id");
+        jdbc.update("update finance.expenses set needs_review = true");
+
+        mvc.perform(keyed(post("/api/expenses/{id}/payments", id).with(manager("t2")), payment("1")))
+                .andExpect(status().isNotFound());
+        mvc.perform(keyed(post("/api/expenses/{id}/correct", id).with(manager("t2")), correction("90")))
+                .andExpect(status().isNotFound());
+        mvc.perform(keyed(post("/api/expenses/{id}/cancel", id).with(manager("t2")), "{\"reason\":\"x\"}"))
+                .andExpect(status().isNotFound());
+        mvc.perform(keyed(put("/api/expenses/{id}/review", id).with(manager("t2")), "{\"type\":\"SEED\"}"))
+                .andExpect(status().isNotFound());
+        mvc.perform(keyed(post("/api/payments/{id}/reverse", paymentId).with(manager("t2")), "{\"reason\":\"x\"}"))
+                .andExpect(status().isNotFound());
+
+        mvc.perform(get("/api/expenses/{id}", id).with(manager("t1")))
+                .andExpect(jsonPath("$.expense.due").value(40))
+                .andExpect(jsonPath("$.payments.length()").value(1));
     }
 
     @Test
