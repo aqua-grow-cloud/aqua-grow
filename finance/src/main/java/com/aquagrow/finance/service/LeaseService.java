@@ -26,12 +26,10 @@ import org.springframework.transaction.annotation.Transactional;
 import java.math.BigDecimal;
 import java.time.Clock;
 import java.time.LocalDate;
-import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashSet;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
@@ -55,8 +53,6 @@ public class LeaseService {
     private static final int MAX_INSTALMENTS = 200;
 
     private static final BigDecimal MAX_ACRES = new BigDecimal("1000000");
-
-    private static final DateTimeFormatter DAY = DateTimeFormatter.ofPattern("d MMM uuuu", Locale.ENGLISH);
 
     private final LeaseRepository leases;
     private final LeasePondRepository leasePonds;
@@ -88,7 +84,7 @@ public class LeaseService {
      * same step, and what was paid for that is carried onto the instalments, so the lease counts once.
      */
     public LeaseResult confirm(NewLease l) {
-        String owner = required(l.owner(), "owner");
+        String owner = ExpenseService.required(l.owner(), "owner");
         requirePeriod(l.start(), l.end());
         List<PondRef> ponds = requirePonds(l.ponds());
         BigDecimal total = requireTotal(l.total(), l.instalments());
@@ -96,7 +92,7 @@ public class LeaseService {
         List<String> warnings = new ArrayList<>(overlaps(ponds, l.start(), l.end()));
         l.instalments().stream().map(NewInstalment::dueDate)
                 .filter(due -> due.isBefore(l.start()) || due.isAfter(l.end()))
-                .forEach(due -> warnings.add("The instalment due on " + day(due) + " is outside the lease's dates"));
+                .forEach(due -> warnings.add("The instalment due on " + Dates.text(due) + " is outside the lease's dates"));
 
         Caller caller = CallerContext.require();
         Lease lease = leases.save(Lease.builder()
@@ -134,8 +130,8 @@ public class LeaseService {
         ExpenseService.requireDate(end);
         Lease lease = leases.lock(leaseId).orElseThrow(NotFoundException::new);
         if (end.isBefore(lease.getStartDate()) || !end.isBefore(lease.lastDay())) {
-            throw new BusinessException("The new end must be from " + day(lease.getStartDate()) + " to before "
-                    + day(lease.lastDay()));
+            throw new BusinessException("The new end must be from " + Dates.text(lease.getStartDate()) + " to before "
+                    + Dates.text(lease.lastDay()));
         }
         LocalDate today = LocalDate.now(clock);
         LocalDate kept = end.isAfter(today) ? end : today;
@@ -148,7 +144,7 @@ public class LeaseService {
                 continue;
             }
             if (instalment.paid().signum() != 0) {
-                throw new BusinessException("The instalment due on " + day(expense.getDate())
+                throw new BusinessException("The instalment due on " + Dates.text(expense.getDate())
                         + " is partly paid. Reverse its payment first, or pay the rest.");
             }
             expenseService.withdraw(expense.getId(), why);
@@ -260,14 +256,9 @@ public class LeaseService {
                 .map(pond -> {
                     Lease other = running.get(pond.getLeaseId());
                     return pond.getPondName() + " is also leased from " + other.getOwner() + " from "
-                            + day(other.getStartDate()) + " to " + day(other.lastDay());
+                            + Dates.text(other.getStartDate()) + " to " + Dates.text(other.lastDay());
                 })
                 .toList();
-    }
-
-    /** As the pages write it: 1 Jul 2027. */
-    private static String day(LocalDate date) {
-        return DAY.format(date);
     }
 
     private static void requireDueDate(LocalDate due, LocalDate start) {
@@ -299,7 +290,7 @@ public class LeaseService {
         }
         Set<String> seen = new HashSet<>();
         return ponds.stream().map(pond -> {
-            PondRef checked = new PondRef(required(pond.id(), "pond"), required(pond.name(), "pond's name"));
+            PondRef checked = new PondRef(ExpenseService.required(pond.id(), "pond"), ExpenseService.required(pond.name(), "pond's name"));
             if (!seen.add(checked.id())) {
                 throw new BusinessException(checked.name() + " is listed twice");
             }
@@ -331,13 +322,5 @@ public class LeaseService {
                     + ", and the total is ₹" + agreed.toPlainString() + ".");
         }
         return agreed;
-    }
-
-    private static String required(String value, String what) {
-        String text = ExpenseService.text(value, ExpenseService.MAX_TEXT, what);
-        if (text == null) {
-            throw new BusinessException("The " + what + " is needed");
-        }
-        return text;
     }
 }

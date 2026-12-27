@@ -1,0 +1,75 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<databaseChangeLog
+        xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+        xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog
+        http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-latest.xsd">
+
+    <changeSet id="finance-07-service-bills" author="aquagrow">
+        <createTable schemaName="finance" tableName="service_bills">
+            <column name="id" type="varchar(255)">
+                <constraints nullable="false" primaryKey="true" primaryKeyName="pk_service_bills"/>
+            </column>
+            <column name="tenant_id" type="varchar(255)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="company_id" type="varchar(255)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="month" type="date">
+                <constraints nullable="false"/>
+            </column>
+            <column name="created_at" type="timestamp with time zone">
+                <constraints nullable="false"/>
+            </column>
+            <column name="created_by" type="varchar(255)"/>
+            <column name="version" type="bigint">
+                <constraints nullable="false"/>
+            </column>
+        </createTable>
+        <addForeignKeyConstraint baseTableSchemaName="finance" baseTableName="service_bills" baseColumnNames="company_id"
+                                 referencedTableSchemaName="finance" referencedTableName="service_companies"
+                                 referencedColumnNames="id" constraintName="fk_service_bills_company"/>
+        <createIndex schemaName="finance" tableName="service_bills" indexName="ix_service_bills_tenant_month">
+            <column name="tenant_id"/>
+            <column name="month"/>
+        </createIndex>
+        <!-- The lines of each version of a bill: a correction makes a new expense with new lines -->
+        <createTable schemaName="finance" tableName="service_bill_lines">
+            <column name="id" type="varchar(255)">
+                <constraints nullable="false" primaryKey="true" primaryKeyName="pk_service_bill_lines"/>
+            </column>
+            <column name="tenant_id" type="varchar(255)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="bill_id" type="varchar(255)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="expense_id" type="varchar(255)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="employee_id" type="varchar(255)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="amount" type="numeric(14,2)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="version" type="bigint">
+                <constraints nullable="false"/>
+            </column>
+        </createTable>
+        <addForeignKeyConstraint baseTableSchemaName="finance" baseTableName="service_bill_lines" baseColumnNames="bill_id"
+                                 referencedTableSchemaName="finance" referencedTableName="service_bills"
+                                 referencedColumnNames="id" constraintName="fk_service_bill_lines_bill"/>
+        <addForeignKeyConstraint baseTableSchemaName="finance" baseTableName="service_bill_lines" baseColumnNames="employee_id"
+                                 referencedTableSchemaName="finance" referencedTableName="employees"
+                                 referencedColumnNames="id" constraintName="fk_service_bill_lines_employee"/>
+        <addUniqueConstraint schemaName="finance" tableName="service_bill_lines" columnNames="expense_id, employee_id"
+                             constraintName="uq_service_bill_lines_expense_employee"/>
+        <rollback>
+            <dropTable schemaName="finance" tableName="service_bill_lines"/>
+            <dropTable schemaName="finance" tableName="service_bills"/>
+        </rollback>
+    </changeSet>
+
+</databaseChangeLog>
