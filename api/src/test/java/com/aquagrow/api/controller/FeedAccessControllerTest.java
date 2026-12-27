@@ -15,6 +15,7 @@ import org.springframework.security.test.context.support.WithMockUser;
 import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
@@ -115,9 +116,37 @@ class FeedAccessControllerTest {
                 .andExpect(jsonPath("$.message").value("This batch has finished"));
     }
 
+    @Test
+    @WithMockUser
+    void aChangeIsPassedOnAndReturned() throws Exception {
+        when(service.change(eq("k-1"), eq("a1"), any())).thenReturn(new WarehouseApi.AccessChange("c1", "a1",
+                List.of("Grower"), new BigDecimal("280"), LocalDate.of(2027, 3, 31), "PENDING", null, null));
+
+        mockMvc.perform(change("k-1", 280)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.id").value("c1"))
+                .andExpect(jsonPath("$.askedMaxKgPerDay").value(280));
+    }
+
+    @Test
+    @WithMockUser
+    void aChangeNeedsAKeyAndAPositiveMaximum() throws Exception {
+        mockMvc.perform(change(null, 280)).andExpect(status().isBadRequest());
+        mockMvc.perform(change("k-1", 0)).andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.fieldErrors.maxKgPerDay").exists());
+        verifyNoInteractions(service);
+    }
+
+    private static MockHttpServletRequestBuilder change(String key, int maxKg) {
+        MockHttpServletRequestBuilder request = post("/api/feed-access/a1/changes").with(csrf())
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"feedTypes\":[\"Grower\"],\"maxKgPerDay\":" + maxKg + ",\"validTo\":\"2027-03-31\"}");
+        return key == null ? request : request.header("Idempotency-Key", key);
+    }
+
     private static FeedAccessView view() {
         return new FeedAccessView("a1", "b1", "Batch 7", List.of("North"), List.of("Grower"), new BigDecimal("100"),
                 LocalDate.of(2026, 12, 20), LocalDate.of(2027, 3, 1), List.of("Grower"), new BigDecimal("80"),
-                LocalDate.of(2026, 12, 20), LocalDate.of(2027, 3, 1), "APPROVED", false, true, false, null, null);
+                LocalDate.of(2026, 12, 20), LocalDate.of(2027, 3, 1), "APPROVED", false, true, false, null, null,
+                LocalDate.of(2027, 3, 4), true, true, null);
     }
 }

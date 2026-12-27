@@ -119,6 +119,43 @@ class WarehouseClientTest {
     }
 
     @Test
+    void aChangeSendsItsKeyAndIsTriedAgainOnce() {
+        expectSignIn();
+        server.expect(requestTo(BASE + "/api/access-requests/a1/changes"))
+                .andRespond(withStatus(HttpStatus.BAD_GATEWAY));
+        server.expect(requestTo(BASE + "/api/access-requests/a1/changes"))
+                .andExpect(method(HttpMethod.POST))
+                .andExpect(header("Idempotency-Key", "k-1"))
+                .andExpect(content().json("{\"feedTypes\":[\"Grower\"],\"maxKgPerDay\":280,"
+                        + "\"validTo\":\"2027-03-31\"}"))
+                .andRespond(withSuccess("{\"id\":\"c1\",\"accessId\":\"a1\",\"companyName\":null,"
+                        + "\"askedFeedTypes\":[\"Grower\"],\"askedMaxKgPerDay\":280,"
+                        + "\"askedValidTo\":\"2027-03-31\",\"status\":\"PENDING\"}", MediaType.APPLICATION_JSON));
+
+        WarehouseApi.AccessChange change = client.changeAccess("k-1", "a1", new WarehouseApi.AccessChangeRequest(
+                List.of("Grower"), new BigDecimal("280"), LocalDate.of(2027, 3, 31)));
+
+        assertThat(change.id()).isEqualTo("c1");
+        assertThat(change.status()).isEqualTo("PENDING");
+        assertThat(change.askedValidTo()).isEqualTo(LocalDate.of(2027, 3, 31));
+        server.verify();
+    }
+
+    @Test
+    void anAccessFromAnOlderWarehouseIsRead() {
+        expectSignIn();
+        server.expect(requestTo(BASE + "/api/access-requests/mine"))
+                .andRespond(withSuccess("[" + accessJson("a1", "APPROVED") + "]", MediaType.APPLICATION_JSON));
+
+        assertThat(client.myAccesses()).singleElement().satisfies(access -> {
+            assertThat(access.lateEntryUntil()).isNull();
+            assertThat(access.drawable()).isNull();
+            assertThat(access.changeable()).isNull();
+            assertThat(access.latestChange()).isNull();
+        });
+    }
+
+    @Test
     void aRefusalBecomesABusinessExceptionWithTheWarehousesMessage() {
         expectSignIn();
         server.expect(requestTo(BASE + "/api/access-requests/a1/token"))

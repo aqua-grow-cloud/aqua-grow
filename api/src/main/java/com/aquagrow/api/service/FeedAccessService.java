@@ -1,5 +1,6 @@
 package com.aquagrow.api.service;
 
+import com.aquagrow.api.dto.FeedAccessChangeRequest;
 import com.aquagrow.api.dto.FeedAccessOverview;
 import com.aquagrow.api.dto.FeedAccessRequest;
 import com.aquagrow.api.dto.FeedAccessView;
@@ -201,6 +202,33 @@ public class FeedAccessService {
             throw refused;
         }
         return view(access, answered(link, access));
+    }
+
+    /**
+     * Asks the warehouse to extend or widen an access of the signed-in account. Nothing is stored here: a change
+     * whose answer is lost shows in the overview, and asking for the same again returns it.
+     */
+    public WarehouseApi.AccessChange change(String idempotencyKey, String accessId,
+                                            FeedAccessChangeRequest request) {
+        if (!properties.isConfigured()) {
+            throw new BusinessException("The feed warehouse is not in use");
+        }
+        WarehouseCalls.requireNoOpenSession(entityManagerFactory);
+        String tenantId = requireTenant();
+        tx.executeWithoutResult(status -> requireChangeable(tenantId, accessId));
+        return warehouse.changeAccess(idempotencyKey, accessId, new WarehouseApi.AccessChangeRequest(
+                request.feedTypes(), request.maxKgPerDay(), request.validTo()));
+    }
+
+    private void requireChangeable(String tenantId, String accessId) {
+        FeedAccessLink link = links.findByTenantIdAndAccessIdIn(tenantId, List.of(accessId)).stream().findFirst()
+                .orElseThrow(() -> new BusinessException("There is no such access request"));
+        if (link.getCloseRequestedAt() != null || link.getClosedAt() != null) {
+            throw new BusinessException("This access is closed, so it cannot be changed");
+        }
+        if (batches.findById(link.getBatchId()).filter(batch -> !isFinished(batch)).isEmpty()) {
+            throw new BusinessException("This batch has finished, so its feed access cannot be changed");
+        }
     }
 
     /**
@@ -520,6 +548,7 @@ public class FeedAccessService {
                 access.validTo(), access.status(), access.expired(),
                 link != null && link.getFeedToken() != null && link.getClosedAt() == null,
                 link != null && link.getCloseRequestedAt() != null && link.getClosedAt() == null,
-                access.createdAt(), access.decidedAt());
+                access.createdAt(), access.decidedAt(), access.lateEntryUntil(), access.drawable(),
+                access.changeable(), access.latestChange());
     }
 }
