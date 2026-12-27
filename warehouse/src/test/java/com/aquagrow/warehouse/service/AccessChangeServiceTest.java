@@ -4,6 +4,7 @@ import com.aquagrow.warehouse.dto.AccessApproval;
 import com.aquagrow.warehouse.dto.AccessChangeApproval;
 import com.aquagrow.warehouse.dto.AccessChangeRequest;
 import com.aquagrow.warehouse.dto.AccessRequest;
+import com.aquagrow.warehouse.dto.AccessResponse;
 import com.aquagrow.warehouse.dto.DrawRequest;
 import com.aquagrow.warehouse.dto.DrawResult;
 import com.aquagrow.warehouse.exception.BusinessException;
@@ -331,6 +332,44 @@ class AccessChangeServiceTest {
         assertThat(as(OPERATOR, () -> changes.findAll(AccessChangeStatus.PENDING))).isEmpty();
         assertThat(as(OPERATOR, () -> changes.findAll(null))).hasSize(3);
         assertThatThrownBy(() -> decline(waiting.getFirst())).hasMessageContaining("cancelled");
+    }
+
+    // --- With a newer request, which the farm api feeds from ---
+
+    @Test
+    void anEndedAccessWithANewerRequestIsNoLongerCurrent() {
+        newerRequestWhileLateEntryIsOpen();
+
+        AccessResponse old = as(C1, () -> accessService.toResponse(accesses.findById(access.getId()).orElseThrow()));
+
+        assertThat(old.drawable()).isFalse();
+        assertThat(old.changeable()).isFalse();
+        assertThatThrownBy(() -> ask(CURRENT, 280, TODAY.plusDays(30))).isInstanceOf(BusinessException.class)
+                .hasMessageContaining("newer request");
+    }
+
+    @Test
+    void theBatchCanAskAgainOnceItsNewerRequestIsRejected() {
+        FeedAccess newer = newerRequestWhileLateEntryIsOpen();
+        assertThatThrownBy(() -> as(C1, () -> accessService.request(later())))
+                .hasMessageContaining("already has an open request");
+
+        as(OPERATOR, () -> accessService.reject(newer.getId()));
+
+        assertThat(as(C1, () -> accessService.request(later())).getStatus()).isEqualTo(AccessStatus.PENDING);
+    }
+
+    /** As before late entry existed: a new request was taken as soon as the access had ended. */
+    private FeedAccess newerRequestWhileLateEntryIsOpen() {
+        moveTo(END.plusDays(4));
+        FeedAccess newer = as(C1, () -> accessService.request(later()));
+        moveTo(END.plusDays(1));
+        return newer;
+    }
+
+    private AccessRequest later() {
+        return new AccessRequest("batch-1", "Batch 1", List.of(), CURRENT, kg(200), END.plusDays(1),
+                TODAY.plusDays(60));
     }
 
     // --- At the same moment ---

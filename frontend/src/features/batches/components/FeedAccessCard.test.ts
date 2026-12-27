@@ -227,6 +227,16 @@ describe('FeedAccessCard', () => {
       expect(keyOf(http.post.mock.calls[1]!)).toBe(keyOf(http.post.mock.calls[0]!))
     })
 
+    it('goes by the newest access: an older one neither blocks a request nor adds notes', async () => {
+      const older = current({ changeable: false, drawable: false,
+        latestChange: change({ status: 'DECLINED', decidedAt: '2026-12-28T10:00:00Z' }) })
+      http.get.mockResolvedValue(overview({ accesses: [access({ id: 'a2', status: 'REJECTED' }), older] }))
+      const text = (await mountCard()).text()
+      expect(text).toContain('Request feed access')
+      expect(text).not.toContain('Change declined')
+      expect(text).not.toContain('Ends in')
+    })
+
     it('opens the form for the access', async () => {
       http.get.mockResolvedValue(overview({ accesses: [current()] }))
       const wrapper = await mountCard()

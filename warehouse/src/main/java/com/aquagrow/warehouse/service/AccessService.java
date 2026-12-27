@@ -41,6 +41,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.function.BinaryOperator;
 import java.util.function.Function;
 import java.util.stream.Collectors;
@@ -95,7 +96,11 @@ public class AccessService {
             if (existing.getStatus() == AccessStatus.PENDING) {
                 throw new BusinessException("This batch already has an open request for feed");
             }
-            // The api draws on the newest request, so a new one would stop feeding under the current access
+            // The api draws on the newest request, so a new one would stop feeding under the current access. An older
+            // access is not drawn on any more, so it holds nothing up.
+            if (isSuperseded(existing)) {
+                continue;
+            }
             if (lateEntry.isDrawable(existing, today) || waitingChange(existing).isPresent()) {
                 throw new BusinessException("Extend the current access instead");
             }
@@ -132,8 +137,9 @@ public class AccessService {
         Map<String, FeedAccessChange> latest = changes.findByAccessIdIn(found.stream().map(FeedAccess::getId).toList())
                 .stream().collect(Collectors.toMap(FeedAccessChange::getAccessId, Function.identity(),
                         BinaryOperator.maxBy(Comparator.comparing(FeedAccessChange::getCreatedAt))));
+        Set<String> superseded = accesses.findSuperseded(found.stream().map(FeedAccess::getId).toList());
         return found.stream().map(access -> toResponse(access, latest.get(access.getId()),
-                companyNames.get(access.getTenantId()), today)).toList();
+                companyNames.get(access.getTenantId()), superseded.contains(access.getId()), today)).toList();
     }
 
     /** One access as its farm, or the operator who decided on it, sees it. */
@@ -142,9 +148,14 @@ public class AccessService {
         return toResponses(List.of(access), Map.of()).getFirst();
     }
 
+    /** Whether the batch has a newer request, which the api draws on instead of this access. */
+    boolean isSuperseded(FeedAccess access) {
+        return !accesses.findSuperseded(List.of(access.getId())).isEmpty();
+    }
+
     private AccessResponse toResponse(FeedAccess access, FeedAccessChange latest, String companyName,
-                                      LocalDate today) {
-        boolean drawable = lateEntry.isDrawable(access, today);
+                                      boolean superseded, LocalDate today) {
+        boolean drawable = !superseded && lateEntry.isDrawable(access, today);
         // A change sent in time can still be approved after late entry, so the farm may still replace it
         boolean waiting = latest != null && latest.getStatus() == AccessChangeStatus.PENDING;
         return new AccessResponse(access.getId(), access.getTenantId(), companyName, access.getAccountId(),
@@ -154,7 +165,7 @@ public class AccessService {
                 access.getMaxKgPerDay(), access.getValidFrom(), access.getValidTo(), access.getStatus(),
                 access.isExpiredOn(today), access.getTokenIssuedAt() != null, access.getCreatedAt(),
                 access.getDecidedAt(), lateEntry.lastDay(access), drawable,
-                access.getStatus() == AccessStatus.APPROVED && (drawable || waiting),
+                access.getStatus() == AccessStatus.APPROVED && !superseded && (drawable || waiting),
                 latest == null ? null : AccessChangeResponse.of(latest, access, companyName));
     }
 

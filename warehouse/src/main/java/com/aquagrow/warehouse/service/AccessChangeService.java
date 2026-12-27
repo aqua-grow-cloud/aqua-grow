@@ -64,6 +64,9 @@ public class AccessChangeService {
             throw new BusinessException("Only an approved access can be changed; this one is "
                     + access.getStatus().name().toLowerCase(Locale.ROOT));
         }
+        if (accessService.isSuperseded(access)) {
+            throw new BusinessException("This batch has a newer request for feed, so this access cannot be changed");
+        }
         LocalDate today = accessService.today();
         Optional<FeedAccessChange> waiting = changes.findByAccessIdAndStatus(accessId, AccessChangeStatus.PENDING);
         if (waiting.isEmpty() && !lateEntry.isDrawable(access, today)) {

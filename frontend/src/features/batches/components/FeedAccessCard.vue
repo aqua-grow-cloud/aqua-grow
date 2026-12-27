@@ -38,8 +38,8 @@
             </tbody>
           </v-table>
 
-          <template v-for="access in accesses" :key="access.id">
-            <p v-for="note in notesOn(access)" :key="note" class="mb-4">{{ note }}</p>
+          <template v-if="newest">
+            <p v-for="note in notesOn(newest)" :key="note" class="mb-4">{{ note }}</p>
           </template>
 
           <v-btn v-if="toChange" color="primary" @click="openChange(toChange)">Extend or change</v-btn>
@@ -104,15 +104,19 @@ const props = defineProps<{ batchId: string; batchStatus?: string }>()
 
 const { enrolled, reachable, companyStatus, availability, accesses } = useFeedAccess(props.batchId)
 
+// The one the batch feeds from: the api lists the newest first
+const newest = computed(() => accesses.value[0])
+
 const canAsk = computed(() =>
   reachable.value && companyStatus.value !== 'SUSPENDED' && props.batchStatus !== 'Completed')
 
 // The warehouse takes one open request per batch, and none while the current access can still be extended
 const canRequest = computed(() => canAsk.value
-  && !accesses.value.some(a => a.status === 'PENDING' || (a.status === 'APPROVED' && !a.expired) || a.changeable))
+  && !accesses.value.some(a => a.status === 'PENDING')
+  && !(newest.value?.status === 'APPROVED' && (!newest.value.expired || newest.value.changeable)))
 
 /** The access to extend or change, if there is one. */
-const toChange = computed(() => canAsk.value ? accesses.value.find(a => a.changeable && !a.closing) : undefined)
+const toChange = computed(() => canAsk.value && newest.value?.changeable && !newest.value.closing ? newest.value : undefined)
 const changeDialog = ref(false)
 // Kept from opening on: when the warehouse goes away the list is empty, and the open form must stay to be sent again
 const changing = ref<FeedAccess | null>(null)
@@ -124,7 +128,7 @@ function openChange(access: FeedAccess) {
 
 /** 'Ends in 6 days' in the last week. */
 function endsSoon(access: FeedAccess): string | null {
-  if (access.status !== 'APPROVED' || access.expired || !access.validTo) return null
+  if (access.id !== newest.value?.id || access.status !== 'APPROVED' || access.expired || !access.validTo) return null
   const days = daysUntil(access.validTo)
   if (days > 7) return null
   return days <= 0 ? 'Ends today' : `Ends in ${days} ${days === 1 ? 'day' : 'days'}`
