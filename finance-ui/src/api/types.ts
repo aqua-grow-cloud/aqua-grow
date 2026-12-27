@@ -236,3 +236,153 @@ export interface InstalmentCorrectionRequest {
   instalment: InstalmentRequest
   reason: string
 }
+
+/** One way of paying a worker, from a month on. */
+export interface Arrangement {
+  /** 'YYYY-MM' */
+  fromMonth: string
+  /** Null for a worker paid directly */
+  companyId: string | null
+  companyName: string | null
+}
+
+export interface Employee {
+  id: string
+  name: string
+  role: string | null
+  monthlySalary: number
+  joinedOn: string | null
+  /** The last day of work, if it is known */
+  leftOn: string | null
+  whatsappNumber: string | null
+  /** What the worker still owes the farm */
+  advanceBalance: number
+  /** The earliest first; paid directly before the first one */
+  arrangements: Arrangement[]
+  version: number
+}
+
+export interface EmployeeRequest {
+  name: string
+  role: string | null
+  monthlySalary: number
+  joinedOn: string | null
+  leftOn: string | null
+  whatsappNumber: string | null
+  /** For a new worker: the company they are paid through, or null */
+  companyId: string | null
+  /** For a change: the version that was looked at */
+  version: number | null
+}
+
+export interface ArrangementRequest {
+  fromMonth: string
+  companyId: string | null
+}
+
+export interface WriteOffRequest {
+  amount: number
+  reason: string
+}
+
+export const ADVANCE_KINDS = { GIVEN: 'Given', RECOVERED: 'Kept back from pay', WRITTEN_OFF: 'Written off' } as const
+
+export interface Advance {
+  id: string
+  kind: keyof typeof ADVANCE_KINDS
+  /** Less than zero when it lowers what the worker owes */
+  amount: number
+  date: string
+  method: PaymentMethod | null
+  /** Given before finance kept the records */
+  preSwitchover: boolean
+  reason: string | null
+  takenBack: boolean
+  /** Whether it takes another entry back */
+  reversal: boolean
+  createdAt: string
+  createdBy: string | null
+}
+
+/** One worker in one month. */
+export interface PayMonthLine {
+  employeeId: string
+  name: string
+  role: string | null
+  monthlySalary: number
+  advanceBalance: number
+  /** Null for a worker paid directly */
+  companyId: string | null
+  companyName: string | null
+  /** Whether a pay slip or a bill already pays for the month */
+  covered: boolean
+}
+
+export interface Payslip {
+  id: string
+  employeeId: string
+  employeeName: string
+  month: string
+  base: number
+  bonus: number
+  recovered: number
+  /** What it cost and what is paid; cancelled with the slip */
+  expense: Expense
+}
+
+export interface PayRunRequest {
+  month: string
+  lines: { employeeId: string; base: number; bonus: number; recover: number }[]
+  batchId: string | null
+  batchName: string | null
+  /** Null while the pay is still owed */
+  paid: { date: string; method: PaymentMethod } | null
+}
+
+export interface ServiceCompany {
+  id: string
+  name: string
+  phone: string | null
+}
+
+export interface ServiceCompanyRequest {
+  name: string
+  phone: string | null
+}
+
+export interface ServiceBill {
+  id: string
+  companyId: string
+  companyName: string
+  month: string
+  lines: { employeeId: string; employeeName: string; amount: number }[]
+  /** What the bill costs beyond its workers */
+  fee: number
+  /** What it costs in all and what is paid; cancelled with the bill */
+  expense: Expense
+}
+
+export interface ServiceBillRequest {
+  companyId: string
+  month: string
+  lines: { employeeId: string; amount: number }[]
+  fee: number | null
+  batchId: string | null
+  batchName: string | null
+  /** What was paid at once, or null */
+  paid: PaymentRequest | null
+}
+
+export interface BillCorrectionRequest {
+  /** The bill's expense as it was shown, so that a correction made meanwhile is not undone */
+  expenseId: string
+  bill: ServiceBillRequest
+  reason: string
+}
+
+/** Something the farm still has to do. */
+export type Todo =
+  /** With the names of the ponds that are not rented for longer */
+  | { kind: 'LEASE_ENDING'; leaseId: string; ponds: string[]; endsOn: string }
+  | { kind: 'BILL_MISSING'; companyId: string; companyName: string; month: string }
+  | { kind: 'PAY_NOT_CONFIRMED'; month: string; workers: number }

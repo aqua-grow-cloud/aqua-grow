@@ -90,6 +90,8 @@ export async function routerAt(path: string) {
     routes: [
       { path: '/expenses/:form(new)?', component: { template: '<div />' } },
       { path: '/leases/new', component: { template: '<div />' } },
+      { path: '/pay/employees/:id', component: { template: '<div />' } },
+      { path: '/service-companies/bills/:id/correct', component: { template: '<div />' } },
       { path: '/leases/:id', component: { template: '<div />' } },
       { path: '/:path(.*)*', component: { template: '<div />' } },
     ],

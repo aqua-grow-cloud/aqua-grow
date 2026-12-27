@@ -87,6 +87,15 @@ export function amountError(text: string, mayBeNegative = false): string | null 
   return amount <= 0 && !mayBeNegative ? 'The amount must be more than zero' : null
 }
 
+/** The same for an amount that may be zero. */
+export function notNegativeError(text: string): string | null {
+  const amount = parseRupees(text)
+  if (amount === null) {
+    return amountError(text)
+  }
+  return amount < 0 ? 'The amount cannot be less than zero' : null
+}
+
 export function isComplete(form: ExpenseForm, mayBeNegative = false): boolean {
   return form.date !== '' && form.type !== null && form.amount.trim() !== ''
     && amountError(form.amount, mayBeNegative) === null

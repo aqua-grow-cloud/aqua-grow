@@ -117,7 +117,8 @@ const allScreens = [
 const screens = computed(() => allScreens.filter((screen) => !screen.mainAccountOnly || !isBranch(keycloak.tokenParsed)))
 
 /** Whether this address belongs to a screen the user does not have. */
-const hidden = computed(() => allScreens.some((screen) => screen.to === route.path && !screens.value.includes(screen)))
+const hidden = computed(() => allScreens.some((screen) => !screens.value.includes(screen)
+  && (screen.to === route.path || route.path.startsWith(`${screen.to}/`))))
 
 watch(hidden, (isHidden) => {
   if (mayUse.value && isHidden) {
