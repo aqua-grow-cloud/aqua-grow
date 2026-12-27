@@ -98,7 +98,7 @@ class ApiHttp {
     private ToolUserException toException(ClientHttpResponse response, boolean write) throws IOException {
         HttpStatusCode status = response.getStatusCode();
         if (status.value() == 401 || status.value() == 403) {
-            return new ToolUserException("The Aqua Grow API did not accept your credentials for this action.");
+            return new ApiDeniedException("The Aqua Grow API did not accept your credentials for this action.");
         }
         if (status.value() == 404) {
             return new ApiNotFoundException("The requested record was not found.");

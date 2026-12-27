@@ -1,6 +1,7 @@
 package com.aquagrow.mcp.service;
 
 import com.aquagrow.mcp.client.FarmDataClient;
+import com.aquagrow.mcp.client.FinanceDataClient;
 import com.aquagrow.mcp.model.Employee;
 import com.aquagrow.mcp.model.Expenditure;
 import com.aquagrow.mcp.model.SalaryPayment;
@@ -24,6 +25,7 @@ import java.util.List;
 public class HRFinanceMcpService {
 
     private final FarmDataClient farmData;
+    private final FinanceDataClient finance;
     private final ResolverService resolver;
 
     // ---- Employees and salaries: main farm account only ----
@@ -32,21 +34,23 @@ public class HRFinanceMcpService {
           description = "List all employees with role, salary, advance taken and status. Main farm account only.")
     public List<Employee> listEmployees() {
         RootTenantOnly.require();
-        return farmData.employees();
+        return employees();
     }
 
     @Tool(name = "list_active_employees",
           description = "List the active employees. Main farm account only.")
     public List<Employee> listActiveEmployees() {
         RootTenantOnly.require();
-        return farmData.employees().stream().filter(e -> "Active".equalsIgnoreCase(e.getStatus())).toList();
+        return employees().stream().filter(e -> "Active".equalsIgnoreCase(e.getStatus())).toList();
     }
 
     @Tool(name = "list_salary_payments",
-          description = "List all salary payments (month, base salary, advance deduction, bonus, net amount). Main farm account only.")
+          description = "List all salary payments (month, base salary, advance deduction, bonus, net amount). If a record has a "
+                  + "status, it says whether the pay has been handed over; paidThrough names a service company whose "
+                  + "bill pays the worker. Main farm account only.")
     public List<SalaryPayment> listSalaryPayments() {
         RootTenantOnly.require();
-        return farmData.salaryPayments();
+        return finance.isOn() ? finance.salaryPayments() : farmData.salaryPayments();
     }
 
     @Tool(name = "list_salary_payments_by_employee",
@@ -54,38 +58,42 @@ public class HRFinanceMcpService {
     public List<SalaryPayment> listSalaryPaymentsByEmployee(
             @ToolParam(description = "The employee id (from list_employees)") String employeeId) {
         RootTenantOnly.require();
+        if (finance.isOn()) {
+            return finance.salaryPayments().stream().filter(p -> employeeId.equals(p.getEmployeeId())).toList();
+        }
         return farmData.salaryPaymentsByEmployee(employeeId);
     }
 
     // ---- Expenditures ----
 
     @Tool(name = "list_expenditures",
-          description = "List all expenditures (date, category, macro investment, amount, description).")
+          description = "List all expenditures (date, category, macro investment where recorded, amount, description).")
     public List<Expenditure> listExpenditures() {
-        return farmData.expenditures();
+        return finance.isOn() ? finance.expenditures() : farmData.expenditures();
     }
 
     @Tool(name = "list_expenditures_by_batch",
           description = "List the expenditures tagged to one batch.")
     public List<Expenditure> listExpendituresByBatch(
             @ToolParam(description = "Batch id, batch name, or pond name (e.g. 'Pond 3')") String batchId) {
-        return farmData.expendituresByBatch(resolver.resolveAnyBatch(batchId).id());
+        return expendituresOf(resolver.resolveAnyBatch(batchId).id());
     }
 
     @Tool(name = "get_total_expenditure_by_batch",
-          description = "Total expenditure tagged to one batch, leaving out Salary entries (salaries are a farm-wide cost, "
-                  + "not a batch cost). For the full picture use get_batch_financials.")
+          description = "Total expenditure tagged to one batch. The notes say if Salary entries were left out. "
+                  + "For the full picture use get_batch_financials.")
     public BatchTotal getTotalExpenditureByBatch(
             @ToolParam(description = "Batch id, batch name, or pond name (e.g. 'Pond 3')") String batchId) {
         var batch = resolver.resolveAnyBatch(batchId);
-        List<Expenditure> all = farmData.expendituresByBatch(batch.id());
+        List<Expenditure> all = expendituresOf(batch.id());
 
         double total = 0;
         double salaryAmount = 0;
         int salaryRows = 0;
         int missingAmount = 0;
         for (Expenditure e : all) {
-            boolean salary = e.getCategory() != null && "salary".equalsIgnoreCase(e.getCategory().trim());
+            // Finance tags pay to a batch on purpose; the farm app does not
+            boolean salary = !finance.isOn() && e.getCategory() != null && "salary".equalsIgnoreCase(e.getCategory().trim());
             if (salary) {
                 salaryRows++;
                 salaryAmount += e.getAmount() == null ? 0 : e.getAmount();
@@ -105,6 +113,14 @@ public class HRFinanceMcpService {
             notes.add(missingAmount + " expenditure(s) have no amount and were ignored.");
         }
         return new BatchTotal(batch.id(), batch.name(), total, all.size(), notes);
+    }
+
+    private List<Employee> employees() {
+        return finance.isOn() ? finance.employees() : farmData.employees();
+    }
+
+    private List<Expenditure> expendituresOf(String batchId) {
+        return finance.isOn() ? finance.expendituresByBatch(batchId) : farmData.expendituresByBatch(batchId);
     }
 
     private static String plain(double v) {

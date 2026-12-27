@@ -31,6 +31,11 @@ aquagrow:
       base-url: ${AQUAGROW_API_URL:http://aqua-grow-api.aqua-grow.svc.cluster.local}
       connect-timeout: PT3S
       read-timeout: PT15S
+    finance:
+      # finance service, read with the caller's own bearer token. Empty: expenses and pay are read from aqua-grow-api
+      base-url: ${FINANCE_URL:}
+      connect-timeout: PT3S
+      read-timeout: PT15S
     # How long a write preview stays confirmable
     preview-ttl: PT10M
     # Farm conventions served to the model (resource aquagrow://conventions, prompt farm_conventions)

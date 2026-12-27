@@ -1,6 +1,7 @@
 package com.aquagrow.mcp.service;
 
 import com.aquagrow.mcp.client.FarmDataClient;
+import com.aquagrow.mcp.client.FinanceDataClient;
 import com.aquagrow.mcp.client.ToolUserException;
 import com.aquagrow.mcp.finance.FinanceReports.BatchFinancials;
 import com.aquagrow.mcp.finance.FinanceReports.FarmPnl;
@@ -43,6 +44,7 @@ class FinanceMcpServiceTest {
 
     @Mock ResolverService resolver;
     @Mock FarmDataClient farmData;
+    @Mock FinanceDataClient finance;   // off
     @Mock FarmConventions conventions;
 
     private FinanceMcpService service;
@@ -50,7 +52,7 @@ class FinanceMcpServiceTest {
     @BeforeEach
     void setUp() {
         Clock clock = Clock.fixed(Instant.parse("2026-10-13T10:00:00Z"), ZoneOffset.UTC);
-        service = new FinanceMcpService(resolver, farmData, conventions, clock);
+        service = new FinanceMcpService(resolver, farmData, finance, conventions, clock);
         TenantContext.setTenantId(TENANT);
         lenient().when(conventions.currency()).thenReturn("INR");
     }
