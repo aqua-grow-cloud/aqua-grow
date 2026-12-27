@@ -15,7 +15,7 @@ shift
 # What goes into a service's image
 paths_for() {
   case "$1" in
-    frontend|warehouse-ui) echo "$1" ;;
+    frontend|warehouse-ui|finance-ui) echo "$1" ;;
     *) echo "$1 build-logic gradle gradlew build.gradle settings.gradle gradle.properties docker" ;;
   esac
 }

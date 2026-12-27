@@ -1,6 +1,6 @@
 # AGENTS.md - Aqua Grow monorepo
 
-Multi-tenant aquaculture SaaS. One repo, four deployables. Deployment config lives in a
+Multi-tenant aquaculture SaaS. One repo, eight deployables. Deployment config lives in a
 separate repo (`aqua-grow-cloud/aqua-grow-config`) and is **not** touched from here.
 
 | Dir | What | Stack |
@@ -9,6 +9,9 @@ separate repo (`aqua-grow-cloud/aqua-grow-config`) and is **not** touched from h
 | `mcp/` | MCP server for AI tools | Spring Boot 4.2, Spring AI 2.1 |
 | `resource-monitor/` | Kubernetes pod metrics | Spring Boot 4.2, fabric8 |
 | `frontend/` | Web UI (plain npm, NOT a Gradle project) | Vue 3, TypeScript, Vite, Vuetify, Pinia, TanStack Query |
+| `warehouse/`, `warehouse-ui/` | Feed warehouse service and its web UI | as `api/`, as `frontend/` |
+| `finance/` | Finance service: expenses, leases, pay (schema `finance` in `api`'s database) | Spring Boot 4.2, Java 21, PostgreSQL, Liquibase |
+| `finance-ui/` | Finance web UI (plain npm) | Vue 3, TypeScript, Vite, Vuetify, TanStack Query |
 | `build-logic/`, `gradle/` | Shared Gradle convention plugin and version catalog | |
 | `docker/`, `scripts/` | Shared Dockerfile and helper scripts | |
 

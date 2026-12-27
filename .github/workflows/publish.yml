@@ -3,7 +3,7 @@
 # one carries its changes. Only a run whose commit is still the head of main opens the bump PR and the release, so an
 # older or re-run one cannot take a deploy back.
 # Run it by hand to publish the current main. Tick "all" to rebuild unchanged services too: needed after changing a
-# build argument here or a repository variable such as WAREHOUSE_PUBLIC_URL, and to pick up base image fixes.
+# build argument here or a repository variable such as FINANCE_APP_URL, and to pick up base image fixes.
 name: Publish
 
 on:
@@ -46,16 +46,20 @@ jobs:
           path: config
       - id: tag
         run: echo "tag=$(date -u +%Y%m%d)-${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
-      # The warehouse UI bakes the warehouse's address in at build time. Until the repository variable
-      # WAREHOUSE_PUBLIC_URL holds it, the UI is not published: an image without it would call localhost.
+      # The warehouse and finance UIs bake their service's address in at build time. Until the repository variable
+      # WAREHOUSE_PUBLIC_URL or FINANCE_PUBLIC_URL holds it, that UI is not published: it would call localhost.
       - id: services
         env:
           WAREHOUSE_PUBLIC_URL: ${{ vars.WAREHOUSE_PUBLIC_URL }}
+          FINANCE_PUBLIC_URL: ${{ vars.FINANCE_PUBLIC_URL }}
           ALL: ${{ inputs.all }}
         run: |
-          services='["api","mcp","resource-monitor","frontend","warehouse"]'
+          services='["api","mcp","resource-monitor","frontend","warehouse","finance"]'
           if [ -n "$WAREHOUSE_PUBLIC_URL" ]; then
             services="$(jq -c '. + ["warehouse-ui"]' <<<"$services")"
+          fi
+          if [ -n "$FINANCE_PUBLIC_URL" ]; then
+            services="$(jq -c '. + ["finance-ui"]' <<<"$services")"
           fi
           if [ "$ALL" != true ]; then
             names=()
@@ -80,7 +84,7 @@ jobs:
       IMAGE: ghcr.io/aqua-grow-cloud/aqua-grow-${{ matrix.service }}
       TAG: ${{ needs.prepare.outputs.tag }}
       # The web apps are built by their own Dockerfile; the rest are Spring Boot jars in docker/jvm.Dockerfile
-      WEB: ${{ matrix.service == 'frontend' || matrix.service == 'warehouse-ui' }}
+      WEB: ${{ contains(fromJSON('["frontend","warehouse-ui","finance-ui"]'), matrix.service) }}
     steps:
       - uses: actions/checkout@v4
       - uses: docker/setup-buildx-action@v3
@@ -107,7 +111,7 @@ jobs:
         with:
           context: ${{ matrix.service }}/build/libs
           file: docker/jvm.Dockerfile
-          build-args: PORT=${{ matrix.service == 'api' && '8080' || matrix.service == 'mcp' && '8090' || matrix.service == 'warehouse' && '8092' || '8091' }}
+          build-args: PORT=${{ matrix.service == 'api' && '8080' || matrix.service == 'mcp' && '8090' || matrix.service == 'warehouse' && '8092' || matrix.service == 'finance' && '8093' || matrix.service == 'resource-monitor' && '8091' }}
           push: true
           platforms: linux/amd64
           tags: ${{ env.IMAGE }}:${{ env.TAG }}
@@ -119,7 +123,14 @@ jobs:
         uses: docker/build-push-action@v6
         with:
           context: ${{ matrix.service }}
-          build-args: ${{ matrix.service == 'warehouse-ui' && format('VITE_WAREHOUSE_URL={0}', vars.WAREHOUSE_PUBLIC_URL) || '' }}
+          # Each Dockerfile takes the addresses its app needs; the others are ignored. The farm app (frontend) reads
+          # money from finance as soon as it is built with FINANCE_APP_URL, so that variable is set only for the
+          # switchover: see docs/superpowers/plans/finance-rollout.md.
+          build-args: |
+            VITE_WAREHOUSE_URL=${{ vars.WAREHOUSE_PUBLIC_URL }}
+            VITE_FINANCE_URL=${{ vars.FINANCE_PUBLIC_URL }}
+            VITE_FINANCE_APP_URL=${{ vars.FINANCE_APP_URL }}
+            VITE_FARM_API_URL=https://api.aqua-grow.cloud
           push: true
           platforms: linux/amd64
           tags: ${{ env.IMAGE }}:${{ env.TAG }}
