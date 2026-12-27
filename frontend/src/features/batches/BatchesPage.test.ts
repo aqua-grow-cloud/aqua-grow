@@ -64,4 +64,11 @@ describe('Logging the seed that was added', () => {
     expect(url.searchParams.get('batchId')).toBe('b2')
     expect(url.searchParams.get('batchName')).toBe('New batch')
   })
+
+  it('calls a batch without a name by its stocking date', async () => {
+    switchFinanceOn()
+    http.mockImplementation(answers({ ...farm, '/api/batches': [{ id: 'b1', stockingDate: '2026-12-01' }] }))
+    await addSeed()
+    expect(new URL(openWindow.mock.calls[0]![0] as string).searchParams.get('batchName')).toBe('2026-12-01')
+  })
 })

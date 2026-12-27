@@ -263,7 +263,7 @@ class MoneyFromFinanceTest {
 
         assertThat(people.listEmployees()).hasSize(6).first().isEqualTo(Employee.builder().id("e1").name("Ravi")
                 .role("Feeder").salary(15000.0).advanceTaken(2000.0).status("Active").build());
-        assertThat(people.listActiveEmployees()).extracting(Employee::getName).doesNotContain("Left");
+        assertThat(people.listActiveEmployees()).extracting(Employee::getName).doesNotContain("Left", "New");
         assertThat(people.listSalaryPayments()).containsExactly(
                 SalaryPayment.builder().id("p1").employeeId("e1").date(LocalDate.of(2026, 12, 4)).baseSalary(15000.0)
                         .bonus(500.0).advanceDeduction(1000.0).netAmount(14500.0).month("2026-12").status("UNPAID").build(),
@@ -272,6 +272,43 @@ class MoneyFromFinanceTest {
                 SalaryPayment.builder().id("bill-1").employeeId("e2").date(LocalDate.of(2026, 12, 31)).baseSalary(12000.0)
                         .netAmount(12000.0).month("2026-12").status("UNPAID").paidThrough("Sai Services").build());
         assertThat(people.listSalaryPaymentsByEmployee("e2")).extracting(SalaryPayment::getId).containsExactly("bill-1");
+    }
+
+    @Test
+    void aCopiedPaymentThatDoesNotCoverItsMonth_isListedAsUncertain_andDoesNotCountAsPaid() {
+        answer("/api/employees", "[" + worker("e1", "Ravi", null, null, "0.00") + "]");
+        answer("/api/payslips", "[" + slip("p1", "e1", "2026-11", false, "null") + "]");
+        answer("/api/service-bills", "[]");
+        answer("/api/expenses/entries", "[]");
+        answer("/api/leases", "[]");
+
+        assertThat(people.listSalaryPayments()).singleElement()
+                .extracting(SalaryPayment::getId, SalaryPayment::getStatus).containsExactly("p1", "CANCELLED_OR_EXTRA");
+        assertThat(money.getOutstandingPayables("2026-11").salaries().notYetPaid()).extracting("name").containsExactly("Ravi");
+    }
+
+    @Test
+    void advancesOwed_doNotDependOnTheMonthAskedAbout() {
+        answer("/api/employees", "[" + worker("e1", "Late", "2026-12-02", null, "10000.00") + "]");
+        answer("/api/payslips", "[]");
+        answer("/api/service-bills", "[]");
+        answer("/api/expenses/entries", "[]");
+        answer("/api/leases", "[]");
+
+        Payables p = money.getOutstandingPayables("2026-11");
+
+        assertThat(p.salaries().notYetPaid()).isEmpty();
+        assertThat(p.salaries().totalAdvanceOutstanding()).isEqualTo(10000.0);
+    }
+
+    @Test
+    void unpaidCredits_lowerTheTotalDue_asInFinance() {
+        TenantContext.setParentTenantId("root");
+        answer("/api/expenses/entries", "[" + POWER + ","
+                + expense("x8", "2026-12-06", "FEED", "-1000.00", "0.00", "UNPAID", null) + "]");
+        answer("/api/leases", "[]");
+
+        assertThat(money.getOutstandingPayables(null).unpaidExpenses().totalDue()).isEqualTo(4000.0);
     }
 
     // ---- finance down ----

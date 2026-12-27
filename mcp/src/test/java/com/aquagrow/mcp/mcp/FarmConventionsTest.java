@@ -41,6 +41,12 @@ class FarmConventionsTest {
     }
 
     @Test
+    void salariesInABatch_areLeftToTheToolsNotes_asItDependsOnWhoKeepsTheExpenses() {
+        assertThat(conventions(40.0, "INR").text()).doesNotContain("never allocated to a batch")
+                .contains("count one towards a batch only if the tool already did");
+    }
+
+    @Test
     void textIncludesTodayInTheFarmTimezone() {
         // 10:00 UTC on the 13th is 15:30 on the 13th in Kolkata
         assertThat(conventions(40.0, "INR").text()).contains("2026-10-13").contains("Asia/Kolkata");

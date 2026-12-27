@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { focusManager } from '@tanstack/vue-query'
 import { defineComponent } from 'vue'
 import { answers, entry, FINANCE, mountMoney, signInAs, summary, switchFinanceOn } from '@/test/financeOn'
 import { useFarmExpenses } from './useFarmExpenses'
@@ -65,5 +66,27 @@ describe('useFarmExpenses', () => {
     signInAs('Operator')
     await read()
     expect(http).not.toHaveBeenCalled()
+  })
+
+  it.each([['/entries', '/summary'], ['/summary', '/entries']])('is unavailable when only %s fails', async (failing, working) => {
+    switchFinanceOn()
+    http.mockImplementation(answers({ [failing]: new Error('down'), [working]: working === '/summary' ? summary : [entry()] }))
+    expect((await read()).unavailable.value).toBe(true)
+  })
+
+  it('gives up on a service that hangs', async () => {
+    switchFinanceOn()
+    http.mockImplementation(answers({ '/entries': [], '/summary': summary }))
+    await read()
+    expect(http.mock.calls.every(([request]) => request.timeout === 15000)).toBe(true)
+  })
+
+  it('is still loading while a retry waits for the tab to be looked at', async () => {
+    switchFinanceOn()
+    http.mockRejectedValue(new Error('Network Error'))
+    focusManager.setFocused(false)
+    const { isLoading, unavailable } = await read()
+    focusManager.setFocused(undefined)
+    expect([isLoading.value, unavailable.value]).toEqual([true, false])
   })
 })

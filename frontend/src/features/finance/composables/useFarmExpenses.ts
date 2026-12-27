@@ -22,20 +22,23 @@ export function useFarmExpenses(): FarmExpenses {
 
 function fromFinance(): FarmExpenses {
   const store = useAquaStore();
+  const enabled = computed(() => store.isManager && mayUseFinance());
   const shared = {
-    enabled: computed(() => store.isManager && mayUseFinance()),
+    enabled,
     retry: 1,
     // Without a connection, fail and say so instead of waiting
     networkMode: 'always' as const,
   };
   const entries = useQuery({ queryKey: ['finance', 'entries'], queryFn: financeClient.entries, ...shared });
   const summary = useQuery({ queryKey: ['finance', 'summary'], queryFn: financeClient.summary, ...shared });
+  const unavailable = computed(() => entries.isError.value || summary.isError.value);
 
   return {
     expenses: computed(() => entries.data.value ?? []),
     summary: computed(() => summary.data.value ?? null),
-    unavailable: computed(() => entries.isError.value || summary.isError.value),
-    isLoading: computed(() => entries.isLoading.value || summary.isLoading.value),
+    unavailable,
+    // Not the queries' own isLoading, which is false while a retry waits for the tab to be looked at
+    isLoading: computed(() => enabled.value && !unavailable.value && (!entries.data.value || !summary.data.value)),
     retry: async () => { await Promise.all([entries.refetch(), summary.refetch()]); },
   };
 }

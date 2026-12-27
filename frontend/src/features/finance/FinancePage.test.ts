@@ -89,4 +89,17 @@ describe('Finances page', () => {
     expect(page.text()).toContain('Only Managers and Admins')
     expect(http.mock.calls.filter(([request]) => request.url.includes('/api/expenses'))).toEqual([])
   })
+
+  it('starts with the newest expense', async () => {
+    switchFinanceOn()
+    http.mockImplementation(answers({ ...finance, '/entries': [entry({ detail: 'Old', date: '2026-01-01' }), entry({ id: 'x2', detail: 'New' })] }))
+    const table = (await open()).find('[data-test="expenses"]').text()
+    expect(table.indexOf('New')).toBeLessThan(table.indexOf('Old'))
+  })
+
+  it('does not claim there are no records when finance fails', async () => {
+    switchFinanceOn()
+    http.mockImplementation(answers({ '/entries': new Error('down'), '/summary': new Error('down') }))
+    expect((await open()).text()).not.toContain('No financial records')
+  })
 })

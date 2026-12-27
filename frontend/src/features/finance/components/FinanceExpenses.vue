@@ -86,7 +86,8 @@ const filters = reactive<Record<'batchId' | 'category' | 'subType' | 'from' | 't
   batchId: null, category: null, subType: null, from: null, to: null,
 });
 
-const shown = computed(() => expenses.value.filter((expense) =>
+// The newest first; finance gives the oldest first
+const shown = computed(() => [...expenses.value].reverse().filter((expense) =>
   (!filters.batchId || expense.batchId === filters.batchId)
   && (!filters.category || expense.category === filters.category)
   && (!filters.subType || expense.subType === filters.subType)

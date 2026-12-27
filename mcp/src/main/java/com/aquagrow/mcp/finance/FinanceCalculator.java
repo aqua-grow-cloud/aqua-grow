@@ -32,6 +32,8 @@ import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
 
+import static com.aquagrow.mcp.client.FinanceRecords.CANCELLED_OR_EXTRA;
+
 /**
  * Financial formulas, kept free of Spring and I/O so each one can be tested on plain data.
  *
@@ -365,6 +367,18 @@ public final class FinanceCalculator {
     public static Payables payables(LocalDate today, YearMonth month, List<FeedOrder> orders,
                                     Map<String, String> supplierNames, List<Employee> employees,
                                     List<SalaryPayment> payments, boolean includeSalaries, String currency) {
+        List<Employee> active = employees.stream().filter(e -> "Active".equalsIgnoreCase(e.getStatus())).toList();
+        return payables(today, month, orders, supplierNames, active, active, payments, includeSalaries, currency);
+    }
+
+    /**
+     * @param workers   who should be paid for the month
+     * @param borrowers who may still owe an advance, whenever they worked
+     */
+    public static Payables payables(LocalDate today, YearMonth month, List<FeedOrder> orders,
+                                    Map<String, String> supplierNames, List<Employee> workers,
+                                    List<Employee> borrowers, List<SalaryPayment> payments,
+                                    boolean includeSalaries, String currency) {
         List<String> notes = new ArrayList<>();
 
         List<UnpaidFeedOrder> unpaid = orders.stream()
@@ -387,17 +401,16 @@ public final class FinanceCalculator {
         if (includeSalaries) {
             Set<String> paidEmployees = new HashSet<>();
             for (SalaryPayment p : payments) {
-                if (month.equals(paymentMonth(p))) {
+                if (month.equals(paymentMonth(p)) && !CANCELLED_OR_EXTRA.equals(p.getStatus())) {
                     paidEmployees.add(p.getEmployeeId());
                 }
             }
-            List<EmployeeDue> notPaid = employees.stream()
-                    .filter(e -> "Active".equalsIgnoreCase(e.getStatus()))
+            List<EmployeeDue> notPaid = workers.stream()
                     .filter(e -> !paidEmployees.contains(e.getId()))
                     .map(e -> new EmployeeDue(e.getId(), e.getName(), e.getRole(), r2(nz(e.getSalary()))))
                     .toList();
-            List<AdvanceBalance> advances = employees.stream()
-                    .filter(e -> "Active".equalsIgnoreCase(e.getStatus()) && nz(e.getAdvanceTaken()) > 0)
+            List<AdvanceBalance> advances = borrowers.stream()
+                    .filter(e -> nz(e.getAdvanceTaken()) > 0)
                     .map(e -> new AdvanceBalance(e.getId(), e.getName(), r2(e.getAdvanceTaken())))
                     .toList();
             salaries = new SalariesDue(month.toString(), notPaid,
@@ -417,7 +430,7 @@ public final class FinanceCalculator {
     /** Adds what finance knows in rupees: expenses not fully paid, and lease instalments that fall due later. */
     public static Payables withAmounts(Payables owed, List<Expense> expenses, List<Lease> leases) {
         List<UnpaidExpense> unpaid = expenses.stream()
-                .filter(e -> e.due() > 0)
+                .filter(e -> e.due() != 0)   // an unpaid credit lowers what is owed, as in finance
                 .sorted(Comparator.comparing(Expense::date))
                 .map(e -> new UnpaidExpense(e.id(), e.date().toString(), e.typeLabel(), e.detail(), e.payee(),
                         e.description(), r2(e.amount()), r2(e.due())))

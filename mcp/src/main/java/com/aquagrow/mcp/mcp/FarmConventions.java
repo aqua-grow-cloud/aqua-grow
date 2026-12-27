@@ -78,7 +78,7 @@ public class FarmConventions {
                 - Do not invent numbers for analysis: quote what the tools return, with their units and date ranges, and mention any data-quality notes.
 
                 ## Money and analysis
-                - Harvest revenue is NET of commission. Salaries are a farm-wide fixed cost and are never allocated to a batch.
+                - Harvest revenue is NET of commission. Salaries are a farm-wide cost: count one towards a batch only if the tool already did, as its notes say, and never add or subtract it yourself.
                 - A batch is "provisional" until all its fish are harvested: do not present its profit as final.
                 - Feed orders have no price recorded, so unpaid orders are shown by quantity only. Say so rather than estimating an amount.
                 - Tool results carry notes about data quality (missing data, double-counting guards). Pass the relevant ones on to the user.

@@ -420,7 +420,7 @@ async function handleBatchFormSave(batchData: Partial<ApiBatch>) {
     const seed = batchData.fishSeeds?.[0] as any;
     if (seed?.unitPrice > 0) {
         pendingExpenditure.value = buildSeedExpenditure(seed, newBatch?.id);
-        pendingBatchName.value = newBatch?.name ?? batchData.name;
+        pendingBatchName.value = newBatch?.name || batchData.name || batchData.stockingDate;
         seedSnackbar.value = true;
     }
 }
@@ -431,7 +431,8 @@ async function handleAddSeed(payload: { batchId: string; seed: ApiFishSeed }) {
     const seed = payload.seed as any;
     if (seed.unitPrice > 0) {
         pendingExpenditure.value = buildSeedExpenditure(seed, payload.batchId);
-        pendingBatchName.value = batches.value?.find((batch) => batch.id === payload.batchId)?.name;
+        const batch = batches.value?.find(({id}) => id === payload.batchId);
+        pendingBatchName.value = batch?.name || batch?.stockingDate;
         seedSnackbar.value = true;
     }
 }

@@ -46,7 +46,8 @@ public class HRFinanceMcpService {
 
     @Tool(name = "list_salary_payments",
           description = "List all salary payments (month, base salary, advance deduction, bonus, net amount). If a record has a "
-                  + "status, it says whether the pay has been handed over; paidThrough names a service company whose "
+                  + "status, it says whether the pay has been handed over; "
+                  + "CANCELLED_OR_EXTRA is an old record that was cancelled or is a second payment for the month. paidThrough names a service company whose "
                   + "bill pays the worker. Main farm account only.")
     public List<SalaryPayment> listSalaryPayments() {
         RootTenantOnly.require();

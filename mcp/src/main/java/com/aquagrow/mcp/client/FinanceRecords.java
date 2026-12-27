@@ -20,6 +20,9 @@ public final class FinanceRecords {
             Map.entry("TRANSPORT", "Transport"), Map.entry("EMPLOYEE_ADVANCE", "Employee advance"),
             Map.entry("OTHER", "Other"));
 
+    /** Of a copied pay slip that does not cover its month; finance does not say which of the two it is. */
+    public static final String CANCELLED_OR_EXTRA = "CANCELLED_OR_EXTRA";
+
     private FinanceRecords() {
     }
 
@@ -59,11 +62,12 @@ public final class FinanceRecords {
                          LocalDate leftOn, String whatsappNumber, double advanceBalance) {
 
         boolean worksOn(LocalDate day) {
-            return leftOn == null || !leftOn.isBefore(day);
+            return (joinedOn == null || !joinedOn.isAfter(day)) && (leftOn == null || !leftOn.isBefore(day));
         }
 
         boolean worksIn(YearMonth month) {
-            return worksOn(month.atDay(1)) && (joinedOn == null || !joinedOn.isAfter(month.atEndOfMonth()));
+            return (joinedOn == null || !joinedOn.isAfter(month.atEndOfMonth()))
+                    && (leftOn == null || !leftOn.isBefore(month.atDay(1)));
         }
     }
 
@@ -74,6 +78,18 @@ public final class FinanceRecords {
     @JsonIgnoreProperties(ignoreUnknown = true)
     record Payslip(String id, String employeeId, YearMonth month, double base, double bonus, double recovered,
                    boolean coversMonth, Expense expense) {
+
+        /** A copied slip has no expense to say it was cancelled: it may also be a second payment for its month. */
+        boolean cancelledForSure() {
+            return !coversMonth && expense != null;
+        }
+
+        String status() {
+            if (expense != null) {
+                return expense.status();
+            }
+            return coversMonth ? null : CANCELLED_OR_EXTRA;
+        }
     }
 
     @JsonIgnoreProperties(ignoreUnknown = true)

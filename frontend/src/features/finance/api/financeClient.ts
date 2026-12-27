@@ -74,7 +74,9 @@ export function mayUseFinance(): boolean {
 }
 
 // In the background: the pages say themselves when finance does not answer.
-const get = <T>(path: string) => customInstance<T>({ url: `${financeUrl()}${path}`, method: 'get', background: true });
+const get = <T>(path: string) => customInstance<T>({
+  url: `${financeUrl()}${path}`, method: 'get', background: true, timeout: 15000,
+});
 
 export const financeClient = {
   /** Every expense up to today, without what was corrected or cancelled, in the shape the pages know. */

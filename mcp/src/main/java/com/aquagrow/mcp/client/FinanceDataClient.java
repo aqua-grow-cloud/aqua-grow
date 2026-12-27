@@ -80,10 +80,10 @@ public class FinanceDataClient {
         return workers().stream().filter(w -> w.worksIn(month)).map(w -> toEmployee(w, true)).toList();
     }
 
-    /** Pay slips, and what service companies bill for each worker. Cancelled ones are left out. */
+    /** Pay slips, and what service companies bill for each worker. Cancelled ones are left out, if that is certain. */
     public List<SalaryPayment> salaryPayments() {
         Stream<SalaryPayment> slips = list(Payslip.class, "/api/payslips").stream()
-                .filter(Payslip::coversMonth)
+                .filter(p -> !p.cancelledForSure())
                 .map(FinanceDataClient::toSalaryPayment);
         Stream<SalaryPayment> billed = list(Bill.class, "/api/service-bills").stream()
                 .filter(b -> !b.expense().cancelled())
@@ -125,8 +125,7 @@ public class FinanceDataClient {
         return SalaryPayment.builder().id(p.id()).employeeId(p.employeeId()).month(p.month().toString())
                 .baseSalary(p.base()).bonus(p.bonus()).advanceDeduction(p.recovered())
                 .netAmount(p.base() + p.bonus() - p.recovered())
-                .date(expense == null ? null : expense.date()).status(expense == null ? null : expense.status())
-                .build();
+                .date(expense == null ? null : expense.date()).status(p.status()).build();
     }
 
     private static Stream<SalaryPayment> toSalaryPayments(Bill b) {

@@ -16,7 +16,7 @@ public class SalaryPayment {
     private Double netAmount;
     private String month;
     private String tenantId;
-    /** From finance: UNPAID, PART_PAID or PAID; absent for pay the farm app recorded. */
+    /** From finance: UNPAID, PART_PAID or PAID, or CANCELLED_OR_EXTRA for an old one that may not count; absent for pay the farm app recorded. */
     @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
     private String status;
     /** From finance: the service company whose bill pays the worker; absent for a worker paid directly. */

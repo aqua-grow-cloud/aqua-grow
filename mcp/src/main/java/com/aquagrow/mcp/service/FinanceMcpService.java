@@ -107,6 +107,7 @@ public class FinanceMcpService {
             Payables owed = FinanceCalculator.payables(LocalDate.now(clock), salaryMonth,
                     farmData.feedOrders(), supplierNames,
                     salaries ? finance.employeesIn(salaryMonth) : List.of(),
+                    salaries ? finance.employees() : List.of(),
                     salaries ? finance.salaryPayments() : List.of(),
                     salaries, conventions.currency());
             return FinanceCalculator.withAmounts(owed, finance.expenses(), finance.leases());

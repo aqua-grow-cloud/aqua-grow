@@ -166,7 +166,7 @@ public class AquaGrowPromptProvider {
                     5. Call get_outstanding_payables() to see what is still owed and whether anything is overdue.
                     6. Rank the opportunities by rupee impact. For each give: what to change, the evidence (numbers from the tools), the estimated saving and how that estimate was worked out, and what could go wrong.
 
-                    Keep these in mind: salaries are a cost of a batch only where the notes say they are tagged to it; batches that are not fully harvested are provisional, so do not compare their profit with completed batches; feed orders have no price recorded. Label every saving as an estimate. Use only numbers returned by the tools, with their units, and pass on the notes the tools return. If the data cannot support a recommendation, say so instead of guessing.
+                    Keep these in mind: salaries are a farm-wide cost, so count one towards a batch only if the tool's figures already include it; batches that are not fully harvested are provisional, so do not compare their profit with completed batches; feed orders have no price recorded. Label every saving as an estimate. Use only numbers returned by the tools, with their units, and pass on the notes the tools return. If the data cannot support a recommendation, say so instead of guessing.
                     """.formatted(period);
             }
             case "feed_optimization" -> {
