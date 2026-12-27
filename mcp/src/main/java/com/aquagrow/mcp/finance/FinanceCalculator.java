@@ -1,5 +1,9 @@
 package com.aquagrow.mcp.finance;
 
+import com.aquagrow.mcp.client.FinanceRecords.Expense;
+import com.aquagrow.mcp.client.FinanceRecords.Instalment;
+import com.aquagrow.mcp.client.FinanceRecords.Lease;
+import com.aquagrow.mcp.client.FinanceRecords.Pond;
 import com.aquagrow.mcp.finance.FinanceReports.*;
 import com.aquagrow.mcp.model.Batch;
 import com.aquagrow.mcp.model.Employee;
@@ -28,6 +32,8 @@ import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
 
+import static com.aquagrow.mcp.client.FinanceRecords.CANCELLED_OR_EXTRA;
+
 /**
  * Financial formulas, kept free of Spring and I/O so each one can be tested on plain data.
  *
@@ -37,6 +43,8 @@ import java.util.TreeMap;
  *   {@code baseSalary + bonus} in its month. Expenditures with category "Salary" are
  *   ignored in months that have salary payment records (the web app can record a paid
  *   salary in both places) and counted only in months that have none.
+ * - Once the finance service keeps the expenses, pay slips and bills are expenses there: every expense counts once,
+ *   a salary tagged to a batch is a cost of that batch, and pay slips are never added on top.
  * - Unpaid feed orders carry no price, so they can only be reported by quantity.
  * - Items are recognised on their own dates (cash style).
  */
@@ -49,6 +57,12 @@ public final class FinanceCalculator {
 
     public static BatchFinancials batchFinancials(Batch batch, List<Expenditure> batchExpenditures,
                                                   List<HarvestLog> harvests, String currency) {
+        return batchFinancials(batch, batchExpenditures, harvests, false, currency);
+    }
+
+    /** @param fromFinance the expenses are finance's, where a salary tagged to the batch is a cost of it */
+    public static BatchFinancials batchFinancials(Batch batch, List<Expenditure> batchExpenditures,
+                                                  List<HarvestLog> harvests, boolean fromFinance, String currency) {
         List<String> notes = new ArrayList<>();
 
         double net = 0, commission = 0, harvestedKg = 0, billedKg = 0;
@@ -68,7 +82,7 @@ public final class FinanceCalculator {
         double salaryTaggedAmount = 0;
         int missingAmount = 0;
         for (Expenditure e : batchExpenditures) {
-            if (isSalary(e)) {
+            if (!fromFinance && isSalary(e)) {
                 salaryTagged++;
                 salaryTaggedAmount += nz(e.getAmount());
             } else if (e.getAmount() == null) {
@@ -88,7 +102,9 @@ public final class FinanceCalculator {
         if (harvests.isEmpty()) {
             notes.add("No harvests are recorded for this batch yet, so there is no revenue.");
         }
-        notes.add("Salaries and other farm-wide costs, and expenditures not tagged to this batch, are not included.");
+        notes.add(fromFinance
+                ? "Expenses not tagged to this batch are not included. Salaries count only where they are tagged to it."
+                : "Salaries and other farm-wide costs, and expenditures not tagged to this batch, are not included.");
         if (salaryTagged > 0) {
             notes.add(salaryTagged + " expenditure(s) of category Salary totalling " + r2(salaryTaggedAmount)
                     + " are tagged to this batch but excluded: salaries are farm-wide, not batch costs.");
@@ -122,6 +138,18 @@ public final class FinanceCalculator {
     public static FarmPnl farmPnl(LocalDate from, LocalDate to, List<Expenditure> expenditures,
                                   List<HarvestLog> harvests, List<SalaryPayment> payments,
                                   boolean includeSalaries, String currency) {
+        return farmPnl(from, to, expenditures, harvests, payments, includeSalaries, false, currency);
+    }
+
+    /** From finance's expenses, which hold all pay already. They are the caller's own, so nothing is left out. */
+    public static FarmPnl farmPnlFromFinance(LocalDate from, LocalDate to, List<Expenditure> expenses,
+                                             List<HarvestLog> harvests, String currency) {
+        return farmPnl(from, to, expenses, harvests, null, true, true, currency);
+    }
+
+    private static FarmPnl farmPnl(LocalDate from, LocalDate to, List<Expenditure> expenditures,
+                                   List<HarvestLog> harvests, List<SalaryPayment> payments,
+                                   boolean includeSalaries, boolean fromFinance, String currency) {
         List<String> notes = new ArrayList<>();
         YearMonth first = YearMonth.from(from);
         YearMonth last = YearMonth.from(to);
@@ -210,7 +238,10 @@ public final class FinanceCalculator {
 
         notes.add("Revenue is net of commission. Items are counted on their own dates, so a period's profit is not the "
                 + "same as a batch's profit (a batch's costs and its harvest can fall in different months).");
-        if (includeSalaries) {
+        if (fromFinance) {
+            notes.add("Salaries are counted once, on the date of each pay expense, and shown apart from other costs even "
+                    + "when they are tagged to a batch. Workers paid through a service company are under Service company.");
+        } else if (includeSalaries) {
             notes.add("Salaries are a farm-wide cost (base salary + bonus, per salary month); they are not allocated to batches.");
             if (salaryExpenditureIgnored > 0) {
                 notes.add("Expenditures of category Salary totalling " + r2(salaryExpenditureIgnored)
@@ -232,7 +263,7 @@ public final class FinanceCalculator {
                 + "entered as an expenditure.");
 
         return new FarmPnl(from.toString(), to.toString(), currency, includeSalaries, months, total,
-                toList(categoryTotals), toList(macroTotals), notes);
+                toList(categoryTotals), fromFinance ? List.of() : toList(macroTotals), notes);
     }
 
     private static MonthPnl monthRow(String month, double net, double commission, double batchCost,
@@ -336,6 +367,18 @@ public final class FinanceCalculator {
     public static Payables payables(LocalDate today, YearMonth month, List<FeedOrder> orders,
                                     Map<String, String> supplierNames, List<Employee> employees,
                                     List<SalaryPayment> payments, boolean includeSalaries, String currency) {
+        List<Employee> active = employees.stream().filter(e -> "Active".equalsIgnoreCase(e.getStatus())).toList();
+        return payables(today, month, orders, supplierNames, active, active, payments, includeSalaries, currency);
+    }
+
+    /**
+     * @param workers   who should be paid for the month
+     * @param borrowers who may still owe an advance, whenever they worked
+     */
+    public static Payables payables(LocalDate today, YearMonth month, List<FeedOrder> orders,
+                                    Map<String, String> supplierNames, List<Employee> workers,
+                                    List<Employee> borrowers, List<SalaryPayment> payments,
+                                    boolean includeSalaries, String currency) {
         List<String> notes = new ArrayList<>();
 
         List<UnpaidFeedOrder> unpaid = orders.stream()
@@ -358,17 +401,16 @@ public final class FinanceCalculator {
         if (includeSalaries) {
             Set<String> paidEmployees = new HashSet<>();
             for (SalaryPayment p : payments) {
-                if (month.equals(paymentMonth(p))) {
+                if (month.equals(paymentMonth(p)) && !CANCELLED_OR_EXTRA.equals(p.getStatus())) {
                     paidEmployees.add(p.getEmployeeId());
                 }
             }
-            List<EmployeeDue> notPaid = employees.stream()
-                    .filter(e -> "Active".equalsIgnoreCase(e.getStatus()))
+            List<EmployeeDue> notPaid = workers.stream()
                     .filter(e -> !paidEmployees.contains(e.getId()))
                     .map(e -> new EmployeeDue(e.getId(), e.getName(), e.getRole(), r2(nz(e.getSalary()))))
                     .toList();
-            List<AdvanceBalance> advances = employees.stream()
-                    .filter(e -> "Active".equalsIgnoreCase(e.getStatus()) && nz(e.getAdvanceTaken()) > 0)
+            List<AdvanceBalance> advances = borrowers.stream()
+                    .filter(e -> nz(e.getAdvanceTaken()) > 0)
                     .map(e -> new AdvanceBalance(e.getId(), e.getName(), r2(e.getAdvanceTaken())))
                     .toList();
             salaries = new SalariesDue(month.toString(), notPaid,
@@ -382,7 +424,33 @@ public final class FinanceCalculator {
             notes.add("Salary data is only available to the main farm account, so it is not shown here.");
         }
 
-        return new Payables(today.toString(), currency, feedDue, salaries, notes);
+        return new Payables(today.toString(), currency, feedDue, salaries, null, null, notes);
+    }
+
+    /** Adds what finance knows in rupees: expenses not fully paid, and lease instalments that fall due later. */
+    public static Payables withAmounts(Payables owed, List<Expense> expenses, List<Lease> leases) {
+        List<UnpaidExpense> unpaid = expenses.stream()
+                .filter(e -> e.due() != 0)   // an unpaid credit lowers what is owed, as in finance
+                .sorted(Comparator.comparing(Expense::date))
+                .map(e -> new UnpaidExpense(e.id(), e.date().toString(), e.typeLabel(), e.detail(), e.payee(),
+                        e.description(), r2(e.amount()), r2(e.due())))
+                .toList();
+        List<UpcomingInstalment> instalments = leases.stream()
+                .flatMap(lease -> lease.instalments().stream()
+                        .filter(Instalment::upcoming)
+                        .map(i -> new UpcomingInstalment(lease.owner(), lease.ponds().stream().map(Pond::name).toList(),
+                                i.expense().date().toString(), r2(i.expense().amount()), r2(i.expense().due()))))
+                .sorted(Comparator.comparing(UpcomingInstalment::dueDate))
+                .toList();
+
+        List<String> notes = new ArrayList<>(owed.notes());
+        notes.add("Unpaid expenses are owed now and include pay and service company bills that are recorded but not paid. "
+                + "Upcoming lease instalments are not due yet, so keep them apart. A feed order may also be recorded as "
+                + "a Feed expense: do not count it twice.");
+        return new Payables(owed.asOf(), owed.currency(), owed.feedOrders(), owed.salaries(),
+                new ExpensesDue(unpaid.size(), r2(unpaid.stream().mapToDouble(UnpaidExpense::due).sum()), unpaid),
+                new LeaseDue(instalments.size(), r2(instalments.stream().mapToDouble(UpcomingInstalment::due).sum()),
+                        instalments), notes);
     }
 
     // ---------- helpers ----------

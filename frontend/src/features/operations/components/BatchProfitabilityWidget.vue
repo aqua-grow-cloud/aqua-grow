@@ -5,7 +5,9 @@
       Batch Profitability
     </v-card-title>
 
-    <div v-if="isLoading" class="d-flex justify-center py-8">
+    <ExpensesUnavailable v-if="unavailable" @retry="emit('retry')" />
+
+    <div v-else-if="isLoading" class="d-flex justify-center py-8">
       <v-progress-circular indeterminate color="green"></v-progress-circular>
     </div>
 
@@ -56,6 +58,7 @@ import {GridComponent, LegendComponent, TooltipComponent} from 'echarts/componen
 import VChart from 'vue-echarts';
 import {useBatches} from '../../batches/composables/useBatches';
 import type {Expenditure, HarvestLog} from '@/api/generated/model';
+import ExpensesUnavailable from '../../finance/components/ExpensesUnavailable.vue';
 
 use([CanvasRenderer, BarChart, GridComponent, TooltipComponent, LegendComponent]);
 
@@ -63,7 +66,9 @@ const props = defineProps<{
   expenditures: Expenditure[];
   harvestLogs: HarvestLog[];
   isLoading?: boolean;
+  unavailable?: boolean;
 }>();
+const emit = defineEmits<{ retry: [] }>();
 
 const { batches } = useBatches();
 

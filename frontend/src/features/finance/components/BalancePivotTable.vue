@@ -7,55 +7,64 @@
       </div>
     </v-card-title>
 
-    <v-table hover>
-      <thead>
-        <tr class="bg-grey-lighten-4">
-          <th class="text-subtitle-2 font-weight-bold">Batch</th>
-          <th class="text-subtitle-2 font-weight-bold text-right">Investment (Out)</th>
-          <th class="text-subtitle-2 font-weight-bold text-right">Revenue (In)</th>
-          <th class="text-subtitle-2 font-weight-bold text-right">Net Position</th>
-        </tr>
-      </thead>
-      <tbody>
-        <tr v-for="row in balanceRows" :key="row.batchId">
-          <td class="font-weight-bold text-primary">{{ row.batchName }}</td>
-          <td class="text-right text-error font-weight-medium">
-            ₹{{ row.totalOut.toLocaleString('en-IN', { minimumFractionDigits: 2 }) }}
-          </td>
-          <td class="text-right text-success font-weight-medium">
-            ₹{{ row.totalIn.toLocaleString('en-IN', { minimumFractionDigits: 2 }) }}
-          </td>
-          <td class="text-right font-weight-bold" :class="row.balance >= 0 ? 'text-success' : 'text-error'">
-            ₹{{ row.balance.toLocaleString('en-IN', { minimumFractionDigits: 2 }) }}
-          </td>
-        </tr>
-      </tbody>
-      <tfoot class="bg-slate-100 font-weight-bold">
-        <tr>
-          <td class="text-right">Grand Total:</td>
-          <td class="text-right text-error">₹{{ grandTotalOut.toLocaleString('en-IN', { minimumFractionDigits: 2 }) }}</td>
-          <td class="text-right text-success">₹{{ grandTotalIn.toLocaleString('en-IN', { minimumFractionDigits: 2 }) }}</td>
-          <td class="text-right" :class="totalBalance >= 0 ? 'text-success' : 'text-error'">
-            ₹{{ totalBalance.toLocaleString('en-IN', { minimumFractionDigits: 2 }) }}
-          </td>
-        </tr>
-      </tfoot>
-    </v-table>
+    <ExpensesUnavailable v-if="unavailable" @retry="retry" />
+    <div v-else-if="financeOn && isLoading" class="d-flex justify-center py-8">
+      <v-progress-circular indeterminate color="primary"></v-progress-circular>
+    </div>
+    <template v-else>
+      <v-table hover>
+        <thead>
+          <tr class="bg-grey-lighten-4">
+            <th class="text-subtitle-2 font-weight-bold">Batch</th>
+            <th class="text-subtitle-2 font-weight-bold text-right">Investment (Out)</th>
+            <th class="text-subtitle-2 font-weight-bold text-right">Revenue (In)</th>
+            <th class="text-subtitle-2 font-weight-bold text-right">Net Position</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr v-for="row in balanceRows" :key="row.batchId">
+            <td class="font-weight-bold text-primary">{{ row.batchName }}</td>
+            <td class="text-right text-error font-weight-medium">
+              ₹{{ row.totalOut.toLocaleString('en-IN', { minimumFractionDigits: 2 }) }}
+            </td>
+            <td class="text-right text-success font-weight-medium">
+              ₹{{ row.totalIn.toLocaleString('en-IN', { minimumFractionDigits: 2 }) }}
+            </td>
+            <td class="text-right font-weight-bold" :class="row.balance >= 0 ? 'text-success' : 'text-error'">
+              ₹{{ row.balance.toLocaleString('en-IN', { minimumFractionDigits: 2 }) }}
+            </td>
+          </tr>
+        </tbody>
+        <tfoot class="bg-slate-100 font-weight-bold">
+          <tr>
+            <td class="text-right">Grand Total:</td>
+            <td class="text-right text-error">₹{{ grandTotalOut.toLocaleString('en-IN', { minimumFractionDigits: 2 }) }}</td>
+            <td class="text-right text-success">₹{{ grandTotalIn.toLocaleString('en-IN', { minimumFractionDigits: 2 }) }}</td>
+            <td class="text-right" :class="totalBalance >= 0 ? 'text-success' : 'text-error'">
+              ₹{{ totalBalance.toLocaleString('en-IN', { minimumFractionDigits: 2 }) }}
+            </td>
+          </tr>
+        </tfoot>
+      </v-table>
 
-    <v-card-text v-if="balanceRows.length === 0" class="text-center py-12 text-grey">
-      <v-icon icon="mdi-database-off" size="48" class="mb-2 opacity-20"></v-icon>
-      <div>No financial records found to generate balance sheet.</div>
-    </v-card-text>
+      <v-card-text v-if="balanceRows.length === 0" class="text-center py-12 text-grey">
+        <v-icon icon="mdi-database-off" size="48" class="mb-2 opacity-20"></v-icon>
+        <div>No financial records found to generate balance sheet.</div>
+      </v-card-text>
+    </template>
   </v-card>
 </template>
 
 <script setup lang="ts">
 import { computed } from 'vue';
-import { useExpenditures } from '../composables/useExpenditures';
+import { isFinanceOn } from '../api/financeClient';
+import { useFarmExpenses } from '../composables/useFarmExpenses';
 import { useHarvestLogs } from '../../harvesting/composables/useHarvestLogs';
 import { useBatches } from '../../batches/composables/useBatches';
+import ExpensesUnavailable from './ExpensesUnavailable.vue';
 
-const { expenditures } = useExpenditures();
+const financeOn = isFinanceOn();
+const { expenses: expenditures, unavailable, isLoading, retry } = useFarmExpenses();
 const { harvestLogs } = useHarvestLogs();
 const { batches, getBatchById } = useBatches();
 

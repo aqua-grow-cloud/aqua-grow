@@ -1,6 +1,7 @@
 package com.aquagrow.mcp.service;
 
 import com.aquagrow.mcp.client.FarmDataClient;
+import com.aquagrow.mcp.client.FinanceDataClient;
 import com.aquagrow.mcp.client.ToolUserException;
 import com.aquagrow.mcp.model.*;
 import com.aquagrow.mcp.security.TenantContext;
@@ -26,12 +27,13 @@ import static org.mockito.Mockito.when;
 class HRFinanceMcpServiceTest {
 
     @Mock FarmDataClient farmData;
+    @Mock FinanceDataClient finance;   // off
     @Mock ResolverService resolver;
     private HRFinanceMcpService service;
 
     @BeforeEach
     void setUp() {
-        service = new HRFinanceMcpService(farmData, resolver);
+        service = new HRFinanceMcpService(farmData, finance, resolver);
         TenantContext.setTenantId("t1");
     }
 

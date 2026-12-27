@@ -16,6 +16,11 @@
       ></v-select>
     </v-card-title>
 
+    <ExpensesUnavailable v-if="unavailable" @retry="emit('retry')" />
+    <div v-else-if="isLoading" class="d-flex justify-center py-8">
+      <v-progress-circular indeterminate color="indigo"></v-progress-circular>
+    </div>
+    <template v-else>
     <!-- Summary chips -->
     <div class="px-6 pt-3 d-flex gap-3 flex-wrap">
       <v-chip color="success" size="small" variant="tonal" prepend-icon="mdi-trending-up">
@@ -35,6 +40,7 @@
     </div>
 
     <v-chart v-else :option="chartOption" autoresize style="height: 300px"></v-chart>
+    </template>
   </v-card>
 </template>
 
@@ -46,13 +52,17 @@ import {BarChart, LineChart} from 'echarts/charts';
 import {GridComponent, LegendComponent, TooltipComponent} from 'echarts/components';
 import VChart from 'vue-echarts';
 import type {Expenditure, HarvestLog} from '@/api/generated/model';
+import ExpensesUnavailable from '../../finance/components/ExpensesUnavailable.vue';
 
 use([CanvasRenderer, BarChart, LineChart, GridComponent, TooltipComponent, LegendComponent]);
 
 const props = defineProps<{
   expenditures: Expenditure[];
   harvestLogs: HarvestLog[];
+  isLoading?: boolean;
+  unavailable?: boolean;
 }>();
+const emit = defineEmits<{ retry: [] }>();
 
 const months = ref(12);
 

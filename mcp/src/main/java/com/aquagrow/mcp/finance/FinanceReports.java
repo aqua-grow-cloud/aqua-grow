@@ -1,5 +1,7 @@
 package com.aquagrow.mcp.finance;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
+
 import java.util.List;
 
 /** Result shapes of the financial tools. Money is in the farm currency, weights in kg, rates per kg. */
@@ -111,11 +113,37 @@ public final class FinanceReports {
             double totalAdvanceOutstanding) {
     }
 
+    public record UnpaidExpense(
+            String id,
+            String date,
+            String type,
+            String detail,
+            String payee,
+            String description,
+            double amount,
+            double due) {
+    }
+
+    public record ExpensesDue(int count, double totalDue, List<UnpaidExpense> expenses) {
+    }
+
+    public record UpcomingInstalment(String owner, List<String> ponds, String dueDate, double amount, double due) {
+    }
+
+    public record LeaseDue(int count, double totalDue, List<UpcomingInstalment> instalments) {
+    }
+
+    /**
+     * @param unpaidExpenses only once the finance service keeps the expenses
+     * @param upcomingLease  the same
+     */
     public record Payables(
             String asOf,
             String currency,
             FeedOrdersDue feedOrders,
             SalariesDue salaries,
+            @JsonInclude(JsonInclude.Include.NON_NULL) ExpensesDue unpaidExpenses,
+            @JsonInclude(JsonInclude.Include.NON_NULL) LeaseDue upcomingLease,
             List<String> notes) {
     }
 }

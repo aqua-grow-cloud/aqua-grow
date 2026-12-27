@@ -141,8 +141,8 @@ public class AquaGrowPromptProvider {
                     3. Water quality: call list_monitoring_logs() and look at the last 7 days. Flag readings outside safe ranges (dissolved oxygen below 5 mg/L, pH outside 7.0-8.5, temperature outside 26-32 C, ammonia above 0.02 mg/L) with dates and ponds.
                     4. Growth and feed, for each active batch: call get_feed_efficiency(batch), list_feed_logs_by_batch(batchId) and list_sample_logs_by_batch(batchId). Compare the feed used in the last 7 days with the batch's average daily feed, report the latest average weight and its date, and say whether a growth sample is overdue (none in the last 14 days).
                     5. Mortality: call list_fish_stock_events() and list any MORTALITY events in the last 7 days.
-                    6. Stock and payables: call get_low_stock_alerts() and get_outstanding_payables(). Report feed types running low and roughly how many days of feed remain at the recent daily rate. List unpaid feed orders (quantities only, because no prices are recorded) and salaries not yet paid for the current month.
-                    7. Money: call get_farm_pnl(from, to) for the current month so far and for last month. Report net revenue, total costs and profit. Say that revenue is net of commission and that salaries are only included for the main farm account.
+                    6. Stock and payables: call get_low_stock_alerts() and get_outstanding_payables(). Report feed types running low and roughly how many days of feed remain at the recent daily rate. List unpaid feed orders (quantities only, because no prices are recorded), any unpaid expenses and upcoming lease instalments with their amounts, and salaries not yet paid for the current month.
+                    7. Money: call get_farm_pnl(from, to) for the current month so far and for last month. Report net revenue, total costs and profit. Say that revenue is net of commission and, if the notes say so, that salaries are not included.
                     8. Write the review as: a three-line summary; what went well; risks and anything abnormal; and the 3 to 5 most important actions for next week, each with the evidence behind it.
 
                     Use only numbers returned by the tools, with their units and dates. Pass on the notes the tools return (missing data, provisional figures). If something could not be checked, say so instead of guessing.
@@ -166,7 +166,7 @@ public class AquaGrowPromptProvider {
                     5. Call get_outstanding_payables() to see what is still owed and whether anything is overdue.
                     6. Rank the opportunities by rupee impact. For each give: what to change, the evidence (numbers from the tools), the estimated saving and how that estimate was worked out, and what could go wrong.
 
-                    Keep these in mind: salaries are a fixed farm-wide cost and are not a batch cost; batches that are not fully harvested are provisional, so do not compare their profit with completed batches; feed orders have no price recorded. Label every saving as an estimate. Use only numbers returned by the tools, with their units, and pass on the notes the tools return. If the data cannot support a recommendation, say so instead of guessing.
+                    Keep these in mind: salaries are a farm-wide cost, so count one towards a batch only if the tool's figures already include it; batches that are not fully harvested are provisional, so do not compare their profit with completed batches; feed orders have no price recorded. Label every saving as an estimate. Use only numbers returned by the tools, with their units, and pass on the notes the tools return. If the data cannot support a recommendation, say so instead of guessing.
                     """.formatted(period);
             }
             case "feed_optimization" -> {

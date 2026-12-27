@@ -25,7 +25,7 @@
         <v-list-item v-if="store.isManager" rounded="lg" prepend-icon="mdi-fishbowl-outline" title="Batches" to="/batches" active-class="bg-primary text-white"></v-list-item>
         <v-list-item v-if="store.isOperator" rounded="lg" prepend-icon="mdi-clipboard-list-outline" title="Operations" to="/operations" active-class="bg-primary text-white"></v-list-item>
         <v-list-item v-if="store.isManager" rounded="lg" prepend-icon="mdi-scale-balance" title="Harvest" to="/harvest" active-class="bg-primary text-white"></v-list-item>
-        <v-list-item v-if="store.isManager" rounded="lg" prepend-icon="mdi-cash-multiple" title="Payroll" to="/payroll" active-class="bg-primary text-white"></v-list-item>
+        <v-list-item v-if="store.isManager" rounded="lg" prepend-icon="mdi-cash-multiple" title="Payroll" v-bind="payroll" active-class="bg-primary text-white"></v-list-item>
         <v-list-item v-if="store.isManager" rounded="lg" prepend-icon="mdi-finance" title="Finances" to="/finance" active-class="bg-primary text-white"></v-list-item>
         <div v-if="store.isAdmin" class="mt-4 mb-2 text-caption text-grey-lighten-1 px-4 font-weight-bold">SETTINGS</div>
         <v-list-item v-if="store.isAdmin" rounded="lg" prepend-icon="mdi-cog-outline" title="Users & Roles" to="/settings" active-class="bg-primary text-white"></v-list-item>
@@ -114,12 +114,14 @@
 import {inject, ref} from 'vue'
 import {useAquaStore} from './stores/useAquaStore'
 import TenantBadge from './components/TenantBadge.vue'
+import { financeAppLink, isFinanceOn } from './features/finance/api/financeClient'
 
 const store = useAquaStore()
 // import Keycloak from 'keycloak-js' // Type only
 
 const keycloak = inject('keycloak') as any
 const drawer = ref(true)
+const payroll = isFinanceOn() ? { href: financeAppLink('/pay'), target: '_blank' } : { to: '/payroll' }
 
 const logout = () => {
   // Never send the current URL back: after login it still carries the callback fragment (#state=...&iss=...),
