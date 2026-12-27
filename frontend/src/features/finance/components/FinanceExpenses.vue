@@ -41,7 +41,9 @@
         </v-col>
       </v-row>
 
-      <v-data-table :headers="headers" :items="shown" item-value="id" hover data-test="expenses">
+      <v-data-table
+        :headers="headers" :items="shown" item-value="id" hover :mobile="null" mobile-breakpoint="md" data-test="expenses"
+      >
         <template #[`item.date`]="{ item }">{{ formatDate(item.date) }}</template>
         <template #[`item.batchId`]="{ item }">{{ batchName(item.batchId) }}</template>
         <template #[`item.amount`]="{ item }">
