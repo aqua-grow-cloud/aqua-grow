@@ -1,0 +1,75 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<databaseChangeLog
+        xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+        xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog
+        http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-latest.xsd">
+
+    <changeSet id="finance-03-expenses" author="aquagrow">
+        <!-- The id is as wide as the api's, because copied expenses keep theirs -->
+        <createTable schemaName="finance" tableName="expenses">
+            <column name="id" type="varchar(255)">
+                <constraints nullable="false" primaryKey="true" primaryKeyName="pk_expenses"/>
+            </column>
+            <column name="tenant_id" type="varchar(255)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="expense_date" type="date">
+                <constraints nullable="false"/>
+            </column>
+            <column name="type" type="varchar(30)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="detail" type="varchar(255)"/>
+            <column name="amount" type="numeric(14,2)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="description" type="text"/>
+            <column name="payee" type="varchar(255)"/>
+            <column name="batch_id" type="varchar(255)"/>
+            <column name="batch_name" type="varchar(255)"/>
+            <column name="source" type="varchar(20)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="source_id" type="varchar(255)"/>
+            <column name="recovered_amount" type="numeric(14,2)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="reversal_of" type="varchar(255)"/>
+            <column name="reversed_by_id" type="varchar(255)"/>
+            <column name="replaces_id" type="varchar(255)"/>
+            <column name="reason" type="varchar(500)"/>
+            <column name="needs_review" type="boolean">
+                <constraints nullable="false"/>
+            </column>
+            <column name="legacy_macro" type="varchar(255)"/>
+            <column name="legacy_category" type="varchar(255)"/>
+            <column name="legacy_sub_type" type="varchar(255)"/>
+            <column name="created_at" type="timestamp with time zone">
+                <constraints nullable="false"/>
+            </column>
+            <column name="created_by" type="varchar(255)"/>
+            <column name="version" type="bigint">
+                <constraints nullable="false"/>
+            </column>
+        </createTable>
+        <!-- An expense is reversed once and replaced once, whatever races -->
+        <addUniqueConstraint schemaName="finance" tableName="expenses" columnNames="reversal_of"
+                             constraintName="uq_expenses_reversal_of"/>
+        <addUniqueConstraint schemaName="finance" tableName="expenses" columnNames="replaces_id"
+                             constraintName="uq_expenses_replaces_id"/>
+        <createIndex schemaName="finance" tableName="expenses" indexName="ix_expenses_tenant_date">
+            <column name="tenant_id"/>
+            <column name="expense_date"/>
+        </createIndex>
+        <createIndex schemaName="finance" tableName="expenses" indexName="ix_expenses_tenant_source">
+            <column name="tenant_id"/>
+            <column name="source"/>
+            <column name="source_id"/>
+        </createIndex>
+        <rollback>
+            <dropTable schemaName="finance" tableName="expenses"/>
+        </rollback>
+    </changeSet>
+
+</databaseChangeLog>

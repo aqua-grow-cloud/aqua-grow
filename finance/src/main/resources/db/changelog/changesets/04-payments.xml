@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<databaseChangeLog
+        xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+        xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog
+        http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-latest.xsd">
+
+    <changeSet id="finance-04-payments" author="aquagrow">
+        <createTable schemaName="finance" tableName="payments">
+            <column name="id" type="varchar(255)">
+                <constraints nullable="false" primaryKey="true" primaryKeyName="pk_payments"/>
+            </column>
+            <column name="tenant_id" type="varchar(255)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="expense_id" type="varchar(255)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="payment_date" type="date">
+                <constraints nullable="false"/>
+            </column>
+            <column name="method" type="varchar(20)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="amount" type="numeric(14,2)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="reversal_of" type="varchar(255)"/>
+            <column name="reversed_by_id" type="varchar(255)"/>
+            <column name="reason" type="varchar(500)"/>
+            <column name="created_at" type="timestamp with time zone">
+                <constraints nullable="false"/>
+            </column>
+            <column name="created_by" type="varchar(255)"/>
+            <column name="version" type="bigint">
+                <constraints nullable="false"/>
+            </column>
+        </createTable>
+        <addForeignKeyConstraint baseTableSchemaName="finance" baseTableName="payments" baseColumnNames="expense_id"
+                                 referencedTableSchemaName="finance" referencedTableName="expenses"
+                                 referencedColumnNames="id" constraintName="fk_payments_expense"/>
+        <!-- A payment is reversed once, whatever races -->
+        <addUniqueConstraint schemaName="finance" tableName="payments" columnNames="reversal_of"
+                             constraintName="uq_payments_reversal_of"/>
+        <createIndex schemaName="finance" tableName="payments" indexName="ix_payments_expense">
+            <column name="expense_id"/>
+        </createIndex>
+        <rollback>
+            <dropTable schemaName="finance" tableName="payments"/>
+        </rollback>
+    </changeSet>
+
+</databaseChangeLog>
