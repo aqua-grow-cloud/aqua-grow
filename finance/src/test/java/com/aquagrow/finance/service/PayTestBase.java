@@ -52,8 +52,9 @@ abstract class PayTestBase {
 
     @BeforeEach
     void start() {
-        for (String table : new String[] {"service_bill_lines", "service_bills", "work_coverage", "advances", "payslips", "pay_arrangements", "employees",
-                "service_companies", "payments", "expenses"}) {
+        for (String table : new String[] {"service_bill_lines", "service_bills", "work_coverage", "advances", "payslips",
+                "pay_arrangements", "employees", "service_companies", "lease_instalments", "lease_ponds", "leases",
+                "payments", "expenses"}) {
             jdbc.update("delete from finance." + table);
         }
         today("2026-12-27");

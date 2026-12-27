@@ -148,15 +148,14 @@ class PayApiTest {
         String correction = "{\"expenseId\":\"" + expense + "\",\"reason\":\"x\",\"bill\":"
                 + bill(company, meena, "20000").replaceAll(",\\s+\"paid\".*", "}") + "}";
 
-        for (RequestPostProcessor branch : new RequestPostProcessor[] {branchManager("t1", "main")}) {
-            mvc.perform(get("/api/service-bills").with(branch)).andExpect(status().isForbidden());
-            mvc.perform(keyed(post("/api/service-bills").with(branch), bill(company, meena, "1")))
-                    .andExpect(status().isForbidden());
-            mvc.perform(keyed(post("/api/service-bills/{id}/correct", id).with(branch), correction))
-                    .andExpect(status().isForbidden());
-            mvc.perform(keyed(post("/api/service-bills/{id}/cancel", id).with(branch), "{\"reason\":\"x\"}"))
-                    .andExpect(status().isForbidden());
-        }
+        RequestPostProcessor branch = branchManager("t1", "main");
+        mvc.perform(get("/api/service-bills").with(branch)).andExpect(status().isForbidden());
+        mvc.perform(keyed(post("/api/service-bills").with(branch), bill(company, meena, "1")))
+                .andExpect(status().isForbidden());
+        mvc.perform(keyed(post("/api/service-bills/{id}/correct", id).with(branch), correction))
+                .andExpect(status().isForbidden());
+        mvc.perform(keyed(post("/api/service-bills/{id}/cancel", id).with(branch), "{\"reason\":\"x\"}"))
+                .andExpect(status().isForbidden());
         mvc.perform(get("/api/service-bills").with(manager("t2"))).andExpect(jsonPath("$.length()").value(0));
         mvc.perform(keyed(post("/api/service-bills").with(manager("t2")), bill(company, meena, "1")))
                 .andExpect(status().isNotFound());
@@ -223,6 +222,19 @@ class PayApiTest {
         mvc.perform(get("/api/employees/{id}/advances", ravi).with(manager("t2"))).andExpect(status().isNotFound());
         mvc.perform(keyed(post("/api/employees").with(manager("t2")),
                 WORKER.replace("}", ",\"companyId\":\"" + company + "\"}"))).andExpect(status().isNotFound());
+    }
+
+    @Test
+    void theListOfWhatIsWaitingIsForManagersAndForTheirOwnFarm() throws Exception {
+        create("/api/employees", WORKER);
+
+        mvc.perform(get("/api/to-do").with(manager("t1"))).andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].kind").value("PAY_NOT_CONFIRMED"))
+                .andExpect(jsonPath("$[0].workers").value(1));
+        mvc.perform(get("/api/to-do").with(branchManager("t1", "main"))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(0));
+        mvc.perform(get("/api/to-do").with(manager("t2"))).andExpect(jsonPath("$.length()").value(0));
+        mvc.perform(get("/api/to-do").with(role("Operator", "t1"))).andExpect(status().isForbidden());
     }
 
     @Test
