@@ -21,6 +21,15 @@ export function formatDateTime(value: string | null | undefined): string {
   return `${date.toLocaleDateString()} ${date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`
 }
 
+/** A 'YYYY-MM-DD' date as '28 Feb 2027'. */
+export function formatDay(date: string | null): string {
+  if (!date) {
+    return '-'
+  }
+  const [year, month, day] = date.split('-').map(Number) as [number, number, number]
+  return new Date(year, month - 1, day).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })
+}
+
 /** A number typed into a field, or null when it is empty or not a number. */
 export function parseNumber(value: string | number | null | undefined): number | null {
   if (value === null || value === undefined || value === '') {

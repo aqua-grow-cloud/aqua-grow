@@ -12,7 +12,7 @@
     <v-alert v-if="loadError" type="error" variant="tonal" class="mb-4">{{ loadError }}</v-alert>
 
     <v-card variant="outlined" class="rounded-lg">
-      <v-progress-linear v-if="isLoading" indeterminate color="primary" />
+      <v-progress-linear v-if="loading" indeterminate color="primary" />
       <v-table density="comfortable">
         <thead>
           <tr>
@@ -25,9 +25,18 @@
           </tr>
         </thead>
         <tbody>
-          <tr v-if="!isLoading && rows.length === 0">
+          <tr v-if="!loading && rows.length === 0 && changes.length === 0">
             <td colspan="6" class="text-center text-grey py-6">No requests</td>
           </tr>
+          <!-- Before the new requests: these batches are already feeding -->
+          <AccessChangeRow
+            v-for="change in changes"
+            :key="change.id"
+            :change="change"
+            :busy="busy"
+            @approve="changeId = change.id"
+            @decline="decline(change)"
+          />
           <!-- Pending rows show what was asked; decided rows what was granted -->
           <tr v-for="item in rows" :key="item.id" :data-test="`row-${item.id}`">
             <td>
@@ -69,7 +78,7 @@
                 />
               </template>
               <v-btn
-                v-else-if="item.status === 'APPROVED' && !item.expired"
+                v-else-if="item.status === 'APPROVED' && (!item.expired || item.changeable)"
                 :data-test="`revoke-${item.id}`"
                 size="small"
                 color="error"
@@ -85,6 +94,15 @@
         </tbody>
       </v-table>
     </v-card>
+
+    <ApproveChangeDialog
+      v-if="selectedChange"
+      :key="selectedChange.id"
+      :change="selectedChange"
+      :busy="busy"
+      @close="changeId = null"
+      @approve="approveSelectedChange"
+    />
 
     <v-dialog v-model="approveDialog" max-width="520">
       <v-card v-if="selected">
@@ -160,11 +178,14 @@
 import { computed, ref } from 'vue'
 
 import { errorMessage } from '@/api/client'
-import { formatKg, parseNumber } from '@/api/format'
-import type { Access, AccessStatus } from '@/api/types'
+import { formatDay, formatKg, parseNumber } from '@/api/format'
+import type { Access, AccessChange, AccessChangeApproval, AccessStatus } from '@/api/types'
 import PageHeader from '@/components/PageHeader.vue'
 import { useApiAction } from '@/composables/useApiAction'
 import { approveAccess, rejectAccess, revokeAccess, useAccessList, useRefreshAccess } from './api/accessApi'
+import { approveChange, declineChange, useAccessChanges } from './api/accessChangesApi'
+import AccessChangeRow from './components/AccessChangeRow.vue'
+import ApproveChangeDialog from './components/ApproveChangeDialog.vue'
 
 const status = ref<AccessStatus | 'ALL'>('PENDING')
 const filter = computed<AccessStatus | null>(() => (status.value === 'ALL' ? null : status.value))
@@ -173,12 +194,29 @@ const { data, isLoading, error } = useAccessList(filter)
 const refresh = useRefreshAccess()
 
 const rows = computed(() => data.value ?? [])
-const loadError = computed(() => (error.value ? errorMessage(error.value) : null))
+
+// Only the Pending tab lists changes: decided ones show in the access itself
+const listsChanges = computed(() => status.value === 'PENDING')
+const { data: waiting, isLoading: changesLoading, error: changesError } = useAccessChanges(listsChanges)
+const changes = computed(() => (listsChanges.value ? waiting.value ?? [] : []))
+
+const loading = computed(() => isLoading.value || changesLoading.value)
+const loadError = computed(() => {
+  const failure = error.value ?? (listsChanges.value ? changesError.value : null)
+  return failure ? errorMessage(failure) : null
+})
 
 const approveAction = useApiAction(approveAccess, { successMessage: 'Access approved' })
 const rejectAction = useApiAction(rejectAccess, { successMessage: 'Request rejected' })
 const revokeAction = useApiAction(revokeAccess, { successMessage: 'Access revoked' })
-const busy = computed(() => approveAction.pending.value || rejectAction.pending.value || revokeAction.pending.value)
+const approveChangeAction = useApiAction(approveChange, { successMessage: 'Change approved' })
+const declineChangeAction = useApiAction(declineChange, { successMessage: 'Change declined' })
+const busy = computed(() => [approveAction, rejectAction, revokeAction, approveChangeAction, declineChangeAction]
+  .some((action) => action.pending.value))
+
+// Looked up in the list, so that the dialog closes when the change is no longer waiting
+const changeId = ref<string | null>(null)
+const selectedChange = computed(() => changes.value.find((change) => change.id === changeId.value))
 
 const approveDialog = ref(false)
 const selected = ref<Access | null>(null)
@@ -205,15 +243,6 @@ function shown(item: Access) {
   return item.maxKgPerDay === null
     ? { feedTypes: item.requestedFeedTypes, maxKgPerDay: item.expectedKgPerDay, validTo: item.requestedTo }
     : { feedTypes: item.feedTypes, maxKgPerDay: item.maxKgPerDay, validTo: item.validTo }
-}
-
-/** A 'YYYY-MM-DD' date as '28 Feb 2027'. */
-function formatDay(date: string | null): string {
-  if (!date) {
-    return '-'
-  }
-  const [year, month, day] = date.split('-').map(Number) as [number, number, number]
-  return new Date(year, month - 1, day).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })
 }
 
 function statusColor(item: Access): string {
@@ -264,6 +293,26 @@ async function reject(item: Access) {
   if (await rejectAction.execute(item.id)) {
     await refresh()
   }
+}
+
+async function approveSelectedChange(approval: AccessChangeApproval) {
+  if (changeId.value === null || approveChangeAction.pending.value) {
+    return
+  }
+  if (await approveChangeAction.execute(changeId.value, approval)) {
+    changeId.value = null
+  }
+  // After a refusal too: the farm may have replaced the change
+  await refresh()
+}
+
+async function decline(change: AccessChange) {
+  if (declineChangeAction.pending.value
+    || !confirm(`Decline the change for ${change.batchName}? Its access stays as it is.`)) {
+    return
+  }
+  await declineChangeAction.execute(change.id)
+  await refresh()
 }
 
 async function revoke(item: Access) {
