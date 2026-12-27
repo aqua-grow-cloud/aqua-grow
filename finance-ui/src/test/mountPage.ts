@@ -35,8 +35,11 @@ export function deferred<T>() {
 }
 
 /** The input of the open dialog's field with this label. */
-export function dialogInput(label: string): HTMLInputElement | HTMLTextAreaElement {
-  const field = [...document.body.querySelectorAll('.v-dialog .v-input')]
+export const dialogInput = (label: string) => inputIn('.v-dialog', label)
+
+/** The input of the field with this label, inside the element that matches. */
+export function inputIn(within: string, label: string): HTMLInputElement | HTMLTextAreaElement {
+  const field = [...document.body.querySelectorAll(`${within} .v-input`)]
     .find((element) => element.querySelector('label')?.textContent?.trim() === label)
   if (!field) {
     throw new Error(`No field labelled ${label}`)
@@ -45,8 +48,11 @@ export function dialogInput(label: string): HTMLInputElement | HTMLTextAreaEleme
 }
 
 /** Types into the open dialog's field with this label. */
-export async function typeInto(label: string, value: string) {
-  const element = dialogInput(label)
+export const typeInto = (label: string, value: string) => typeIn('.v-dialog', label, value)
+
+/** Types into the field with this label, inside the element that matches. */
+export async function typeIn(within: string, label: string, value: string) {
+  const element = inputIn(within, label)
   element.value = value
   element.dispatchEvent(new Event('input'))
   await flushPromises()
@@ -83,6 +89,8 @@ export async function routerAt(path: string) {
     history: createMemoryHistory(),
     routes: [
       { path: '/expenses/:form(new)?', component: { template: '<div />' } },
+      { path: '/leases/new', component: { template: '<div />' } },
+      { path: '/leases/:id', component: { template: '<div />' } },
       { path: '/:path(.*)*', component: { template: '<div />' } },
     ],
   })

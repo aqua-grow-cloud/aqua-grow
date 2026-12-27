@@ -158,3 +158,78 @@ export interface Batch {
   id: string
   name: string
 }
+
+/** A pond of the farm's api; only what finance reads. */
+export interface Pond {
+  id: string
+  name: string
+}
+
+export const LEASE_STATUSES = { UPCOMING: 'Not started', RUNNING: 'Running', ENDED: 'Ended' } as const
+export type LeaseStatus = keyof typeof LEASE_STATUSES
+
+export interface Instalment {
+  id: string
+  /** What it costs and what is paid; cancelled if the lease ended before it was due */
+  expense: Expense
+}
+
+export interface Lease {
+  id: string
+  owner: string
+  /** With their names at the time */
+  ponds: Pond[]
+  acres: number
+  /** For a year; null if one sum was agreed */
+  ratePerAcre: number | null
+  start: string
+  /** The last day, earlier than first agreed if the lease was ended early */
+  end: string
+  endReason: string | null
+  status: LeaseStatus
+  /** What the instalments that were not cancelled add up to */
+  total: number
+  settled: number
+  /** The rest of the total, whenever it falls due */
+  due: number
+  /** In the order they fall due */
+  instalments: Instalment[]
+  createdAt: string
+  createdBy: string | null
+}
+
+export interface InstalmentRequest {
+  dueDate: string
+  amount: number
+  batchId: string | null
+  batchName: string | null
+}
+
+export interface LeaseRequest {
+  owner: string
+  ponds: Pond[]
+  acres: number
+  ratePerAcre: number | null
+  total: number
+  start: string
+  end: string
+  instalments: InstalmentRequest[]
+  /** A copied lease expense whose place the lease takes */
+  replacesExpenseId: string | null
+}
+
+export interface ConfirmedLease {
+  lease: Lease
+  /** What looks wrong but was recorded all the same */
+  warnings: string[]
+}
+
+export interface EndLeaseRequest {
+  end: string
+  reason: string
+}
+
+export interface InstalmentCorrectionRequest {
+  instalment: InstalmentRequest
+  reason: string
+}

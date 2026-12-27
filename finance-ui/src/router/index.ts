@@ -6,7 +6,10 @@ export const routes: RouteRecordRaw[] = [
   { path: '/', name: 'overview', component: () => import('../features/overview/OverviewPage.vue') },
   // /expenses/new opens the form, filled in from the address
   { path: '/expenses/:form(new)?', name: 'expenses', component: () => import('../features/expenses/ExpensesPage.vue') },
-  { path: '/leases', name: 'leases', component: notReady, props: { title: 'Leases' } },
+  { path: '/leases', name: 'leases', component: () => import('../features/leases/LeasesPage.vue') },
+  // ?renew=<id> fills the form in from that lease
+  { path: '/leases/new', name: 'new-lease', component: () => import('../features/leases/LeaseFormPage.vue') },
+  { path: '/leases/:id', name: 'lease', component: () => import('../features/leases/LeaseDetailPage.vue') },
   { path: '/pay', name: 'pay', component: notReady, props: { title: 'Employees and pay' } },
   { path: '/service-companies', name: 'service-companies', component: notReady, props: { title: 'Service companies' } },
   { path: '/reports', name: 'reports', component: () => import('../features/reports/ReportsPage.vue') },

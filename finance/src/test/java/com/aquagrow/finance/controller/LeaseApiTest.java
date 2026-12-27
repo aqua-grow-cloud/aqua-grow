@@ -110,6 +110,16 @@ class LeaseApiTest {
         assertThat(jdbc.queryForObject("select count(*) from finance.expenses", Integer.class)).isEqualTo(2);
     }
 
+    /** What the lease form offers to replace: copied expenses, not the instalments of leases. */
+    @Test
+    void theExpenseListCanBeLimitedToASource() throws Exception {
+        confirm("t1");
+
+        mvc.perform(get("/api/expenses?type=LEASE").with(manager("t1"))).andExpect(jsonPath("$.total").value(2));
+        mvc.perform(get("/api/expenses?type=LEASE&source=IMPORT").with(manager("t1")))
+                .andExpect(jsonPath("$.total").value(0));
+    }
+
     @Test
     void wrongLeasesAreRefusedWithAMessage() throws Exception {
         mvc.perform(keyed(post("/api/leases").with(manager("t1")), lease("1184701")))

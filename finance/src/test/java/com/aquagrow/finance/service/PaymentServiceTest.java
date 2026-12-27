@@ -214,10 +214,10 @@ class PaymentServiceTest {
         service.post(expense(ExpenseType.SALARY, DEC_1, "6"), ExpenseSource.SALARY, "p1", new BigDecimal("6"));
 
         for (ExpenseStatus status : ExpenseStatus.values()) {
-            var items = reports.list(new ExpenseFilter(null, null, null, null, status, null), 0, 50).items();
+            var items = reports.list(new ExpenseFilter(null, null, null, null, status, null, null), 0, 50).items();
             assertThat(items).as(status.name()).hasSize(status == ExpenseStatus.PAID ? 2 : 1)
                     .allMatch(e -> e.status() == status);
         }
-        assertThat(reports.list(new ExpenseFilter(null, null, null, null, null, null), 0, 50).total()).isEqualTo(5);
+        assertThat(reports.list(new ExpenseFilter(null, null, null, null, null, null, null), 0, 50).total()).isEqualTo(5);
     }
 }

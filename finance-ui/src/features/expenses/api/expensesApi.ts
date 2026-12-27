@@ -3,7 +3,8 @@ import type { Ref } from 'vue'
 
 import { client, FILE_TIMEOUT_MS, sendKeyed } from '@/api/client'
 import type {
-  Expense, ExpenseDetail, ExpensePage, ExpenseStatus, ExpenseSummary, ExpenseType, ImportResult,
+  Expense, ExpenseDetail, ExpensePage, ExpenseSource, ExpenseStatus, ExpenseSummary, ExpenseType,
+  ImportResult,
 } from '@/api/types'
 
 const BASE = '/api/expenses'
@@ -19,13 +20,14 @@ export interface ExpenseQuery extends Period {
   type?: ExpenseType
   status?: ExpenseStatus
   needsReview?: boolean
+  source?: ExpenseSource
   page: number
   size: number
 }
 
 const path = (id: string, action = '') => `${BASE}/${encodeURIComponent(id)}${action}`
 
-async function get<T>(url: string, params?: object): Promise<T> {
+export async function get<T>(url: string, params?: object): Promise<T> {
   const { data } = await client.get<T>(url, { params })
   return data
 }
@@ -76,7 +78,8 @@ export async function downloadExpenses(period: Period, fileName: string): Promis
   return true
 }
 
-const ALL = ['expenses'] as const
+/** Under this key is everything worked out from expenses, so that one refresh reaches it all. */
+export const ALL = ['expenses'] as const
 
 export function useExpenses(query: Ref<ExpenseQuery>, enabled?: Ref<boolean>) {
   return useQuery({

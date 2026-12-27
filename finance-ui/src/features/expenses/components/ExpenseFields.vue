@@ -19,14 +19,7 @@
       </v-alert>
     </v-col>
     <v-col cols="12" sm="6">
-      <v-select
-        v-model="form.batch"
-        :items="batchOptions"
-        label="Belongs to"
-        :error-messages="batches.isError.value ? 'Batches could not be loaded' : []"
-        variant="outlined"
-        density="compact"
-      />
+      <BatchSelect v-model="form.batch" />
     </v-col>
     <v-col cols="12" sm="6">
       <v-text-field v-model="form.payee" label="Paid to" :maxlength="255" variant="outlined" density="compact" />
@@ -40,32 +33,18 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 
-import { useBatches } from '@/api/batches'
 import { today } from '@/api/format'
 import { EXPENSE_TYPES, type ExpenseType } from '@/api/types'
 import { keycloak } from '@/plugins/keycloak'
 import { isBranch } from '@/plugins/roles'
-import { amountError, type BatchChoice, type ExpenseForm } from '../expenseForm'
+import { amountError, type ExpenseForm } from '../expenseForm'
 import AmountField from './AmountField.vue'
+import BatchSelect from './BatchSelect.vue'
 
 defineProps<{ mayBeNegative?: boolean }>()
 const form = defineModel<ExpenseForm>({ required: true })
 
 const TYPE_OPTIONS = Object.entries(EXPENSE_TYPES).map(([value, title]) => ({ value, title }))
-
-const batches = useBatches()
-const batchOptions = computed(() => {
-  const choices: BatchChoice[] = (batches.data.value ?? []).map(({ id, name }) => ({ id, name }))
-  const chosen = form.value.batch
-  // A batch that is not in the list, such as one from a file, stays available
-  if (chosen && !choices.some(({ id, name }) => id === chosen.id && name === chosen.name)) {
-    choices.unshift(chosen)
-  }
-  return [
-    { title: 'Whole farm', value: null },
-    ...choices.map((batch) => ({ title: batch.name, value: batch })),
-  ]
-})
 
 /** The pages that make these expenses; a branch has no pay pages. */
 const NORMALLY_FROM: Partial<Record<ExpenseType, { page: string; to: string; mainAccountOnly?: boolean }>> = {
