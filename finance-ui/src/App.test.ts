@@ -45,6 +45,13 @@ describe('App', () => {
     }
   })
 
+  it('marks the menu entry a page belongs to', async () => {
+    wrapper = await mountPage(App, [await routerAt('/leases/l1')])
+
+    const marked = [...document.body.querySelectorAll('.v-list-item--active')].map((entry) => entry.textContent)
+    expect(marked).toEqual(['Leases'])
+  })
+
   it('shows the manager of a branch no pay screens, by menu or by address', async () => {
     keycloak.tokenParsed = { realm_access: { roles: ['Manager'] }, parent_tenant_id: 'main' }
     const memoryRouter = await routerAt('/pay')

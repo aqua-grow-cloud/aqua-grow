@@ -179,7 +179,8 @@ class LeaseServiceTest {
         LeaseResult after = service.confirm(lease(List.of(POND_2), LocalDate.of(2028, 1, 1),
                 LocalDate.of(2028, 6, 30), null, "100", on("2028-01-01", "100")));
 
-        assertThat(same.warnings()).singleElement().asString().contains("Pond 1").contains("K. Rao");
+        assertThat(same.warnings()).singleElement().asString()
+                .isEqualTo("Pond 1 is also leased from K. Rao from 1 Jan 2027 to 31 Dec 2027");
         assertThat(after.warnings()).isEmpty();
         assertThat(leases.list()).hasSize(3);
     }
@@ -197,7 +198,7 @@ class LeaseServiceTest {
     @Test
     void anInstalmentDueOutsideTheLeaseGivesAWarning() {
         assertThat(service.confirm(lease("100", on("2072-01-01", "100"))).warnings())
-                .singleElement().asString().contains("2072-01-01");
+                .singleElement().asString().contains("1 Jan 2072");
     }
 
     @Test
@@ -220,6 +221,30 @@ class LeaseServiceTest {
     }
 
     @Test
+    void anInstalmentDueWhileTheLeaseStillRunsStays() {
+        LeaseResult r = service.confirm(lease("300", on("2027-01-01", "100"), on("2027-07-01", "100"),
+                on("2027-10-01", "100")));
+        today("2027-02-01");
+
+        service.endEarly(r.lease().getId(), LocalDate.of(2027, 9, 30), "Sold");
+
+        assertThat(now(r).instalments()).extracting(i -> i.expense().status())
+                .containsExactly(ExpenseStatus.UNPAID, ExpenseStatus.UPCOMING, ExpenseStatus.CANCELLED);
+    }
+
+    /** Money already owed is not dropped because the end is entered late. */
+    @Test
+    void anInstalmentThatFellDueStaysWhenTheEndIsEnteredLate() {
+        LeaseResult r = service.confirm(halves());
+        today("2027-08-01");
+
+        service.endEarly(r.lease().getId(), LocalDate.of(2027, 3, 31), "Sold");
+
+        assertThat(now(r).instalments()).extracting(i -> i.expense().status())
+                .containsExactly(ExpenseStatus.UNPAID, ExpenseStatus.UNPAID);
+    }
+
+    @Test
     void endingEarlyKeepsAPaidFutureInstalmentAndStopsAtAPartlyPaidOne() {
         LeaseResult r = service.confirm(lease("300", on("2027-01-01", "100"), on("2027-05-01", "100"),
                 on("2027-07-01", "100")));
@@ -228,7 +253,7 @@ class LeaseServiceTest {
         pay(instalment(r, 2), "40");
 
         assertThatThrownBy(() -> service.endEarly(r.lease().getId(), LocalDate.of(2027, 3, 31), "Sold"))
-                .isInstanceOf(BusinessException.class).hasMessageContaining("2027-07-01")
+                .isInstanceOf(BusinessException.class).hasMessageContaining("1 Jul 2027")
                 .hasMessageContaining("everse");
         assertThat(now(r).end()).isEqualTo(DEC_31);
 

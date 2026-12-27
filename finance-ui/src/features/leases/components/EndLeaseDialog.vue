@@ -11,8 +11,8 @@
     @saved="$emit('saved')"
   >
     <p class="text-body-2 text-grey-darken-1 mb-4">
-      Unpaid instalments due after today are cancelled, whatever day you choose. Paid and past ones stay; correct them one
-      by one.
+      Unpaid instalments due after the last day are cancelled, which cannot be undone. Paid ones, and those already due,
+      stay; correct them one by one.
     </p>
     <v-text-field
       v-model="end"

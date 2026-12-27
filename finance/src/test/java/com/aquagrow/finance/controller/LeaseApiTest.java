@@ -92,9 +92,13 @@ class LeaseApiTest {
                 .andExpect(jsonPath("$.total").value(1192350));
         mvc.perform(keyed(post("/api/expenses/{id}/cancel", expense).with(manager("t1")), "{\"reason\":\"x\"}"))
                 .andExpect(status().isBadRequest());
-        mvc.perform(keyed(post("/api/leases/{id}/end", id).with(manager("t1")), REASON))
+        mvc.perform(keyed(post("/api/leases/{id}/end", id).with(manager("t1")), REASON.replace("03-31", "01-01")))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.message").value(containsString("partly paid")));
+        mvc.perform(keyed(post("/api/leases/{id}/end", id).with(manager("t1")), REASON))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.total").value(600000))
+                .andExpect(jsonPath("$.instalments[1].expense.status").value("CANCELLED"));
     }
 
     @Test

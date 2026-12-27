@@ -8,7 +8,7 @@
       color="primary"
       @click="$emit('choose', 'pay')"
     >
-      Record payment
+      Pay
     </v-btn>
     <v-btn :data-test="`correct-${instalment.id}`" size="small" variant="text" @click="$emit('choose', 'correct')">
       Correct

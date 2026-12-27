@@ -22,6 +22,7 @@
             :title="screen.title"
             :to="screen.to"
             :exact="screen.to === '/'"
+            :active="route.path.startsWith(`${screen.to}/`) || undefined"
             active-class="bg-primary text-white"
           />
         </v-list>

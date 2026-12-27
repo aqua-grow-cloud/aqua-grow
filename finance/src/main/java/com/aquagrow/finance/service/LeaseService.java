@@ -26,10 +26,12 @@ import org.springframework.transaction.annotation.Transactional;
 import java.math.BigDecimal;
 import java.time.Clock;
 import java.time.LocalDate;
+import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
@@ -53,6 +55,8 @@ public class LeaseService {
     private static final int MAX_INSTALMENTS = 200;
 
     private static final BigDecimal MAX_ACRES = new BigDecimal("1000000");
+
+    private static final DateTimeFormatter DAY = DateTimeFormatter.ofPattern("d MMM uuuu", Locale.ENGLISH);
 
     private final LeaseRepository leases;
     private final LeasePondRepository leasePonds;
@@ -91,7 +95,7 @@ public class LeaseService {
         List<String> warnings = new ArrayList<>(overlaps(ponds, l.start(), l.end()));
         l.instalments().stream().map(NewInstalment::dueDate)
                 .filter(due -> due != null && (due.isBefore(l.start()) || due.isAfter(l.end())))
-                .forEach(due -> warnings.add("The instalment due on " + due + " is outside the lease's dates"));
+                .forEach(due -> warnings.add("The instalment due on " + day(due) + " is outside the lease's dates"));
 
         Caller caller = CallerContext.require();
         Lease lease = leases.save(Lease.builder()
@@ -121,28 +125,29 @@ public class LeaseService {
     }
 
     /**
-     * Gives a lease an earlier last day, and cancels what is due after today and not paid. A paid instalment stays; one
-     * paid in part stops this, because that money must first be taken back or the rest paid.
+     * Gives a lease an earlier last day, and cancels the unpaid instalments due after it that are still to come. A paid
+     * one stays; one paid in part stops this, because that money must first be taken back or the rest paid.
      */
     public Lease endEarly(String leaseId, LocalDate end, String reason) {
         String why = ExpenseService.requireReason(reason);
         ExpenseService.requireDate(end);
         Lease lease = leases.lock(leaseId).orElseThrow(NotFoundException::new);
         if (end.isBefore(lease.getStartDate()) || !end.isBefore(lease.lastDay())) {
-            throw new BusinessException("The new end must be from " + lease.getStartDate() + " to before "
-                    + lease.lastDay());
+            throw new BusinessException("The new end must be from " + day(lease.getStartDate()) + " to before "
+                    + day(lease.lastDay()));
         }
         LocalDate today = LocalDate.now(clock);
+        LocalDate kept = end.isAfter(today) ? end : today;
         Set<String> ids = leaseInstalments.findByLeaseIdIn(List.of(leaseId)).stream()
                 .map(LeaseInstalment::getId).collect(Collectors.toSet());
         for (PaidExpense instalment : expenses.latestOf(ExpenseSource.LEASE, ids)) {
             Expense expense = instalment.expense();
-            if (!expense.isLive() || !expense.getDate().isAfter(today)
+            if (!expense.isLive() || !expense.getDate().isAfter(kept)
                     || instalment.paid().compareTo(expense.getAmount()) == 0) {
                 continue;
             }
             if (instalment.paid().signum() != 0) {
-                throw new BusinessException("The instalment due on " + expense.getDate()
+                throw new BusinessException("The instalment due on " + day(expense.getDate())
                         + " is partly paid. Reverse its payment first, or pay the rest.");
             }
             expenseService.withdraw(expense.getId(), why);
@@ -228,9 +233,14 @@ public class LeaseService {
                 .map(pond -> {
                     Lease other = running.get(pond.getLeaseId());
                     return pond.getPondName() + " is also leased from " + other.getOwner() + " from "
-                            + other.getStartDate() + " to " + other.lastDay();
+                            + day(other.getStartDate()) + " to " + day(other.lastDay());
                 })
                 .toList();
+    }
+
+    /** As the pages write it: 1 Jul 2027. */
+    private static String day(LocalDate date) {
+        return DAY.format(date);
     }
 
     private static void requirePeriod(LocalDate start, LocalDate end) {

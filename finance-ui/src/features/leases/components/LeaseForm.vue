@@ -28,7 +28,7 @@
             density="compact"
           />
         </v-col>
-        <v-col cols="6" md="3">
+        <v-col cols="6" md="2">
           <v-text-field
             v-model="form.acres"
             label="Acres"
@@ -38,7 +38,7 @@
             density="compact"
           />
         </v-col>
-        <v-col cols="6" md="3">
+        <v-col cols="6" md="4">
           <AmountField v-model="form.rate" label="Rate per acre, yearly" :error="amountError(form.rate)" />
         </v-col>
         <v-col cols="6" md="3">
