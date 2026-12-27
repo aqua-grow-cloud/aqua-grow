@@ -5,6 +5,7 @@ import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.stereotype.Repository;
 
 import java.time.YearMonth;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 
@@ -15,6 +16,8 @@ public interface WorkCoverageRepository extends JpaRepository<WorkCoverage, Stri
 
     Optional<WorkCoverage> findFirstByEmployeeIdAndMonthGreaterThanEqualOrderByMonthDesc(String employeeId,
                                                                                          YearMonth month);
+
+    List<WorkCoverage> findBySourceIdIn(Collection<String> sourceIds);
 
     List<WorkCoverage> findBySourceId(String sourceId);
 

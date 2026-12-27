@@ -113,11 +113,13 @@ public class PayReportService {
                 .latestOf(ExpenseSource.SALARY, slips.stream().map(Payslip::getId).toList()).stream()
                 .collect(Collectors.toMap(e -> e.expense().getSourceId(),
                         e -> ExpenseResponse.of(e.expense(), e.paid(), today)));
+        Set<String> covering = coverage.findBySourceIdIn(slips.stream().map(Payslip::getId).toList()).stream()
+                .map(WorkCoverage::getSourceId).collect(Collectors.toSet());
         Map<String, String> names = employees.findAllById(slips.stream().map(Payslip::getEmployeeId).toList())
                 .stream().collect(Collectors.toMap(Employee::getId, Employee::getName));
         return slips.stream()
                 .map(p -> new PayslipResponse(p.getId(), p.getEmployeeId(), names.get(p.getEmployeeId()),
-                        p.getMonth(), p.getBase(), p.getBonus(), p.getRecovered(), made.get(p.getId())))
+                        p.getMonth(), p.getBase(), p.getBonus(), p.getRecovered(), covering.contains(p.getId()), made.get(p.getId())))
                 .toList();
     }
 

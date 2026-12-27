@@ -34,3 +34,10 @@ dependencies {
     testImplementation 'org.testcontainers:testcontainers-junit-jupiter'
     testRuntimeOnly 'com.h2database:h2'
 }
+
+// Without these, a change to a script alone would reuse the last green result
+tasks.named('test') {
+    inputs.files(fileTree('../scripts') { include 'finance-*.sql' }).withPathSensitivity(PathSensitivity.RELATIVE)
+            .withPropertyName('scripts')
+    inputs.dir('../api/src/main/resources/db').withPathSensitivity(PathSensitivity.RELATIVE).withPropertyName('apiChangelog')
+}

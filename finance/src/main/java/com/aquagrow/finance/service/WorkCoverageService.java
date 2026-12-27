@@ -11,6 +11,7 @@ import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.YearMonth;
+import java.util.List;
 
 /** Sees to it that a worker's month is paid once, by a pay slip or on a bill. The caller holds the worker. */
 @Service
@@ -41,10 +42,16 @@ public class WorkCoverageService {
                 .build());
     }
 
-    /** Lets the months of a cancelled pay slip or bill be paid again. */
-    public void release(String sourceId) {
-        coverage.deleteAll(coverage.findBySourceId(sourceId));
+    /**
+     * Lets the months of a cancelled pay slip or bill be paid again.
+     *
+     * @return whether it covered any
+     */
+    public boolean release(String sourceId) {
+        List<WorkCoverage> covered = coverage.findBySourceId(sourceId);
+        coverage.deleteAll(covered);
         // Before any new row for the same month, which Hibernate would otherwise insert first
         coverage.flush();
+        return !covered.isEmpty();
     }
 }

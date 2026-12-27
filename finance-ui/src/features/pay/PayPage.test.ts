@@ -220,7 +220,7 @@ describe('EmployeePage', () => {
   it('pays a slip that is still owed, and cancels one', async () => {
     const slip = payslip('s1')
     await openWorker(RAVI, {
-      'POST /api/expenses/e-s1/payments': () => ({ body: detailOf(slip.expense) }),
+      'POST /api/expenses/e-s1/payments': () => ({ body: detailOf(slip.expense!) }),
       'POST /api/payslips/s1/cancel': () => ({ body: slip }),
     })
     await click('[data-test="pay-s1"]')
@@ -233,9 +233,30 @@ describe('EmployeePage', () => {
     expect(useNotifyStore().message).toContain('cancelled')
   })
 
+  it('only shows a slip copied from the farm app, whose cost is among the expenses', async () => {
+    await openWorker(RAVI, {
+      'GET /api/payslips': () => ({
+        body: [payslip('s1', { expense: null }), payslip('s2', { expense: null, coversMonth: false })],
+      }),
+      'POST /api/payslips/s1/cancel': () => ({ body: payslip('s1', { expense: null, coversMonth: false }) }),
+    })
+    expect(find('[data-test="slip-s1"]')!.textContent).toContain('₹42,000')
+    expect(find('[data-test="slip-s1"]')!.textContent).toContain('Copied from the farm app')
+    expect(find('[data-test="slip-s2"]')!.textContent).toContain('Cancelled')
+    for (const button of ['pay-s1', 'details-s1', 'cancel-s2']) {
+      expect(find(`[data-test="${button}"]`)).toBeNull()
+    }
+    await click('[data-test="cancel-s1"]')
+    expect(document.body.textContent).toContain('Its cost stays among the expenses')
+    await typeInto('Reason', 'Was for November')
+    await click('[data-test="save"]')
+    expect(body('POST', '/api/payslips/s1/cancel')).toEqual({ reason: 'Was for November' })
+  })
+
   it('offers nothing on a cancelled slip but its details', async () => {
     const slip = payslip('s1')
-    slip.expense = { ...slip.expense, status: 'CANCELLED', due: 0 }
+    slip.expense = { ...slip.expense!, status: 'CANCELLED', due: 0 }
+    slip.coversMonth = false
     await openWorker(RAVI, { 'GET /api/payslips': () => ({ body: [slip] }) })
     expect(find('[data-test="pay-s1"]')).toBeNull()
     expect(find('[data-test="cancel-s1"]')).toBeNull()

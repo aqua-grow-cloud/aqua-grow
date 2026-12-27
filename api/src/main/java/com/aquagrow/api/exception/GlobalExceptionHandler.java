@@ -48,6 +48,12 @@ public class GlobalExceptionHandler {
         return new ResponseEntity<>(errorResponse, HttpStatus.BAD_REQUEST);
     }
 
+    @ExceptionHandler(MoneyWritesMovedException.class)
+    public ResponseEntity<ErrorResponse> handleMoneyWritesMoved(
+            MoneyWritesMovedException ex, WebRequest request) {
+        return new ResponseEntity<>(ErrorResponse.businessError(ex.getMessage()), HttpStatus.CONFLICT);
+    }
+
     @ExceptionHandler(FeedingRoleRequiredException.class)
     public ResponseEntity<ErrorResponse> handleFeedingRoleRequired(
             FeedingRoleRequiredException ex, WebRequest request) {

@@ -120,19 +120,23 @@ public class PayRunService {
         return slip;
     }
 
-    /** Takes back a slip with its payment and the advance it kept back, so that the month can be paid again. */
+    /**
+     * Takes back a slip with its payment and the advance it kept back, so that the month can be paid again. One copied
+     * from the farm app only gives its month back: its cost is a copied expense, which is corrected as such.
+     */
     public Payslip cancelPayslip(String payslipId, String reason) {
         String why = ExpenseService.requireReason(reason);
         Payslip slip = payslips.findById(payslipId).orElseThrow(NotFoundException::new);
         employees.hold(List.of(slip.getEmployeeId()));
         Expense expense = expenses.latestOf(ExpenseSource.SALARY, List.of(payslipId)).stream()
-                .map(PaidExpense::expense).findFirst().orElseThrow(NotFoundException::new);
-        if (!expense.isLive()) {
+                .map(PaidExpense::expense).findFirst().orElse(null);
+        if (!coverage.release(payslipId)) {
             throw new BusinessException("This pay slip was already cancelled");
         }
-        expenseService.withdrawWithPayments(expense.getId(), why);
-        advances.restore(payslipId, why);
-        coverage.release(payslipId);
+        if (expense != null) {
+            expenseService.withdrawWithPayments(expense.getId(), why);
+            advances.restore(payslipId, why);
+        }
         return slip;
     }
 }
