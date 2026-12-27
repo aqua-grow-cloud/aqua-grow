@@ -5,7 +5,7 @@ import type { Arrangement, Employee, PayMonthLine, PayRunRequest } from '@/api/t
 import { amountError, amountText, notNegativeError } from '../expenses/expenseForm'
 
 /** One worker's pay being typed. An empty bonus or advance is none. */
-export interface PayRow {
+export type PayRow = {
   chosen: boolean
   base: string
   bonus: string

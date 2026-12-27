@@ -93,7 +93,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, ref } from 'vue'
 
 import { errorMessage } from '@/api/client'
 import { formatMonth, parseRupees, rupees, sumRupees, today } from '@/api/format'
@@ -109,6 +109,7 @@ import AmountField from '../../expenses/components/AmountField.vue'
 import BatchSelect from '../../expenses/components/BatchSelect.vue'
 import { amountError, amountText, type BatchChoice, notNegativeError } from '../../expenses/expenseForm'
 import { usePayMonth } from '../../pay/api/payApi'
+import { useWorkerRows } from '../../pay/useWorkerRows'
 import { CONFIRM, confirmBill, correctBill, useCompanies } from '../api/companiesApi'
 
 const props = defineProps<{
@@ -145,26 +146,25 @@ const companyOptions = computed(() => (companies.data.value ?? []).map(({ id, na
 
 // --- Workers: whoever the company pays in the month ---
 
-interface Row {
-  chosen: boolean
-  amount: string
-}
-
 const lines = usePayMonth(month)
-/** What is typed, by worker. Fresh figures from the service leave it alone. */
-const typed = ref<Record<string, Row>>(Object.fromEntries(
-  (known?.lines ?? []).map(({ employeeId, amount }) => [employeeId, { chosen: true, amount: amountText(amount) }])))
-watch(lines.data, (found) => {
-  for (const line of found ?? []) {
-    typed.value[line.employeeId] ??= { chosen: !known, amount: amountText(line.monthlySalary) }
+const typed = useWorkerRows(() => lines.data.value,
+  (line) => ({ chosen: !known, amount: amountText(line.monthlySalary) }), Object.fromEntries(
+    (known?.lines ?? []).map(({ employeeId, amount }) => [employeeId, { chosen: true, amount: amountText(amount) }])))
+
+/** The bill whose answer is missing, also when it was lost while this form was open. */
+const frozenBill = computed(() => {
+  if (!write.frozen.value) {
+    return null
   }
-}, { immediate: true })
+  const sent = write.frozenRequest()
+  return props.bill ? (sent as BillCorrectionRequest).bill : sent as ServiceBillRequest
+})
 
 const isOn = (bill: Pick<ServiceBillRequest, 'lines'> | null | undefined, { employeeId }: PayMonthLine) =>
   bill?.lines.some((line) => line.employeeId === employeeId) ?? false
 /** Whether the worker can be on this bill: not on another one, or sent with this one and maybe recorded. */
 const isOpen = (line: PayMonthLine) => !line.covered
-  || (write.frozen.value && isOn(unanswered, line))
+  || isOn(frozenBill.value, line)
   || (month.value === props.bill?.month && isOn(props.bill, line))
 
 const workers = computed(() => (lines.data.value ?? [])

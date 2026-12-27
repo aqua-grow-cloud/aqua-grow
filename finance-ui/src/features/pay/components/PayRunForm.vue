@@ -83,7 +83,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, ref } from 'vue'
 
 import { formatMonth, rupees, sumRupees, today } from '@/api/format'
 import { PAYMENT_METHODS, type PayMonthLine, type PaymentMethod, type PayRunRequest } from '@/api/types'
@@ -95,6 +95,7 @@ import BatchSelect from '../../expenses/components/BatchSelect.vue'
 import type { BatchChoice } from '../../expenses/expenseForm'
 import { CONFIRM, confirmPayRun } from '../api/payApi'
 import { errorsOf, isRight, newRow, type PayRow, sentRow, toLine } from '../payForm'
+import { useWorkerRows } from '../useWorkerRows'
 
 const props = defineProps<{
   month: string
@@ -112,25 +113,21 @@ write.begin(props.month)
 const unanswered = write.frozenRequest() as PayRunRequest | null
 const locked = computed(() => write.frozen.value || write.pending.value)
 
-/** What is typed, by worker. Fresh figures from the service leave it alone. */
-const typed = ref<Record<string, PayRow>>(
+const typed = useWorkerRows(() => props.lines, (line) => ({ ...newRow(line), chosen: unanswered === null }),
   Object.fromEntries((unanswered?.lines ?? []).map((line) => [line.employeeId, sentRow(line)])))
-watch(() => props.lines, (lines) => {
-  for (const line of lines) {
-    typed.value[line.employeeId] ??= { ...newRow(line), chosen: unanswered === null }
-  }
-}, { immediate: true })
 
 const batch = ref<BatchChoice | null>(
   unanswered?.batchName ? { id: unanswered.batchId, name: unanswered.batchName } : null)
 const method = ref<PaymentMethod | null>(unanswered?.paid?.method ?? null)
 const date = ref(unanswered?.paid?.date ?? today())
 
-const wasSent = ({ employeeId }: PayMonthLine) =>
-  unanswered?.lines.some((line) => line.employeeId === employeeId) ?? false
+/** The run whose answer is missing, also when it was lost while this form was open. */
+const frozen = computed(() => (write.frozen.value ? write.frozenRequest() as PayRunRequest : null))
 /** While a run is unanswered its workers are shown as they were sent, whether or not they are paid by now. */
 const isPaidHere = (line: PayMonthLine) =>
-  (write.frozen.value ? wasSent(line) : line.companyId === null && !line.covered)
+  (frozen.value
+    ? frozen.value.lines.some(({ employeeId }) => employeeId === line.employeeId)
+    : line.companyId === null && !line.covered)
 
 const shown = computed(() => props.lines.filter(isPaidHere).flatMap((line) => {
   const row = typed.value[line.employeeId]

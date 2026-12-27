@@ -49,6 +49,8 @@ defineEmits<{ close: []; saved: [] }>()
 const write = useIdempotentWrite(props.employee ? 'employees.change' : 'employees.add')
 write.begin(props.employee?.id)
 const known = (write.frozenRequest() as EmployeeRequest | null) ?? props.employee
+// Of what the fields show, not of what is loaded while the dialog is open
+const version = known?.version ?? null
 const name = ref(known?.name ?? '')
 const role = ref(known?.role ?? '')
 const salary = ref(known ? amountText(known.monthlySalary) : '')
@@ -69,6 +71,6 @@ const toRequest = (): EmployeeRequest => ({
   leftOn: leftOn.value || null,
   whatsappNumber: whatsapp.value.trim() || null,
   companyId: companyId.value,
-  version: props.employee?.version ?? null,
+  version,
 })
 </script>

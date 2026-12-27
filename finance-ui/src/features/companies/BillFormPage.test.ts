@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { PayMonthLine } from '@/api/types'
 import { useNotifyStore } from '@/stores/useNotifyStore'
 import { type Answer, fakeFinance, type Handler, NO_ANSWER, refusal } from '@/test/fakeFinance'
-import { choose, click, deferred, find, inputIn, last, mountPage, routerAt, typeIn } from '@/test/mountPage'
+import { choose, click, deferred, find, inputIn, last, mountPage, newQueryClient, routerAt, typeIn } from '@/test/mountPage'
 import { monthLine, serviceBill } from '@/test/pay'
 import BillFormPage from './BillFormPage.vue'
 
@@ -21,7 +21,7 @@ let wrapper: VueWrapper
 let finance: ReturnType<typeof fakeFinance>
 
 async function open(path = `${NEW}?company=c1&month=2026-12`, routes: Record<string, Handler> = {},
-  lines: PayMonthLine[] = [ASHA, BALA, BILLED, OTHER, DIRECT]) {
+  lines: PayMonthLine[] = [ASHA, BALA, BILLED, OTHER, DIRECT], queryClient = newQueryClient()) {
   finance?.restore()
   finance = fakeFinance({
     'GET /api/pay-runs': () => ({ body: lines }),
@@ -33,7 +33,7 @@ async function open(path = `${NEW}?company=c1&month=2026-12`, routes: Record<str
     ...routes,
   })
   const router = await routerAt(path)
-  wrapper = await mountPage(BillFormPage, [router])
+  wrapper = await mountPage(BillFormPage, [router], queryClient)
   return router
 }
 
@@ -139,6 +139,27 @@ describe('a new bill', () => {
     const again = last(finance.to('POST', '/api/service-bills'))
     expect(again.body).toBe(first.body)
     expect(again.headers['Idempotency-Key']).toBe(first.headers['Idempotency-Key'])
+  })
+
+  it('takes over a salary that was corrected', async () => {
+    const queryClient = newQueryClient()
+    await open(undefined, {}, undefined, queryClient)
+    wrapper.unmount()
+    await open(undefined, {}, [{ ...ASHA, monthlySalary: 26000 }, BALA], queryClient)
+    expect(inputIn(row('a'), 'Amount').value).toBe('26,000')
+  })
+
+  it('keeps showing what was sent when the answer is lost, though its workers look billed by now', async () => {
+    const queryClient = newQueryClient()
+    let lines = [ASHA, BALA]
+    await open(undefined, { 'GET /api/pay-runs': () => ({ body: lines }), 'POST /api/service-bills': () => NO_ANSWER },
+      [], queryClient)
+    await click('[data-test="confirm"]')
+    lines = lines.map((line) => ({ ...line, covered: true }))
+    await queryClient.invalidateQueries()
+    await flushPromises()
+    expect(total()).toContain('₹60,000')
+    expect(find(row('a'))!.textContent).not.toContain('Already billed')
   })
 
   it('says why the service refuses, and keeps what was typed', async () => {

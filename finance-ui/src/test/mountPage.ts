@@ -7,9 +7,13 @@ import * as directives from 'vuetify/directives'
 import type { Component, Plugin } from 'vue'
 import { createMemoryHistory, createRouter } from 'vue-router'
 
-/** Mounts a page with the app's plugins: real Vuetify, a fresh query cache and store, and any others given. */
-export async function mountPage(page: Component, plugins: Plugin[] = []) {
-  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+export const newQueryClient = () => new QueryClient({ defaultOptions: { queries: { retry: false } } })
+
+/**
+ * Mounts a page with the app's plugins: real Vuetify, a fresh store, and any others given. The query cache is fresh too,
+ * unless one is given to go from page to page with, or to refresh as the browser does when its window gets focus.
+ */
+export async function mountPage(page: Component, plugins: Plugin[] = [], queryClient = newQueryClient()) {
   const wrapper = mount(page, {
     attachTo: document.body,
     global: {

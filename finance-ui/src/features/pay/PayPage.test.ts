@@ -1,11 +1,11 @@
-import type { VueWrapper } from '@vue/test-utils'
+import { flushPromises, type VueWrapper } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { Advance, Employee } from '@/api/types'
 import { useNotifyStore } from '@/stores/useNotifyStore'
 import { detailOf } from '@/test/expenses'
 import { fakeFinance, type Handler, NO_ANSWER, refusal } from '@/test/fakeFinance'
-import { choose, click, dialogInput, find, last, mountPage, routerAt, typeInto } from '@/test/mountPage'
+import { choose, click, dialogInput, find, last, mountPage, newQueryClient, routerAt, typeInto } from '@/test/mountPage'
 import { employee, payslip } from '@/test/pay'
 import EmployeePage from './EmployeePage.vue'
 import PayPage from './PayPage.vue'
@@ -32,14 +32,14 @@ async function openList(people: Employee[], routes: Record<string, Handler> = {}
   wrapper = await mountPage(PayPage, [await routerAt('/pay')])
 }
 
-async function openWorker(person: Employee, routes: Record<string, Handler> = {}) {
+async function openWorker(person: Employee, routes: Record<string, Handler> = {}, queryClient = newQueryClient()) {
   finance = fakeFinance({
     ...common([person]),
     [`GET /api/employees/${person.id}/advances`]: () => ({ body: [GIVEN] }),
     'GET /api/payslips': () => ({ body: [payslip('s1')] }),
     ...routes,
   })
-  wrapper = await mountPage(EmployeePage, [await routerAt(`/pay/employees/${person.id}`)])
+  wrapper = await mountPage(EmployeePage, [await routerAt(`/pay/employees/${person.id}`)], queryClient)
 }
 
 const row = (id: string) => find(`[data-test="row-${id}"]`)?.textContent
@@ -150,6 +150,21 @@ describe('EmployeePage', () => {
     await typeInto('Last day of work', '2026-12-31')
     await click('[data-test="save"]')
     expect(body('PUT', '/api/employees/w1')).toMatchObject({ name: 'Ravi', leftOn: '2026-12-31', version: 3 })
+  })
+
+  it("does not pass off someone else's newer version as the one that was looked at", async () => {
+    const queryClient = newQueryClient()
+    let now = RAVI
+    await openWorker(RAVI, {
+      'GET /api/employees': () => ({ body: [now] }), 'PUT /api/employees/w1': () => refusal('Changed meanwhile'),
+    }, queryClient)
+    await click('[data-test="edit"]')
+    now = { ...RAVI, monthlySalary: 45000, version: 4 }
+    await queryClient.invalidateQueries()
+    await flushPromises()
+    await typeInto('WhatsApp number', '98480')
+    await click('[data-test="save"]')
+    expect(body('PUT', '/api/employees/w1')).toMatchObject({ monthlySalary: 40000, version: 3 })
   })
 
   it('refuses a last day before the first', async () => {

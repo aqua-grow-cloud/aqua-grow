@@ -29,7 +29,7 @@ public class TodoService {
 
     private static final int DAYS_BEFORE_A_LEASE_ENDS = 30;
 
-    /** From this day on, a month's pay and bills are waiting; before it, those of the month before. */
+    /** From this day on, a month's pay and bills are waiting, until the end of the next month. */
     private static final int MONTH_CLOSES_ON = 25;
 
     private final LeaseRepository leases;

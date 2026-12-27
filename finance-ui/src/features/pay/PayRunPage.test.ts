@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { PayMonthLine } from '@/api/types'
 import { useNotifyStore } from '@/stores/useNotifyStore'
 import { type Answer, fakeFinance, type Handler, NO_ANSWER, refusal } from '@/test/fakeFinance'
-import { choose, click, deferred, find, inputIn, last, mountPage, routerAt, typeIn } from '@/test/mountPage'
+import { choose, click, deferred, find, inputIn, last, mountPage, newQueryClient, routerAt, typeIn } from '@/test/mountPage'
 import { monthLine, payslip } from '@/test/pay'
 import PayPage from './PayPage.vue'
 import PayRunPage from './PayRunPage.vue'
@@ -18,7 +18,8 @@ const NOT_BILLED = monthLine('b', 'Bala', { companyId: 'c1', companyName: 'Sampl
 let wrapper: VueWrapper
 let finance: ReturnType<typeof fakeFinance>
 
-async function open(lines: PayMonthLine[] = [RAVI], routes: Record<string, Handler> = {}, path = '/pay/run') {
+async function open(lines: PayMonthLine[] = [RAVI], routes: Record<string, Handler> = {}, path = '/pay/run',
+  queryClient = newQueryClient()) {
   finance?.restore()
   finance = fakeFinance({
     'GET /api/pay-runs': () => ({ body: lines }),
@@ -27,7 +28,7 @@ async function open(lines: PayMonthLine[] = [RAVI], routes: Record<string, Handl
     ...routes,
   })
   const router = await routerAt(path)
-  wrapper = await mountPage(PayRunPage, [router])
+  wrapper = await mountPage(PayRunPage, [router], queryClient)
   return router
 }
 
@@ -155,6 +156,46 @@ describe('PayRunPage', () => {
     const again = last(finance.to('POST', '/api/pay-runs'))
     expect(again.body).toBe(first.body)
     expect(again.headers['Idempotency-Key']).toBe(first.headers['Idempotency-Key'])
+  })
+
+  it('takes over a salary that was corrected, but leaves alone what was typed', async () => {
+    const queryClient = newQueryClient()
+    await open([RAVI, SITA], {}, '/pay/run', queryClient)
+    wrapper.unmount()
+
+    const corrected = [{ ...RAVI, monthlySalary: 45000 }, SITA]
+    await open(corrected, {}, '/pay/run', queryClient)
+    expect(inputIn(row('w1'), 'Base').value).toBe('45,000')
+
+    await type('w1', 'Bonus', '2000')
+    await type('w2', 'Base', '29000')
+    finance.restore()
+    finance = fakeFinance({
+      'GET /api/pay-runs': () => ({ body: [{ ...RAVI, monthlySalary: 46000 }, { ...SITA, monthlySalary: 31000 }] }),
+    })
+    await queryClient.invalidateQueries()
+    await flushPromises()
+    expect(inputIn(row('w1'), 'Base').value).toBe('46,000')
+    expect(inputIn(row('w1'), 'Bonus').value).toBe('2000')
+    expect(inputIn(row('w2'), 'Base').value).toBe('29000')
+  })
+
+  it('keeps showing what was sent when the answer is lost, whoever looks paid by now', async () => {
+    const queryClient = newQueryClient()
+    let lines = [RAVI, SITA]
+    await open([], { 'GET /api/pay-runs': () => ({ body: lines }), 'POST /api/pay-runs': () => NO_ANSWER },
+      '/pay/run', queryClient)
+    await click(`${row('w2')} input[type="checkbox"]`)
+    await click('[data-test="confirm"]')
+    expect(confirm().textContent).toContain('Retry')
+    expect(text('[data-test="card-Farm expense"]')).toContain('₹40,000')
+
+    lines = [{ ...RAVI, covered: true }, SITA]
+    await queryClient.invalidateQueries()
+    await flushPromises()
+    expect(find(row('w1'))).not.toBeNull()
+    expect(text('[data-test="card-Farm expense"]')).toContain('₹40,000')
+    expect(document.body.textContent).not.toContain('Nobody is left')
   })
 
   it('says why the service refuses, and keeps what was typed', async () => {
