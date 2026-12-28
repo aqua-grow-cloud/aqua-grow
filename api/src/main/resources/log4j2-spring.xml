@@ -4,7 +4,8 @@
         <Property name="LOG_PATTERN">%d{yyyy-MM-dd HH:mm:ss.SSS} %5p ${sys:PID} --- [%t] %-40.40c{1.} : %m%n%ex</Property>
         <Property name="LOG_PATH">${spring:logging.file.path}</Property>
         <Property name="LOG_FILE_NAME">${spring:logging.file.name}</Property>
-        <Property name="LOG_LEVEL">${spring:logging.level.com.aquagrow.api}</Property>
+        <!-- The default is for a start with modules: the first of them reads this file and does not know the api's level -->
+        <Property name="LOG_LEVEL">${spring:logging.level.com.aquagrow.api:-INFO}</Property>
     </Properties>
 
     <Appenders>
