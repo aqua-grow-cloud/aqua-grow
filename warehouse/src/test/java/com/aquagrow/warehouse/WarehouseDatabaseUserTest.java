@@ -49,7 +49,7 @@ class WarehouseDatabaseUserTest {
         // The api's user: owns the database, may create roles, is no superuser
         superuser("CREATE ROLE " + API_USER + " LOGIN CREATEROLE NOSUPERUSER PASSWORD '" + PASSWORD + "'");
         superuser("CREATE DATABASE " + DB + " OWNER " + API_USER);
-        update(Path.of("../api/src/main/resources"), API_USER, false);
+        update(Path.of("../api/src/main/resources"), "db/changelog/db.changelog-master.xml", API_USER, false);
         // As in production: not every role may use the schema public, so the script has to grant it
         ExecResult revoke = postgres.execInContainer("psql", "-X", "-v", "ON_ERROR_STOP=1", "-U",
                 postgres.getUsername(), "-d", DB, "-c", "REVOKE ALL ON SCHEMA public FROM PUBLIC");
@@ -66,7 +66,7 @@ class WarehouseDatabaseUserTest {
         ExecResult setup = psql(API_USER, "-v", "warehouse_password=" + PASSWORD, "-f", "/tmp/warehouse-db-user.sql");
         assertThat(setup.getExitCode()).as(setup.getStderr()).isZero();
 
-        update(Path.of("src/main/resources"), WAREHOUSE_USER, true);
+        update(Path.of("src/main/resources"), "warehouse/db/changelog/db.changelog-master.xml", WAREHOUSE_USER, true);
 
         JdbcTemplate api = jdbc(API_USER);
         api.update("insert into suppliers (id, name, tenant_id) values ('s1', 'Feed Co', 'op')");
@@ -111,7 +111,7 @@ class WarehouseDatabaseUserTest {
         return new JdbcTemplate(new DriverManagerDataSource(url(), user, PASSWORD));
     }
 
-    private static void update(Path resources, String user, boolean warehouse) throws Exception {
+    private static void update(Path resources, String changelog, String user, boolean warehouse) throws Exception {
         try (Connection connection = DriverManager.getConnection(url(), user, PASSWORD);
                 DirectoryResourceAccessor accessor = new DirectoryResourceAccessor(resources.toAbsolutePath())) {
             Database database = DatabaseFactory.getInstance()
@@ -121,7 +121,7 @@ class WarehouseDatabaseUserTest {
                 database.setDatabaseChangeLogTableName("warehouse_databasechangelog");
                 database.setDatabaseChangeLogLockTableName("warehouse_databasechangeloglock");
             }
-            new Liquibase("db/changelog/db.changelog-master.xml", accessor, database)
+            new Liquibase(changelog, accessor, database)
                     .update(new Contexts(), new LabelExpression());
         }
     }

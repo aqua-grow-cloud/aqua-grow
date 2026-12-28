@@ -33,3 +33,7 @@ dependencies {
     testImplementation 'org.testcontainers:testcontainers-junit-jupiter'
     testRuntimeOnly 'com.h2database:h2'
 }
+
+// The api runs this service inside its own process, so it needs a plain jar. In its own folder: docker/jvm.Dockerfile
+// copies build/libs/*.jar and expects exactly one
+tasks.named('jar') { enabled = true; destinationDirectory = layout.buildDirectory.dir('plain-libs') }

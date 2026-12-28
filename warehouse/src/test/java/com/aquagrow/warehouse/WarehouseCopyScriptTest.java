@@ -49,8 +49,8 @@ class WarehouseCopyScriptTest {
                 .withTmpFs(Map.of("/var/lib/postgresql/data", "rw"))
                 .withCopyFileToContainer(MountableFile.forHostPath(Path.of("../scripts/warehouse-copy.sql")), SCRIPT);
         postgres.start();
-        update(Path.of("../api/src/main/resources"), null);
-        update(Path.of("src/main/resources"), "warehouse_");
+        update(Path.of("../api/src/main/resources"), "db/changelog/db.changelog-master.xml", null);
+        update(Path.of("src/main/resources"), "warehouse/db/changelog/db.changelog-master.xml", "warehouse_");
         jdbc = new JdbcTemplate(new DriverManagerDataSource(
                 postgres.getJdbcUrl(), postgres.getUsername(), postgres.getPassword()));
     }
@@ -61,7 +61,7 @@ class WarehouseCopyScriptTest {
     }
 
     /** Applies a service's changelog as the service does on start, with the warehouse's own bookkeeping tables. */
-    private static void update(Path resources, String bookkeepingPrefix) throws Exception {
+    private static void update(Path resources, String changelog, String bookkeepingPrefix) throws Exception {
         try (Connection connection = DriverManager.getConnection(
                 postgres.getJdbcUrl(), postgres.getUsername(), postgres.getPassword());
                 DirectoryResourceAccessor accessor = new DirectoryResourceAccessor(resources.toAbsolutePath())) {
@@ -72,7 +72,7 @@ class WarehouseCopyScriptTest {
                 database.setDatabaseChangeLogTableName(bookkeepingPrefix + "databasechangelog");
                 database.setDatabaseChangeLogLockTableName(bookkeepingPrefix + "databasechangeloglock");
             }
-            new Liquibase("db/changelog/db.changelog-master.xml", accessor, database)
+            new Liquibase(changelog, accessor, database)
                     .update(new Contexts(), new LabelExpression());
         }
     }
