@@ -181,7 +181,9 @@ for layout in tagged kustomize; do
     publishes "$layout: a docs change publishes nothing"        '[]' docs/a.md
     publishes "$layout: a frontend change publishes only it"    '["frontend"]' frontend/a.ts
     publishes "$layout: a backend change publishes only it"     '["mcp"]' mcp/A.java
-    publishes "$layout: a finance change publishes only it"     '["finance"]' finance/A.java
+    publishes "$layout: a finance change publishes it and api"  '["api","finance"]' finance/A.java
+    publishes "$layout: a warehouse change publishes it and api" '["api","warehouse"]' warehouse/A.java
+    publishes "$layout: a warehouse UI change publishes only it" '["warehouse-ui"]' warehouse-ui/a.ts
     publishes "$layout: a finance UI change publishes only it"  '["finance-ui"]' finance-ui/a.ts
     publishes "$layout: shared build files publish every jar"   '["api","mcp","resource-monitor","warehouse","finance"]' gradle/a.toml
     publishes "$layout: a workflow change publishes nothing"    '[]' .github/workflows/publish.yml

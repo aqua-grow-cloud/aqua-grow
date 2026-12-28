@@ -16,6 +16,8 @@ shift
 paths_for() {
   case "$1" in
     frontend|warehouse-ui|finance-ui) echo "$1" ;;
+    # api's image also holds the finance and warehouse jars
+    api) echo "$1 finance warehouse build-logic gradle gradlew build.gradle settings.gradle gradle.properties docker" ;;
     *) echo "$1 build-logic gradle gradlew build.gradle settings.gradle gradle.properties docker" ;;
   esac
 }
