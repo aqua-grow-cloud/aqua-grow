@@ -2,12 +2,19 @@ package com.aquagrow.api.warehouse;
 
 import com.aquagrow.api.exception.BusinessException;
 import com.aquagrow.api.exception.WarehouseUnavailableException;
+import org.apache.logging.log4j.Level;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.core.Appender;
+import org.apache.logging.log4j.core.Logger;
+import org.apache.logging.log4j.core.appender.WriterAppender;
+import org.apache.logging.log4j.core.layout.PatternLayout;
 import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.context.ConfigDataApplicationContextInitializer;
 import org.springframework.boot.test.context.assertj.AssertableApplicationContext;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 
+import java.io.StringWriter;
 import java.math.BigDecimal;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicReference;
@@ -38,6 +45,30 @@ class WarehouseConfigTest {
         farmWithWarehouse.withPropertyValues("WAREHOUSE_DIRECT=false")
                 .run(WarehouseConfigTest::assertNoWarehouseIsInUse);
         assertThat(warehouse.calls).isEmpty();
+    }
+
+    @Test
+    void aWarehouseThatRunsUnusedIsLogged() {
+        StringWriter logged = new StringWriter();
+        Appender appender = WriterAppender.createAppender(PatternLayout.createDefaultLayout(), null, logged, "test",
+                false, true);
+        appender.start();
+        Logger logger = (Logger) LogManager.getLogger(WarehouseConfig.class);
+        Level before = logger.getLevel();
+        logger.addAppender(appender);
+        logger.setLevel(Level.WARN);
+        try {
+            farm.run(context -> assertThat(logged.toString()).isEmpty());
+            farmWithWarehouse.withPropertyValues("WAREHOUSE_DIRECT=true")
+                    .run(context -> assertThat(logged.toString()).isEmpty());
+
+            farmWithWarehouse.run(context -> assertThat(logged.toString())
+                    .containsOnlyOnce("WAREHOUSE_DIRECT is off"));
+        } finally {
+            logger.setLevel(before);
+            logger.removeAppender(appender);
+            appender.stop();
+        }
     }
 
     /** Farm starts, and a call that comes anyway fails instead of getting a made-up answer. */

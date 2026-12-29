@@ -159,7 +159,7 @@ public class WarehouseFeedingService {
     /**
      * Whether the log holds feed of the warehouse, or is being changed through it. Such a log is edited and deleted
      * through the warehouse whatever the company's status, never against the farm's own stock. Without a warehouse
-     * URL nothing is read.
+     * nothing is read.
      */
     public boolean isDrawnFromWarehouse(String feedLogId) {
         String tenantId = TenantContext.getTenantId();

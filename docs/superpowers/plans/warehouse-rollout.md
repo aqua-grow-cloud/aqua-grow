@@ -103,7 +103,7 @@ REVOKE SELECT ON public.suppliers, public.supplier_feed_types, public.feed_order
 
 | Name | Value |
 |---|---|
-| `AQUAGROW_MODULES` | Has to name `warehouse`, which then runs in `api`'s process. Its settings are in `docs/superpowers/plans/2026-12-28-combined-api.md` |
+| `AQUAGROW_MODULES` | Has to name `warehouse`, which then runs in `api`'s process. Its settings are in `docs/superpowers/plans/2026-12-28-combined-api.md` (`WAREHOUSE_URL` there is no longer used), its time limits in Task 6 of `docs/superpowers/plans/2026-12-28-modular-backend.md` |
 | `WAREHOUSE_DIRECT` | `true`: `api` calls that warehouse. Without `warehouse` in `AQUAGROW_MODULES` it then does not start. Default `false`: `api` calls no warehouse, and every company feeds from its own stock |
 | `WAREHOUSE_READ_TIMEOUT` | Optional; `10s` |
 | `WAREHOUSE_MAX_ATTEMPTS` | Optional; `2` tries of a call that is safe to repeat |
