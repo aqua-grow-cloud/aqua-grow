@@ -1,10 +1,22 @@
 package com.aquagrow.api.warehouse;
 
+import com.aquagrow.api.exception.BusinessException;
 import com.aquagrow.api.exception.WarehouseUnavailableException;
+import org.apache.logging.log4j.Level;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.core.Appender;
+import org.apache.logging.log4j.core.Logger;
+import org.apache.logging.log4j.core.appender.WriterAppender;
+import org.apache.logging.log4j.core.layout.PatternLayout;
+import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.context.ConfigDataApplicationContextInitializer;
+import org.springframework.boot.test.context.assertj.AssertableApplicationContext;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 
+import java.io.StringWriter;
+import java.math.BigDecimal;
+import java.util.List;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -22,12 +34,59 @@ class WarehouseConfigTest {
 
     @Test
     void directIsOffByDefault() {
-        farm.run(context -> assertThat(context).getBean(WarehouseClient.class)
-                .isInstanceOf(RestWarehouseClient.class));
-        farmWithWarehouse.run(context -> {
-            assertThat(context).getBean(WarehouseClient.class).isInstanceOf(RestWarehouseClient.class);
-            assertThat(context.getBean(WarehouseProperties.class).isConfigured()).isFalse();
-        });
+        farm.run(WarehouseConfigTest::assertNoWarehouseIsInUse);
+        farmWithWarehouse.run(WarehouseConfigTest::assertNoWarehouseIsInUse);
+        assertThat(warehouse.calls).isEmpty();
+    }
+
+    @Test
+    void directCanBeOffWithAndWithoutTheWarehouseModule() {
+        farm.withPropertyValues("WAREHOUSE_DIRECT=false").run(WarehouseConfigTest::assertNoWarehouseIsInUse);
+        farmWithWarehouse.withPropertyValues("WAREHOUSE_DIRECT=false")
+                .run(WarehouseConfigTest::assertNoWarehouseIsInUse);
+        assertThat(warehouse.calls).isEmpty();
+    }
+
+    @Test
+    void aWarehouseThatRunsUnusedIsLogged() {
+        StringWriter logged = new StringWriter();
+        Appender appender = WriterAppender.createAppender(PatternLayout.createDefaultLayout(), null, logged, "test",
+                false, true);
+        appender.start();
+        Logger logger = (Logger) LogManager.getLogger(WarehouseConfig.class);
+        Level before = logger.getLevel();
+        logger.addAppender(appender);
+        logger.setLevel(Level.WARN);
+        try {
+            farm.run(context -> assertThat(logged.toString()).isEmpty());
+            farmWithWarehouse.withPropertyValues("WAREHOUSE_DIRECT=true")
+                    .run(context -> assertThat(logged.toString()).isEmpty());
+
+            farmWithWarehouse.run(context -> assertThat(logged.toString())
+                    .containsOnlyOnce("WAREHOUSE_DIRECT is off"));
+        } finally {
+            logger.setLevel(before);
+            logger.removeAppender(appender);
+            appender.stop();
+        }
+    }
+
+    /** Farm starts, and a call that comes anyway fails instead of getting a made-up answer. */
+    private static void assertNoWarehouseIsInUse(AssertableApplicationContext context) {
+        assertThat(context).hasNotFailed();
+        assertThat(context.getBean(WarehouseProperties.class).isConfigured()).isFalse();
+        WarehouseClient client = context.getBean(WarehouseClient.class);
+        assertThat(client).isNotInstanceOf(DirectWarehouseClient.class);
+        List<ThrowingCallable> calls = List.of(client::me, () -> client.requestEnrolment("Company"),
+                client::availability, () -> client.requestAccess("k", "{}"),
+                () -> client.changeAccess("k", "a1", null), client::myAccesses, () -> client.collectToken("a1"),
+                () -> client.draw("k", "t", "{}"), () -> client.returnFeed("k", "i1", BigDecimal.ONE),
+                () -> client.systemCancelDraw("c1", "k"),
+                () -> client.systemReturn("k", "c1", "i1", BigDecimal.ONE),
+                () -> client.systemCloseAccess("c1", "a1"));
+        assertThat(calls).hasSameSizeAs(WarehouseClient.class.getMethods()).allSatisfy(call ->
+                assertThatThrownBy(call).isExactlyInstanceOf(BusinessException.class)
+                        .hasMessage("The feed warehouse is not in use"));
     }
 
     @Test
@@ -37,7 +96,7 @@ class WarehouseConfigTest {
     }
 
     @Test
-    void directNeedsNoUrlAndNoServiceAccount() {
+    void directCallsTheWarehouseOfThisProcess() {
         warehouse.answer = call -> null;
 
         farmWithWarehouse.withPropertyValues("WAREHOUSE_DIRECT=true").run(context -> {

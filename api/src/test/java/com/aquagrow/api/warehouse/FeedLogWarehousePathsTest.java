@@ -60,7 +60,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @AutoConfigureMockMvc
 @Import(PostgresContainerConfig.class)
 @TestPropertySource(properties = {
-        "warehouse.url=http://warehouse.test",
+        "warehouse.direct=true",
         "warehouse.close-retry-delay=PT1H",
         "warehouse.draw-recovery-delay=PT1H",
         "cors.allowed-origins=http://localhost:3000"

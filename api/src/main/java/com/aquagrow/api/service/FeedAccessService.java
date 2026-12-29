@@ -399,7 +399,7 @@ public class FeedAccessService {
                 .orElseThrow(() -> new BusinessException("This batch has no access to warehouse feed. "
                         + "Request feed access first."));
         String linkId = link.getId();
-        Duration callTime = properties.getConnectTimeout().plus(properties.getReadTimeout());
+        Duration callTime = properties.getReadTimeout();
         // Whoever holds the claim is done within one call, so waiting longer than that cannot help
         Instant giveUpAt = Instant.now().plus(callTime).plus(TOKEN_WAIT_MARGIN);
         while (true) {
@@ -471,7 +471,7 @@ public class FeedAccessService {
     }
 
     /**
-     * Closes, with the api's own login, every marked access of every farm. Runs with no user signed in: each link
+     * Closes, in the api's own name, every marked access of every farm. Runs with no user signed in: each link
      * is handled under its own farm's tenant, so the tenant guard holds, and the context is cleared after each. A
      * failure is logged and left for the next run.
      *

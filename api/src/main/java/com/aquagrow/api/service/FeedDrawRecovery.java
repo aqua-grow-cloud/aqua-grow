@@ -23,7 +23,7 @@ import java.util.function.Function;
 import java.util.function.Predicate;
 
 /**
- * Finishes what a request left halfway, for every farm, with api's own warehouse login:
+ * Finishes what a request left halfway, for every farm, in api's own name:
  * <ul>
  *   <li>a draw still pending after {@code warehouse.draw-recovery-after} (5 minutes) is cancelled at the warehouse,
  *   which gives back all it issued, restores what it replaced and blocks a late draw under its key. A cancel the

@@ -9,7 +9,7 @@ import org.springframework.security.oauth2.jwt.Jwt;
 
 /**
  * The company a warehouse call is made for, taken from the signed-in user and never from the request. The warehouse
- * takes it on trust from the api's service account, so this is where it is decided.
+ * takes it on trust from the api, so this is where it is decided.
  */
 public final class SignedInWarehouseCompany {
 

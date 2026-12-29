@@ -27,17 +27,17 @@ import java.util.function.Function;
 import java.util.function.Supplier;
 
 /**
- * The {@link WarehouseClient} for a warehouse in the same process. To farm it behaves as {@link RestWarehouseClient}
- * does: the same exceptions with the same status and message, and the same tries.
+ * The {@link WarehouseClient} for a warehouse in the same process. A refusal keeps the status and message that the
+ * warehouse's REST API answers, and a call that is safe to repeat is tried again after no usable answer.
  * <p>
  * Every call runs on a thread of this client, which has nothing of farm's: no transaction, session, tenant or user.
  * <p>
- * The read timeout counts from the moment the call is handed over. After it the outcome is unknown, as over REST: a
- * call that has started finishes, and one still waiting for a thread never runs.
+ * The read timeout counts from the moment the call is handed over. After it the outcome is unknown: a call
+ * that has started finishes, and one still waiting for a thread never runs.
  */
 public class DirectWarehouseClient implements WarehouseClient, AutoCloseable {
 
-    // As RestWarehouseClient, so that logging settings hold for both
+    // Named after the interface, so that log lines and logging settings stay as they were
     private static final Logger log = LoggerFactory.getLogger(WarehouseClient.class);
 
     private static final int THREADS = 5;
@@ -131,7 +131,7 @@ public class DirectWarehouseClient implements WarehouseClient, AutoCloseable {
         return send(repeatable, () -> request.apply(named));
     }
 
-    /** Tries a repeatable request again after no usable answer, by the rule of {@link RestWarehouseClient}. */
+    /** Tries a repeatable request again after no usable answer, up to {@code warehouse.max-attempts}. */
     private <T> T send(boolean repeatable, Supplier<T> request) {
         int attempts = repeatable ? Math.max(1, properties.getMaxAttempts()) : 1;
         for (int attempt = 1; ; attempt++) {
@@ -199,7 +199,7 @@ public class DirectWarehouseClient implements WarehouseClient, AutoCloseable {
         return pool.getQueue().size();
     }
 
-    /** As over REST, where only a 4xx is a refusal and a 401 is about the api's own sign-in. */
+    /** Only a 4xx is a refusal. A 401 would be about the api itself, not about the request. */
     private static RuntimeException refused(FeedWarehouseRefusal refusal) {
         int status = refusal.getStatus();
         if (status < 400 || status > 499 || status == 401) {

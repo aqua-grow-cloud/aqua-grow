@@ -72,7 +72,7 @@ import static org.mockito.Mockito.when;
 @PostgresTest
 @Import({FeedAccessService.class, CompanyFeedStatusService.class, FeedAccessCloseJob.class, HarvestService.class,
         BatchService.class, FishStockBalanceService.class, FeedAccessServiceTest.Config.class})
-@TestPropertySource(properties = "warehouse.url=http://warehouse.test")
+@TestPropertySource(properties = "warehouse.direct=true")
 class FeedAccessServiceTest {
 
     private static final String TENANT = "tenant-1";
@@ -108,8 +108,7 @@ class FeedAccessServiceTest {
     void setUp() {
         jdbcTemplate.execute("TRUNCATE feed_access_links, feed_company_statuses, harvest_logs, fish_stock_events, "
                 + "fish_stock_balances, fish_seeds, batches, ponds, fish_types CASCADE");
-        properties.setUrl("http://warehouse.test");
-        properties.setConnectTimeout(Duration.ofSeconds(3));
+        properties.setDirect(true);
         properties.setReadTimeout(Duration.ofSeconds(10));
         signIn(TENANT, COMPANY);
         northId = pond("North");
@@ -158,7 +157,7 @@ class FeedAccessServiceTest {
 
     @Test
     void askingToEnrolNeedsAWarehouse() {
-        properties.setUrl("");
+        properties.setDirect(false);
 
         assertThatThrownBy(() -> service.requestEnrolment("Blue Farm")).isInstanceOf(BusinessException.class);
         verify(warehouse, never()).requestEnrolment(anyString());
@@ -352,7 +351,6 @@ class FeedAccessServiceTest {
     @Test
     void waitingForAnotherCallersTokenIsBounded() {
         service.request("k-1", request(batchId));
-        properties.setConnectTimeout(Duration.ofMillis(100));
         properties.setReadTimeout(Duration.ofMillis(200));
         holdTheClaimElsewhere();
 
@@ -567,7 +565,7 @@ class FeedAccessServiceTest {
 
     @Test
     void withoutAWarehouseTheOverviewIsEmptyAndNothingIsCalled() {
-        properties.setUrl(null);
+        properties.setDirect(false);
 
         FeedAccessOverview overview = service.overview(null);
 

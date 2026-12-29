@@ -17,7 +17,7 @@
 | 1. One process | both | `2026-12-28-combined-api.md`, Tasks 1 to 6, with the corrections below | As written there |
 | 2. Boundaries | aqua-grow, one PR | Task 1 | Revert |
 | 3. Direct calls, switched off | aqua-grow, one PR | Tasks 2 to 5 | Leave it off |
-| 4. Switch on | config, one PR per task | Tasks 6 and 7 | `WAREHOUSE_DIRECT=false` |
+| 4. Switch on | config, one PR per task | Tasks 6 and 7 | See Task 6 |
 | 5. Clean up | all | Tasks 8 and 9, and Task 7 of the combined plan | Harder, so last |
 
 Release 1 frees the memory. Do it before the finance switch, while finance is empty. The later releases can wait.
@@ -42,7 +42,8 @@ Already included in `2026-12-28-combined-api.md`; listed here for the reasons.
 - Farm may use `com.aquagrow.warehouse.contract` and nothing else of another module. Finance and warehouse may use no other module.
 - Farm compiles against `:warehouse:contract` only. `:warehouse` and `:finance` stay `runtimeOnly`.
 - Request keys, stored request bodies and the recovery job stay: a crash between two commits is still possible.
-- `WAREHOUSE_DIRECT` unset means REST, exactly as before.
+- `WAREHOUSE_DIRECT` unset means REST, exactly as before, until Task 9 removes REST. After that it means no warehouse:
+  every company feeds from its own stock.
 - Spring Modulith is `2.2.0`, added to `gradle/libs.versions.toml`.
 - One pull request per release or task as listed. Never merge; a human does. No `kubectl apply`.
 
@@ -275,19 +276,21 @@ Do Step 1 before Step 2, or in the same change:
     that waits longer for a table fails, and `api` then does not start. Check this before a later schema change.
   - A stop can take 140 s in the worst case. Raise `terminationGracePeriodSeconds` to 150, or shorten
     `spring.lifecycle.timeout-per-shutdown-phase` in the three modules so that the stop fits the grace period.
-- [ ] **Step 2:** Set `WAREHOUSE_DIRECT=true` in `apps/api/base/api/deployment.yaml`. Keep `WAREHOUSE_URL` and the service login, which are the way back. Render every overlay.
+- [ ] **Step 2:** Set `WAREHOUSE_DIRECT=true` in `apps/api/base/api/deployment.yaml`. Keep `WAREHOUSE_URL` and the service login, which are the way back until Task 9. Render every overlay.
 - [ ] **Step 3:** Merge outside farm working hours, then check:
   - a real feeding from the warehouse and its deletion work, with matching records on both sides
   - `Direct call for company` lines appear, and no new `Service call for company` lines do
   - after a day, no feed draw is still pending and memory is below 650 MiB
 
-**Going back:** set it to `false`. Request keys are the same on both paths, so open draws carry on.
+**Going back:** only with an image from before Task 9 Step 2, and with `WAREHOUSE_URL`, the service login and the Service
+it names still in place: set it to `false`. Request keys are the same on both paths, so open draws carry on. **With a
+later image never set it to `false`:** every company would feed from its own stock. See `warehouse-rollout.md`.
 
 ### Task 7: Make the pools smaller
 
 Now up to 30 connections, 15 of them kept idle.
 
-- [ ] **Step 1:** Set a maximum of 5 and 1 idle for finance and warehouse through `FINANCE_SPRING_DATASOURCE_HIKARI_MAXIMUMPOOLSIZE`, `..._MINIMUMIDLE` and the `WAREHOUSE_` ones. Farm keeps 10 and gets 2 idle. First run `measure-backend.sh direct` with these values: no failed request and no Hikari timeout in the log.
+- [ ] **Step 1:** Set a maximum of 5 and 1 idle for finance and warehouse through `FINANCE_SPRING_DATASOURCE_HIKARI_MAXIMUMPOOLSIZE`, `..._MINIMUMIDLE` and the `WAREHOUSE_` ones. Farm keeps 10 and gets 2 idle. First run `measure-backend.sh` with these values: no failed request and no Hikari timeout in the log.
 - [ ] **Step 2:** Merge and check `pg_stat_activity` after a day: at most 20 connections, about 4 at rest.
 
 **Going back:** revert.
@@ -307,7 +310,9 @@ Start two weeks after Task 6 without a rollback.
 ### Task 9: Retire the internal REST path and report
 
 - [ ] **Step 1:** Carry out Task 7 of the combined plan.
-- [ ] **Step 2:** Ask the user before this one, since it removes the way back to REST: delete `RestWarehouseClient`, its test, the `warehouse.url` and `warehouse.system.*` settings and the setting `warehouse.direct`. Then remove the Keycloak client `aqua-grow-api-warehouse` in `aqua-grow-infrastructure` (`terraform/stacks/keycloak-base/warehouse.tf`) and its secret. The warehouse's REST endpoints stay.
+- [ ] **Step 2:** Ask the user before this one, since it removes the way back to REST: delete `RestWarehouseClient`, its test and the `warehouse.url` and `warehouse.system.*` settings. Then remove the Keycloak client `aqua-grow-api-warehouse` in `aqua-grow-infrastructure` (`terraform/stacks/keycloak-base/warehouse.tf`) and its secret. The warehouse's REST endpoints stay.
+  - `warehouse.direct` stays, as a safeguard. With `true`, `api` does not start without the warehouse in its process, so a wrong deployment cannot silently put companies back on their own stock. Without the setting, `api` alone and local runs still start and use no warehouse.
+  - From then on `WAREHOUSE_DIRECT=false` is no longer the way back named in release 4 and Task 6: it puts every company on its own stock. See `warehouse-rollout.md`.
 - [ ] **Step 3:** Update `AGENTS.md` (modules, contract, boundary test) and write `docs/superpowers/specs/<date>-modular-backend-report.md`: architecture before and after, module diagram from Modulith's `Documenter`, moved components, manifest changes, memory and CPU before and after from the live cluster, test results, known limits, follow-ups.
 
 ---
