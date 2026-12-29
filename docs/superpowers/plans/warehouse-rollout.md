@@ -1,7 +1,8 @@
 # Feed warehouse rollout
 
 How to put the feed warehouse into service and move companies onto it, in order. Until step 6 nothing changes for
-any farm: with `WAREHOUSE_URL` unset, or a company not switched on, `api` feeds from the company's own stock as today.
+any farm: with `WAREHOUSE_URL` unset and `WAREHOUSE_DIRECT` off, or a company not switched on, `api` feeds from the
+company's own stock as today.
 
 Spec: `docs/superpowers/specs/2026-12-19-feed-warehouse-service-design.md`, and for how `api` signs in
 `docs/superpowers/specs/2026-12-23-warehouse-service-account-design.md`.
@@ -114,7 +115,7 @@ REVOKE SELECT ON public.suppliers, public.supplier_feed_types, public.feed_order
 
 ### api
 
-`api` keeps today's behaviour until `WAREHOUSE_URL` is set. Add to its deployment:
+`api` keeps today's behaviour until `WAREHOUSE_URL` is set or `WAREHOUSE_DIRECT` is `true`. Add to its deployment:
 
 | Name | Value |
 |---|---|
@@ -125,10 +126,20 @@ REVOKE SELECT ON public.suppliers, public.supplier_feed_types, public.feed_order
 | `WAREHOUSE_CONNECT_TIMEOUT`, `WAREHOUSE_READ_TIMEOUT` | Optional; `3s`, `10s` |
 | `WAREHOUSE_TOKEN_REFRESH_MARGIN` | Optional; `30s` before expiry |
 | `WAREHOUSE_MAX_ATTEMPTS` | Optional; `2` tries of a call that is safe to repeat |
-| `WAREHOUSE_DIRECT` | Optional; `false`. `true`: `api` calls the warehouse in its own process instead of over REST. Needs `warehouse` in `AQUAGROW_MODULES`, otherwise `api` does not start. The URL and the service client are then not used; keep them set as the way back |
+| `WAREHOUSE_DIRECT` | Optional; `false`. `true`: `api` calls the warehouse in its own process instead of over REST. Needs `warehouse` in `AQUAGROW_MODULES`, otherwise `api` does not start. The URL and the service client are then not used; keep them set as the way back (below) |
 
 `warehouse.status-cache-ttl` (default 60 seconds) is how long `api` trusts the warehouse's last answer on whether a
 company is switched on, so a switch on or suspend takes effect within that time.
+
+**Going back from direct calls.** First check that `WAREHOUSE_URL`, `WAREHOUSE_SYSTEM_CLIENT_ID` and
+`WAREHOUSE_SYSTEM_CLIENT_SECRET` are still set. Then set `WAREHOUSE_DIRECT=false` and restart `api`. Pending draws
+carry on under the same keys. Without the URL `api` still starts, but every company silently goes back to its own
+stock, the recovery of unfinished draws and returns stops, and editing or deleting a log drawn from the warehouse
+changes the company's own stock instead. Without the service login every warehouse call fails.
+
+**Keycloak does not limit direct calls.** They use no token, so removing `wh_draw`, `wh_return` or `wh_read` from the
+service client, or disabling that client, does not stop them. Turning `WAREHOUSE_DIRECT` off does: calls then go over
+REST, where Keycloak applies again. To stop one company from drawing, suspend it in the warehouse.
 
 ## 2. Keycloak (realm `aqua-grow`)
 
@@ -286,7 +297,7 @@ so keep these up:
   as soon as the warehouse is back from an unexpected stop; it takes effect within 60 seconds. While suspended, their
   new logs come off their own stock in Aqua Grow, not the warehouse's, so afterwards settle that feed between the
   warehouse and the company (a stock adjustment in the warehouse, a correction of the company's own stock) and switch
-  them on again. Unset `WAREHOUSE_URL` only as the last resort described at the end.
+  them on again. Unset `WAREHOUSE_URL` and turn `WAREHOUSE_DIRECT` off only as the last resort described at the end.
 
 ## Switching a company back
 
@@ -306,4 +317,5 @@ enrolled under the name given).
 Leave `WAREHOUSE_URL` set (or `WAREHOUSE_DIRECT` on) while any company has feed logs drawn from the warehouse. With
 neither, every company is back on its own stock at once, but `api` then no longer knows which logs drew from the
 warehouse: editing or deleting one would change the company's own stock instead of giving the feed back, and unfinished
-draws and returns are no longer recovered. Suspend companies instead; unset `WAREHOUSE_URL` only as a last resort.
+draws and returns are no longer recovered. Suspend companies instead; unset `WAREHOUSE_URL` and turn
+`WAREHOUSE_DIRECT` off only as a last resort.
