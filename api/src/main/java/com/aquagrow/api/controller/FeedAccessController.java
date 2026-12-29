@@ -7,7 +7,7 @@ import com.aquagrow.api.dto.FeedAccessRequest;
 import com.aquagrow.api.dto.FeedAccessView;
 import com.aquagrow.api.exception.BusinessException;
 import com.aquagrow.api.service.FeedAccessService;
-import com.aquagrow.api.warehouse.WarehouseApi;
+import com.aquagrow.warehouse.contract.WarehouseApi;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.util.StringUtils;

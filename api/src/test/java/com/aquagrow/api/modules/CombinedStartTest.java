@@ -9,6 +9,7 @@ import com.nimbusds.jose.jwk.RSAKey;
 import com.nimbusds.jose.jwk.gen.RSAKeyGenerator;
 import com.nimbusds.jwt.JWTClaimsSet;
 import com.nimbusds.jwt.SignedJWT;
+import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 import liquibase.Contexts;
 import liquibase.LabelExpression;
@@ -20,8 +21,10 @@ import liquibase.resource.DirectoryResourceAccessor;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.MethodOrderer;
+import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Order;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.TestInstance;
 import org.junit.jupiter.api.TestMethodOrder;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -29,8 +32,11 @@ import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.testcontainers.containers.Container.ExecResult;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 import org.testcontainers.utility.MountableFile;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
 
 import java.io.IOException;
+import java.math.BigDecimal;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.ServerSocket;
@@ -43,13 +49,21 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.sql.Connection;
 import java.sql.DriverManager;
+import java.sql.Statement;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.LocalDate;
+import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.Date;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
+import java.util.function.BooleanSupplier;
 import java.util.stream.Stream;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -58,7 +72,8 @@ import static org.assertj.core.api.Assertions.assertThat;
  * The api with warehouse and finance in one process, as production runs them: a process of its own, because the
  * settings come from environment variables, on a database that the separate services already filled.
  * <p>
- * One process serves every test that only reads from it. The test that stops it runs last.
+ * One process serves every test that only reads from it. The test that stops it runs last. The feedings then run once
+ * over REST and once with direct calls, each in processes of their own.
  */
 @TestMethodOrder(MethodOrderer.OrderAnnotation.class)
 class CombinedStartTest {
@@ -68,10 +83,16 @@ class CombinedStartTest {
     private static final String WAREHOUSE = "aquagrow_warehouse";
     private static final String FINANCE = "aquagrow_finance";
     private static final String PASSWORD = "secret";
+    private static final ZoneId ZONE = ZoneId.of("Asia/Kolkata");
+    /** Of the warehouse. Read once, so that a run past midnight still names one day. */
+    private static final LocalDate TODAY = LocalDate.now(ZONE);
+    /** Stands for the address of the warehouse in the same process, whose port is chosen at its start. */
+    private static final String WAREHOUSE_PORT_URL = "http://the-warehouse-of-this-process";
     private static final String ISSUER = "http://sso.test/realms/aqua-grow";
     /** Takes seconds on a quiet machine. Long, because CI shares a Mac that can be busy enough to need minutes. */
     private static final Duration START_TIMEOUT = Duration.ofMinutes(15);
 
+    private static final JsonMapper JSON = JsonMapper.builder().build();
     private static final HttpClient HTTP = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build();
 
     private static final PostgreSQLContainer POSTGRES = new PostgreSQLContainer("postgres:15-alpine")
@@ -86,6 +107,8 @@ class CombinedStartTest {
 
     private static RSAKey signingKey;
     private static HttpServer keyServer;
+    /** What {@link #keyServer} was asked, as method and URI. The URI is absolute if it was asked as a proxy. */
+    private static final List<String> KEY_SERVER_REQUESTS = new CopyOnWriteArrayList<>();
     private static List<Integer> releasedChangesets;
     private static Combined combined;
 
@@ -192,6 +215,480 @@ class CombinedStartTest {
                 "WarehouseHikariPool - Shutdown completed");
     }
 
+    /** Farm as it runs today: it calls the warehouse of its own process over REST, signed in as its service account. */
+    @Nested
+    class OverRest extends Feedings {
+
+        @Override
+        Map<String, String> route() {
+            return Map.of(
+                    "WAREHOUSE_URL", WAREHOUSE_PORT_URL,
+                    "WAREHOUSE_SYSTEM_TOKEN_URI", keyServerUrl() + "/token",
+                    "WAREHOUSE_SYSTEM_CLIENT_ID", "aqua-grow-api-warehouse",
+                    "WAREHOUSE_SYSTEM_CLIENT_SECRET", "secret");
+        }
+
+        @Override
+        void assertRoute(Combined process, Customer customer) {
+            assertThat(process.output()).contains("Service call for company " + customer.companyId())
+                    .doesNotContain("Direct call for company");
+        }
+
+        @Override
+        void assertRouteOfRecovery() {
+            assertThat(KEY_SERVER_REQUESTS).contains("POST /token");
+        }
+    }
+
+    /**
+     * No URL and no sign-in for the service account. Every HTTP request of the process goes to {@link #keyServer} as
+     * its proxy, also one to localhost, so that a REST call would be seen, whatever its address.
+     */
+    @Nested
+    class WithDirectCalls extends Feedings {
+
+        @Override
+        Map<String, String> route() {
+            return Map.of(
+                    "WAREHOUSE_DIRECT", "true",
+                    "JAVA_TOOL_OPTIONS", "-Dhttp.proxyHost=localhost -Dhttp.proxyPort="
+                            + keyServer.getAddress().getPort() + " -Dhttp.nonProxyHosts=");
+        }
+
+        @Override
+        void assertRoute(Combined process, Customer customer) {
+            assertThat(process.output()).contains("Direct call for company " + customer.companyId());
+            assertNoRestCall(process);
+        }
+
+        @Override
+        void assertRouteOfRecovery() {
+            assertThat(KEY_SERVER_REQUESTS).isEmpty();
+        }
+
+        /** Uses every call farm makes for a signed-in user. The recovery is in the test that kills the process. */
+        @Test
+        void noRestCallIsMade() throws Exception {
+            String asking = newCompany();
+            assertThat(farmOf(process, asking).send("POST", "/api/feed-access/enrolment", Map.of("name", "Asking"))
+                    .get("companyStatus").asString()).isEqualTo("REQUESTED");
+            Customer customer = newCustomer(process);
+            JsonNode overview = customer.farm().send("GET", "/api/feed-access", null);
+            assertThat(overview.get("reachable").asBoolean()).isTrue();
+            assertThat(overview.get("availability")).anySatisfy(available ->
+                    assertThat(available.get("feedType").asString()).isEqualTo(customer.feedType()));
+            customer.farm().send("POST", "/api/feed-access/" + customer.accessId() + "/changes", Map.of("feedTypes",
+                    List.of(customer.feedType()), "maxKgPerDay", 60, "validTo", TODAY.plusDays(40).toString()));
+            String logId = customer.feed("1").get("id").asString();
+            customer.farm().send("DELETE", "/api/feed-logs/" + logId, null);
+            assertThat(customer.stock()).isEqualByComparingTo("100");
+
+            for (String call : List.of("requestEnrolment", "me", "availability", "requestAccess", "myAccesses",
+                    "changeAccess", "collectToken", "draw", "returnFeed")) {
+                assertThat(process.output()).containsPattern("Direct call for company [^\n]*: " + call + "\\R");
+            }
+            assertNoRestCall(process);
+        }
+
+        /**
+         * The warehouse keeps the first try waiting past the read timeout, so farm's second try runs beside it. Both
+         * end once the warehouse goes on.
+         */
+        @Test
+        void twoTriesAtOnceDrawOnce() throws Exception {
+            // Set up in the process with the usual timeout. Feeding also collects the token
+            Customer customer = newCustomer(process);
+            customer.feed("1");
+            Map<String, String> changes = new HashMap<>(route());
+            changes.put("WAREHOUSE_READ_TIMEOUT", "5s");
+            changes.putAll(WITHOUT_RECOVERY);
+
+            try (Combined hasty = new Combined(changes)) {
+                hasty.awaitReady();
+                Customer there = customer.in(hasty);
+                String key = UUID.randomUUID().toString();
+                CompletableFuture<HttpResponse<String>> answer;
+                try (Lock ignored = new Lock("select 1 from warehouse.stock_items where feed_type = '"
+                        + customer.feedType() + "' for update")) {
+                    answer = there.feedAsync("10", key);
+                    await("two tries in the warehouse", () -> waitingForALock(WAREHOUSE) == 2
+                            || answer.isDone());
+                    assertThat(waitingForALock(WAREHOUSE)).as(hasty::output).isEqualTo(2);
+                    assertThat(customer.issues()).hasSize(1);
+                }
+
+                // On a slow machine the second try can time out too. Then the user sends the same request again
+                HttpResponse<String> response = answer.join();
+                if (response.statusCode() != 200) {
+                    assertThat(response.body()).contains("cannot be reached");
+                    await("the feeding", () -> there.feedAsync("10", key).join().statusCode() == 200);
+                    response = there.feedAsync("10", key).join();
+                }
+
+                assertThat(hasty.output()).contains("The feed warehouse did not answer within PT5S",
+                        "Asking the feed warehouse again after no usable answer");
+                assertRoute(hasty, customer);
+                assertThat(waitingForALock(WAREHOUSE)).isZero();
+                assertThat(customer.stock()).isEqualByComparingTo("89");
+                assertThat(customer.issues()).hasSize(2);
+                assertThat(customer.keys("draws.create")).hasSize(2);
+                assertThat(customer.logs()).hasSize(2);
+                Map<String, Object> log = customer.log(JSON.readTree(response.body()).get("id").asString());
+                assertThat(log).containsEntry("amount", 10.0);
+                assertBothSidesMatch(customer);
+            }
+        }
+
+        private void assertNoRestCall(Combined process) {
+            assertThat(process.output()).doesNotContain("Service call for company",
+                    "The feed warehouse did not answer:", "Sign-in for the feed warehouse failed");
+            // The keys, for the users' tokens, show that requests do come through the proxy
+            assertThat(KEY_SERVER_REQUESTS).isNotEmpty().containsOnly("GET " + keyServerUrl() + "/certs");
+        }
+    }
+
+    /** Feedings of companies that feed from the warehouse. Every test has companies and a feed type of its own. */
+    @TestInstance(TestInstance.Lifecycle.PER_CLASS)
+    @TestMethodOrder(MethodOrderer.OrderAnnotation.class)
+    abstract class Feedings {
+
+        /** So that a feeding is undone only where a test expects it, however slow the machine is. */
+        static final Map<String, String> WITHOUT_RECOVERY = Map.of(
+                "WAREHOUSE_DRAW_RECOVERY_DELAY", "PT24H", "WAREHOUSE_DRAW_RECOVERY_AFTER", "PT24H");
+
+        Combined process;
+
+        /** The variables that decide how farm calls the warehouse. */
+        abstract Map<String, String> route();
+
+        /** The company's calls to the warehouse went this way and no other. */
+        abstract void assertRoute(Combined process, Customer customer);
+
+        /** Called when only the recovery has used the new process, so {@link #KEY_SERVER_REQUESTS} are all its own. */
+        abstract void assertRouteOfRecovery();
+
+        @BeforeAll
+        void start() throws Exception {
+            KEY_SERVER_REQUESTS.clear();
+            Map<String, String> changes = new HashMap<>(route());
+            changes.putAll(WITHOUT_RECOVERY);
+            process = new Combined(changes);
+            process.awaitReady();
+        }
+
+        @AfterAll
+        void stop() {
+            if (process != null) {
+                process.close();
+            }
+        }
+
+        @Test
+        void aFeedingDrawsAndItsDeletionReturns() throws Exception {
+            Customer customer = newCustomer(process);
+            String key = UUID.randomUUID().toString();
+
+            JsonNode fed = customer.feed("12.5", key);
+
+            String logId = fed.get("id").asString();
+            assertThat(customer.feed("12.5", key).get("id").asString()).as("the same request again").isEqualTo(logId);
+            assertThat(customer.log(logId)).containsEntry("amount", 12.5).containsEntry("tenant_id",
+                    customer.companyId());
+            assertThat(customer.stock()).isEqualByComparingTo("87.5");
+            Map<String, Object> issue = customer.issues().getFirst();
+            assertThat(issue).containsEntry("account_id", customer.companyId())
+                    .containsEntry("access_id", customer.accessId()).containsEntry("batch_id", customer.batchId())
+                    .containsEntry("feed_type", customer.feedType());
+            assertThat(customer.keys("draws.create")).hasSize(1);
+            assertBothSidesMatch(customer);
+
+            customer.farm().send("DELETE", "/api/feed-logs/" + logId, null);
+
+            assertThat(customer.stock()).isEqualByComparingTo("100");
+            assertThat(customer.logs()).isEmpty();
+            assertThat(customer.issues()).singleElement().satisfies(returned ->
+                    assertThat((BigDecimal) returned.get("returned_kg")).isEqualByComparingTo("12.5"));
+            assertThat(database().queryForList("select return_key from feed_returns where tenant_id = ?"
+                    + " and state = 'DONE' and kg = 12.5", String.class, customer.companyId()))
+                    .hasSize(1).isEqualTo(customer.keys("draws.return"));
+            assertBothSidesMatch(customer);
+            assertRoute(process, customer);
+        }
+
+        @Test
+        void companiesStayApartOnBothSides() throws Exception {
+            Customer a = newCustomer(process);
+            Customer b = newCustomer(process);
+            String logOfA = a.feed("10").get("id").asString();
+
+            // Farm's side: B's user names what belongs to A
+            JsonNode seenByB = b.farm().send("GET", "/api/feed-access", null);
+            assertThat(seenByB.get("accesses")).singleElement().satisfies(access ->
+                    assertThat(access.get("id").asString()).isEqualTo(b.accessId()));
+            assertThat(b.farm().send("GET", "/api/feed-access?batchId=" + a.batchId(), null).get("accesses"))
+                    .isEmpty();
+            assertThat(b.farm().refusal("POST", "/api/feed-logs", a.feeding("1")))
+                    .contains("This batch has no access to warehouse feed");
+            assertThat(b.farm().refusal("DELETE", "/api/feed-logs/" + logOfA, null)).contains("Not found");
+
+            // The warehouse's side: as if farm had mixed up the two, B's record names A's access, with A's token
+            assertThat(database().update("update feed_access_links b set access_id = a.access_id,"
+                    + " feed_token = a.feed_token from feed_access_links a"
+                    + " where a.tenant_id = ? and a.feed_token is not null and b.tenant_id = ?",
+                    a.companyId(), b.companyId())).isEqualTo(1);
+            assertThat(b.farm().refusal("POST", "/api/feed-logs", b.feeding("1"))).contains("\"Not found\"");
+            // It was the warehouse that refused: the call went out for B. A 404 leaves the draw to the recovery
+            assertThat(process.output()).containsPattern("call for company " + b.companyId()
+                    + ", account " + b.companyId() + ", user user: (draw|POST /api/draws)\\R");
+            assertThat(b.drawStates()).containsExactly("PENDING");
+            assertThat(b.issues()).isEmpty();
+            assertThat(b.keys("draws.create")).isEmpty();
+            assertThat(b.logs()).isEmpty();
+            assertThat(b.stock()).isEqualByComparingTo("100");
+
+            // Nothing of A has changed, and A still draws
+            assertThat(a.stock()).isEqualByComparingTo("90");
+            a.feed("5");
+            assertThat(a.stock()).isEqualByComparingTo("85");
+            assertThat(a.issues()).hasSize(2);
+            assertBothSidesMatch(a);
+            assertRoute(process, a);
+            assertRoute(process, b);
+        }
+
+        @Test
+        @Order(Integer.MAX_VALUE)
+        void aKilledProcessLeavesNoLostFeed() throws Exception {
+            Customer customer = newCustomer(process);
+            String key = UUID.randomUUID().toString();
+            try (Lock ignored = new Lock("lock table feed_logs in exclusive mode")) {
+                CompletableFuture<HttpResponse<String>> answer = customer.feedAsync("10", key);
+                await("farm to save the feeding", () -> answer.isDone() || waitingForALock(API) == 1);
+                assertThat(answer).as(process::output).isNotDone();
+                assertThat(customer.issues()).as("the draw is committed").hasSize(1);
+                assertThat(customer.stock()).isEqualByComparingTo("90");
+
+                process.process.destroyForcibly();
+
+                assertThat(process.exitCode(Duration.ofMinutes(5))).as("128 + SIGKILL").isEqualTo(137);
+                assertThat(answer).failsWithin(Duration.ofMinutes(1));
+            }
+            assertThat(customer.logs()).isEmpty();
+            assertThat(customer.drawStates()).containsExactly("PENDING");
+            assertThat(customer.stock()).isEqualByComparingTo("90");
+            assertRoute(process, customer);
+
+            KEY_SERVER_REQUESTS.clear();
+            Map<String, String> changes = new HashMap<>(route());
+            changes.put("WAREHOUSE_DRAW_RECOVERY_DELAY", "PT1S");
+            changes.put("WAREHOUSE_DRAW_RECOVERY_AFTER", "PT1S");
+            process = new Combined(changes);
+            process.awaitReady();
+            await("the recovery", () -> customer.drawStates().equals(List.of("UNDONE")));
+
+            assertThat(customer.stock()).isEqualByComparingTo("100");
+            assertThat(customer.issues()).singleElement().satisfies(issue ->
+                    assertThat((BigDecimal) issue.get("returned_kg")).isEqualByComparingTo("10"));
+            assertThat(customer.logs()).isEmpty();
+            // The warehouse has cancelled the key, so a draw that comes late is refused
+            assertThat(database().queryForList("select k.burned from warehouse.idempotency_keys k"
+                    + " join feed_draws d on d.warehouse_key = k.idem_key and d.company_id = k.tenant_id"
+                    + " where d.tenant_id = ?", Boolean.class, customer.companyId())).containsExactly(true);
+            assertBothSidesMatch(customer);
+            assertRouteOfRecovery();
+            // The user's retry under the same key says so and draws nothing
+            assertThat(customer.in(process).farm().refusal("POST", "/api/feed-logs", customer.feeding("10"), key))
+                    .contains("This feeding was not saved. Log it again.");
+            assertThat(customer.stock()).isEqualByComparingTo("100");
+        }
+    }
+
+    /**
+     * What farm and the warehouse hold for the company agree: every feed log stands for what is left of its issue,
+     * every issue without a log is returned in full, every draw and return of farm is known to the warehouse under its
+     * key, none waits, and the stock is what the issues took.
+     */
+    private static void assertBothSidesMatch(Customer customer) {
+        String company = customer.companyId();
+        List<Map<String, Object>> farm = database().queryForList("select i.issue_id as id, i.kg as kg"
+                + " from feed_logs l join feed_log_issues i on i.feed_log_id = l.id and i.tenant_id = l.tenant_id"
+                + " where l.tenant_id = ? and l.amount = i.kg order by 1", company);
+        assertThat(farm).hasSameSizeAs(customer.logs());
+        assertThat(farm).isEqualTo(database().queryForList("select id, kg - returned_kg as kg"
+                + " from warehouse.feed_issues where tenant_id = ? and kg > returned_kg order by 1", company));
+        assertThat(database().queryForList("select id from feed_draws where tenant_id = ? and state = 'PENDING'"
+                + " union all select id from feed_returns where tenant_id = ? and state = 'PENDING'", String.class,
+                company, company)).as("pending").isEmpty();
+        assertThat(database().queryForList("select warehouse_key from feed_draws where tenant_id = ?"
+                + " and warehouse_key is not null union all select return_key from feed_returns where tenant_id = ?"
+                + " order by 1", String.class, company, company))
+                .isEqualTo(database().queryForList("select idem_key from warehouse.idempotency_keys"
+                        + " where tenant_id = ? and operation like 'draws.%' order by 1", String.class, company));
+        assertThat(customer.stock()).isEqualByComparingTo(new BigDecimal(100).subtract(database().queryForObject(
+                "select coalesce(sum(kg - returned_kg), 0) from warehouse.feed_issues where tenant_id = ?",
+                BigDecimal.class, company)));
+    }
+
+    /** A company that feeds from the warehouse, with a batch, its approved access and 100 kg of its own feed type. */
+    private record Customer(User farm, String batchId, String feedType, String accessId) {
+
+        String companyId() {
+            return farm.companyId();
+        }
+
+        Customer in(Combined process) {
+            return new Customer(farmOf(process, companyId()), batchId, feedType, accessId);
+        }
+
+        Map<String, Object> feeding(String kg) {
+            return Map.of("batchId", batchId, "date", TODAY.toString(), "feedType", feedType, "amount",
+                    new BigDecimal(kg), "time", "08:00");
+        }
+
+        JsonNode feed(String kg) throws Exception {
+            return feed(kg, UUID.randomUUID().toString());
+        }
+
+        JsonNode feed(String kg, String key) throws Exception {
+            return farm.send("POST", "/api/feed-logs", feeding(kg), key);
+        }
+
+        CompletableFuture<HttpResponse<String>> feedAsync(String kg, String key) {
+            return HTTP.sendAsync(farm.request("POST", "/api/feed-logs", feeding(kg), key),
+                    HttpResponse.BodyHandlers.ofString());
+        }
+
+        BigDecimal stock() {
+            return database().queryForObject("select on_hand_kg from warehouse.stock_items where feed_type = ?",
+                    BigDecimal.class, feedType);
+        }
+
+        List<Map<String, Object>> issues() {
+            return database().queryForList("select * from warehouse.feed_issues where tenant_id = ?", companyId());
+        }
+
+        List<Map<String, Object>> logs() {
+            return database().queryForList("select * from feed_logs where tenant_id = ?", companyId());
+        }
+
+        Map<String, Object> log(String id) {
+            return database().queryForMap("select * from feed_logs where id = ?", id);
+        }
+
+        List<String> drawStates() {
+            return database().queryForList("select state from feed_draws where tenant_id = ?", String.class,
+                    companyId());
+        }
+
+        List<String> keys(String operation) {
+            return database().queryForList("select idem_key from warehouse.idempotency_keys where tenant_id = ?"
+                    + " and operation = ?", String.class, companyId(), operation);
+        }
+    }
+
+    /** A signed-in user of one side: a manager at the farm, or the warehouse's operator. */
+    private record User(int port, String companyId, String audience, String role) {
+
+        JsonNode send(String method, String path, Object body) throws Exception {
+            return send(method, path, body, UUID.randomUUID().toString());
+        }
+
+        JsonNode send(String method, String path, Object body, String key) throws Exception {
+            HttpResponse<String> response = HTTP.send(request(method, path, body, key),
+                    HttpResponse.BodyHandlers.ofString());
+            assertThat(response.statusCode()).as("%s %s: %s", method, path, response.body()).isBetween(200, 299);
+            return JSON.readTree(response.body().isEmpty() ? "{}" : response.body());
+        }
+
+        String refusal(String method, String path, Object body) throws Exception {
+            return refusal(method, path, body, UUID.randomUUID().toString());
+        }
+
+        String refusal(String method, String path, Object body, String key) throws Exception {
+            HttpResponse<String> response = HTTP.send(request(method, path, body, key),
+                    HttpResponse.BodyHandlers.ofString());
+            assertThat(response.statusCode()).as("%s %s: %s", method, path, response.body()).isBetween(400, 499);
+            return response.body();
+        }
+
+        HttpRequest request(String method, String path, Object body, String key) {
+            return CombinedStartTest.request(port, path)
+                    .header("Authorization", "Bearer " + token(audience, role, companyId))
+                    .header("Content-Type", "application/json").header("Idempotency-Key", key)
+                    .method(method, body == null ? HttpRequest.BodyPublishers.noBody()
+                            : HttpRequest.BodyPublishers.ofString(JSON.writeValueAsString(body)))
+                    .build();
+        }
+    }
+
+    private static User farmOf(Combined process, String companyId) {
+        return new User(process.apiPort, companyId, "account", "Manager");
+    }
+
+    private static String newCompany() {
+        return "company-" + UUID.randomUUID();
+    }
+
+    private static Customer newCustomer(Combined process) throws Exception {
+        User farm = farmOf(process, newCompany());
+        User operator = new User(process.warehousePort, "operator", "aqua-grow-warehouse", "warehouse-admin");
+        String feedType = "Feed " + UUID.randomUUID();
+        String supplierId = operator.send("POST", "/api/operator/suppliers",
+                Map.of("name", "Supplier", "feedTypes", List.of(feedType))).get("id").asString();
+        String orderId = operator.send("POST", "/api/operator/orders", Map.of("supplierId", supplierId,
+                "feedType", feedType, "quantity", 100, "pricePerKg", 1)).get("id").asString();
+        operator.send("PUT", "/api/operator/orders/" + orderId + "/confirm", null);
+        operator.send("PUT", "/api/operator/orders/" + orderId + "/receive", null);
+        String itemId = database().queryForObject("select id from warehouse.stock_items where feed_type = ?",
+                String.class, feedType);
+        operator.send("PUT", "/api/operator/stock/" + itemId, Map.of("sellingPrice", 2));
+        operator.send("POST", "/api/operator/companies", Map.of("companyId", farm.companyId(), "name", "Company"));
+        operator.send("POST", "/api/operator/companies/" + farm.companyId() + "/switch-on", null);
+
+        String batchId = farm.send("POST", "/api/batches", Map.of("name", "Batch")).get("id").asString();
+        String accessId = farm.send("POST", "/api/feed-access", Map.of("batchId", batchId,
+                "feedTypes", List.of(feedType), "expectedKgPerDay", 50, "validFrom", TODAY.toString(),
+                "validTo", TODAY.plusDays(30).toString())).get("id").asString();
+        operator.send("POST", "/api/operator/access-requests/" + accessId + "/approve", Map.of(
+                "feedTypes", List.of(feedType), "maxKgPerDay", 50, "validFrom", TODAY.toString(),
+                "validTo", TODAY.plusDays(30).toString()));
+        return new Customer(farm, batchId, feedType, accessId);
+    }
+
+    /** What the statement locks, until this is closed. */
+    private static final class Lock implements AutoCloseable {
+
+        private final Connection connection;
+
+        Lock(String sql) throws Exception {
+            connection = DriverManager.getConnection(databaseUrl(), POSTGRES.getUsername(), POSTGRES.getPassword());
+            connection.setAutoCommit(false);
+            try (Statement statement = connection.createStatement()) {
+                statement.execute(sql);
+            }
+        }
+
+        @Override
+        public void close() throws Exception {
+            connection.rollback();
+            connection.close();
+        }
+    }
+
+    /** How many sessions of the database user wait for a lock. */
+    private static int waitingForALock(String user) {
+        return database().queryForObject("select count(*) from pg_stat_activity"
+                + " where usename = ? and wait_event_type = 'Lock'", Integer.class, user);
+    }
+
+    private static void await(String what, BooleanSupplier condition) throws InterruptedException {
+        Instant deadline = Instant.now().plus(START_TIMEOUT);
+        while (!condition.getAsBoolean()) {
+            assertThat(Instant.now()).as("Waiting for " + what).isBefore(deadline);
+            Thread.sleep(100);
+        }
+    }
+
     /** The api's own process with both modules. Its output goes to a file. */
     private static final class Combined implements AutoCloseable {
 
@@ -223,6 +720,7 @@ class CombinedStartTest {
             }
             environment.putAll(settings());
             environment.putAll(changes);
+            environment.replace("WAREHOUSE_URL", WAREHOUSE_PORT_URL, "http://localhost:" + warehousePort);
             environment.values().removeIf(String::isEmpty);
             process = builder.start();
             // Also when the test run itself is cancelled
@@ -235,7 +733,7 @@ class CombinedStartTest {
                     // Production sets this for the api. The modules must not follow it
                     Map.entry("SPRING_CONFIG_LOCATION", "classpath:/"),
                     Map.entry("JWT_ISSUER_URI", ISSUER),
-                    Map.entry("JWT_JWK_SET_URI", "http://localhost:" + keyServer.getAddress().getPort() + "/certs"),
+                    Map.entry("JWT_JWK_SET_URI", keyServerUrl() + "/certs"),
                     Map.entry("SERVER_PORT", String.valueOf(apiPort)),
                     Map.entry("SPRING_DATASOURCE_URL", databaseUrl()),
                     Map.entry("SPRING_DATASOURCE_USERNAME", API),
@@ -327,16 +825,28 @@ class CombinedStartTest {
         return "https://site-" + port + ".test";
     }
 
-    private static String token(String audience, String role) throws JOSEException {
+    private static String token(String audience, String role) {
+        return token(audience, role, "tenant");
+    }
+
+    private static String token(String audience, String role, String companyId) {
+        return token(audience, List.of(role), companyId, "aqua-grow-warehouse");
+    }
+
+    private static String token(String audience, List<String> roles, String companyId, String client) {
         SignedJWT token = new SignedJWT(
                 new JWSHeader.Builder(JWSAlgorithm.RS256).keyID(signingKey.getKeyID()).build(),
                 new JWTClaimsSet.Builder().issuer(ISSUER).subject("user").audience(audience)
                         .expirationTime(Date.from(Instant.now().plus(Duration.ofMinutes(10))))
-                        .claim("azp", "aqua-grow-warehouse")
-                        .claim("tenant_id", "tenant")
-                        .claim("realm_access", Map.of("roles", List.of(role)))
+                        .claim("azp", client)
+                        .claim("tenant_id", companyId)
+                        .claim("realm_access", Map.of("roles", roles))
                         .build());
-        token.sign(new RSASSASigner(signingKey));
+        try {
+            token.sign(new RSASSASigner(signingKey));
+        } catch (JOSEException e) {
+            throw new IllegalStateException(e);
+        }
         return token.serialize();
     }
 
@@ -344,13 +854,25 @@ class CombinedStartTest {
         signingKey = new RSAKeyGenerator(2048).keyID("test").generate();
         byte[] keys = new JWKSet(signingKey.toPublicJWK()).toString().getBytes(StandardCharsets.UTF_8);
         keyServer = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
-        keyServer.createContext("/certs", exchange -> {
-            exchange.getResponseHeaders().add("Content-Type", "application/json");
-            exchange.sendResponseHeaders(200, keys.length);
-            exchange.getResponseBody().write(keys);
-            exchange.close();
-        });
+        keyServer.createContext("/certs", exchange -> answer(exchange, 200, keys));
+        // Signs farm in as its service account
+        keyServer.createContext("/token", exchange -> answer(exchange, 200, JSON.writeValueAsBytes(Map.of(
+                "expires_in", 300, "access_token", token("aqua-grow-warehouse",
+                        List.of("wh_draw", "wh_return", "wh_read"), "none", "aqua-grow-api-warehouse")))));
+        keyServer.createContext("/", exchange -> answer(exchange, 404, new byte[] {'{', '}'}));
         keyServer.start();
+    }
+
+    private static void answer(HttpExchange exchange, int status, byte[] body) throws IOException {
+        KEY_SERVER_REQUESTS.add(exchange.getRequestMethod() + " " + exchange.getRequestURI());
+        exchange.getResponseHeaders().add("Content-Type", "application/json");
+        exchange.sendResponseHeaders(status, body.length);
+        exchange.getResponseBody().write(body);
+        exchange.close();
+    }
+
+    private static String keyServerUrl() {
+        return "http://localhost:" + keyServer.getAddress().getPort();
     }
 
     private static List<Integer> freePorts(int count) throws IOException {
@@ -432,6 +954,12 @@ class CombinedStartTest {
         command.addAll(List.of(args));
         ExecResult result = POSTGRES.execInContainer(command.toArray(String[]::new));
         assertThat(result.getExitCode()).as(result.getStderr()).isZero();
+    }
+
+    /** As the superuser, who sees both sides. */
+    private static JdbcTemplate database() {
+        return new JdbcTemplate(new DriverManagerDataSource(databaseUrl(), POSTGRES.getUsername(),
+                POSTGRES.getPassword()));
     }
 
     private static String databaseUrl() {

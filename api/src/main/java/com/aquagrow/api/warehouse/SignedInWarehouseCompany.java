@@ -2,6 +2,7 @@ package com.aquagrow.api.warehouse;
 
 import com.aquagrow.api.exception.BusinessException;
 import com.aquagrow.api.security.TenantContext;
+import com.aquagrow.warehouse.contract.WarehouseCompany;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.oauth2.jwt.Jwt;

@@ -1,5 +1,6 @@
 package com.aquagrow.api.modules;
 
+import com.aquagrow.warehouse.contract.FeedWarehouse;
 import org.springframework.boot.SpringApplication;
 import org.springframework.context.ConfigurableApplicationContext;
 
@@ -50,6 +51,19 @@ public final class ModuleLauncher {
             }
         }
         return List.copyOf(started);
+    }
+
+    /**
+     * Gives farm the warehouse's {@link FeedWarehouse}, as the bean {@code feedWarehouse}, before farm creates its
+     * own beans. Does nothing if the warehouse is not among the modules.
+     */
+    public static void handOver(List<ConfigurableApplicationContext> modules, SpringApplication farm) {
+        for (ConfigurableApplicationContext module : modules) {
+            FeedWarehouse warehouse = module.getBeanProvider(FeedWarehouse.class).getIfAvailable();
+            if (warehouse != null) {
+                farm.addInitializers(context -> context.getBeanFactory().registerSingleton("feedWarehouse", warehouse));
+            }
+        }
     }
 
     private static ConfigurableApplicationContext run(String name) {

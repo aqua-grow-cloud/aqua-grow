@@ -264,10 +264,21 @@ The existing controllers hold the request keys, operation names and operator sco
 
 ### Task 6: Turn direct calls on
 
-- [ ] **Step 1:** Set `WAREHOUSE_DIRECT=true` in `apps/api/base/api/deployment.yaml`. Keep `WAREHOUSE_URL` and the service login, which are the way back. Render every overlay.
-- [ ] **Step 2:** Merge outside farm working hours, then check:
+Do Step 1 before Step 2, or in the same change:
+
+- [ ] **Step 1:** Make a stuck direct call and a stop fit farm's limits.
+  - Set the warehouse's Hikari `connection-timeout` and PostgreSQL `lock_timeout` to 9 s, just under farm's 10 s read
+    timeout: `WAREHOUSE_SPRING_DATASOURCE_HIKARI_CONNECTIONTIMEOUT=9000` and
+    `WAREHOUSE_SPRING_DATASOURCE_HIKARI_CONNECTIONINITSQL="SET lock_timeout = '9s'"`. Otherwise stuck draws can hold
+    all five direct threads, and three are enough to do it.
+    The 9 s limit each wait, not a whole call. `lock_timeout` also applies to the warehouse's migrations at start: one
+    that waits longer for a table fails, and `api` then does not start. Check this before a later schema change.
+  - A stop can take 140 s in the worst case. Raise `terminationGracePeriodSeconds` to 150, or shorten
+    `spring.lifecycle.timeout-per-shutdown-phase` in the three modules so that the stop fits the grace period.
+- [ ] **Step 2:** Set `WAREHOUSE_DIRECT=true` in `apps/api/base/api/deployment.yaml`. Keep `WAREHOUSE_URL` and the service login, which are the way back. Render every overlay.
+- [ ] **Step 3:** Merge outside farm working hours, then check:
   - a real feeding from the warehouse and its deletion work, with matching records on both sides
-  - the `Service call for company` lines come from `warehouse-direct-` threads
+  - `Direct call for company` lines appear, and no new `Service call for company` lines do
   - after a day, no feed draw is still pending and memory is below 650 MiB
 
 **Going back:** set it to `false`. Request keys are the same on both paths, so open draws carry on.

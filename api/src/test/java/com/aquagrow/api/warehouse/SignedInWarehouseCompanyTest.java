@@ -1,5 +1,6 @@
 package com.aquagrow.api.warehouse;
 
+import com.aquagrow.warehouse.contract.WarehouseCompany;
 import com.aquagrow.api.exception.BusinessException;
 import com.aquagrow.api.security.TenantContext;
 import org.junit.jupiter.api.AfterEach;

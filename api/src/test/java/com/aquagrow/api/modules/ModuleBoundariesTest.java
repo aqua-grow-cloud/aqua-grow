@@ -7,9 +7,12 @@ import org.junit.jupiter.api.Test;
 import org.springframework.modulith.ApplicationModule;
 import org.springframework.modulith.core.ApplicationModules;
 
+import java.util.List;
+import java.util.Map;
+
 import static org.assertj.core.api.Assertions.assertThat;
 
-/** farm, finance and warehouse share a JVM, but none may use another's code. */
+/** farm, finance and warehouse share a JVM, but none may use another's code, except farm the warehouse's contract. */
 class ModuleBoundariesTest {
     private final ApplicationModules modules = ApplicationModules.of("com.aquagrow");
 
@@ -29,10 +32,14 @@ class ModuleBoundariesTest {
 
     // Without allowedDependencies a module may use every other one, and verify() would pass
     @Test
-    void noModuleMayUseAnother() {
+    void eachModuleMayUseOnlyWhatIsNamedHere() {
+        Map<String, List<String>> allowed = Map.of("api", List.of("warehouse :: contract"),
+                "finance", List.of(), "warehouse", List.of());
+
         assertThat(modules.stream()).allSatisfy(m -> assertThat(
                 m.getBasePackage().getAnnotation(ApplicationModule.class))
-                .hasValueSatisfying(a -> assertThat(a.allowedDependencies()).isEmpty()));
+                .hasValueSatisfying(a -> assertThat(a.allowedDependencies())
+                        .containsExactlyElementsOf(allowed.get(m.getIdentifier().toString()))));
     }
 
     // Such a class belongs to no module, so verify() would not look at it

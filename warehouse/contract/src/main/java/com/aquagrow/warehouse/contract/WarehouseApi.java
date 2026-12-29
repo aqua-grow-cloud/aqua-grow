@@ -1,4 +1,4 @@
-package com.aquagrow.api.warehouse;
+package com.aquagrow.warehouse.contract;
 
 import java.math.BigDecimal;
 import java.time.Instant;

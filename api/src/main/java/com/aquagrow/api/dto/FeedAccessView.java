@@ -1,6 +1,6 @@
 package com.aquagrow.api.dto;
 
-import com.aquagrow.api.warehouse.WarehouseApi;
+import com.aquagrow.warehouse.contract.WarehouseApi;
 
 import java.math.BigDecimal;
 import java.time.Instant;
