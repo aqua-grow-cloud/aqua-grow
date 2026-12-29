@@ -8,6 +8,10 @@ import liquibase.parser.ChangeLogParserFactory;
 import liquibase.resource.ClassLoaderResourceAccessor;
 import org.junit.jupiter.api.Test;
 
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.stream.Stream;
+
 /** Liquibase knows a released changeset by its file path too: under a new path it would run again. */
 class ChangelogPathTest {
 
@@ -20,8 +24,22 @@ class ChangelogPathTest {
                     .getParser(CHANGELOG, accessor)
                     .parse(CHANGELOG, new ChangeLogParameters(), accessor);
 
-            assertThat(changeLog.getChangeSets()).isNotEmpty().allSatisfy(changeSet ->
-                    assertThat(changeSet.getFilePath()).startsWith("db/changelog/changesets/"));
+            assertThat(changeLog.getChangeSets()).isNotEmpty().allSatisfy(changeSet -> {
+                String file = Path.of(changeSet.getChangeLog().getPhysicalFilePath()).getFileName().toString();
+                String released = "db/changelog/changesets/" + file;
+                assertThat(changeSet.getFilePath())
+                        .as("%s needs logicalFilePath=\"%s\" on its <databaseChangeLog>", file, released)
+                        .isEqualTo(released);
+            });
+
+            // A file the master changelog does not include would pass unchecked, and never run
+            Path folder = Path.of(getClass().getResource("/finance/db/changelog/changesets").toURI());
+            try (Stream<Path> files = Files.list(folder)) {
+                assertThat(changeLog.getChangeSets())
+                        .extracting(changeSet -> Path.of(changeSet.getChangeLog().getPhysicalFilePath())
+                                .getFileName().toString())
+                        .containsAll(files.map(file -> file.getFileName().toString()).toList());
+            }
         }
     }
 }

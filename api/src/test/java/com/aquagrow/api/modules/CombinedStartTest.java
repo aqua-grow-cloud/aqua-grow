@@ -114,7 +114,8 @@ class CombinedStartTest {
     void eachModuleSignsInAsItsOwnUser() throws Exception {
         assertThat(new JdbcTemplate(new DriverManagerDataSource(
                 POSTGRES.getJdbcUrl(), POSTGRES.getUsername(), POSTGRES.getPassword()))
-                .queryForList("select distinct usename::text from pg_stat_activity where datname = ?", String.class, DB))
+                .queryForList("select distinct usename::text from pg_stat_activity"
+                        + " where datname = ? and backend_type = 'client backend'", String.class, DB))
                 .containsExactlyInAnyOrder(API, WAREHOUSE, FINANCE);
 
         for (int port : combined.ports()) {
@@ -214,6 +215,11 @@ class CombinedStartTest {
                     .redirectOutput(output.toFile());
             Map<String, String> environment = builder.environment();
             environment.clear();
+            // Kept so that GitHub's runner can find and end this process after a cancelled run
+            String tracking = System.getenv("RUNNER_TRACKING_ID");
+            if (tracking != null) {
+                environment.put("RUNNER_TRACKING_ID", tracking);
+            }
             environment.putAll(settings());
             environment.putAll(changes);
             environment.values().removeIf(String::isEmpty);
@@ -384,7 +390,13 @@ class CombinedStartTest {
             for (Path file : files.filter(Files::isRegularFile).toList()) {
                 Path target = copy.resolve(source.relativize(file));
                 Files.createDirectories(target.getParent());
-                Files.writeString(target, Files.readString(file)
+                String xml = Files.readString(file);
+                if (file.getParent().endsWith("changesets")) {
+                    // Without it this copy and the module record different paths, and the start fails on a rerun
+                    String released = "logicalFilePath=\"db/changelog/changesets/" + file.getFileName() + "\"";
+                    assertThat(xml.contains(released)).as("%s needs %s", file, released).isTrue();
+                }
+                Files.writeString(target, xml
                         .replaceAll("\\s+logicalFilePath=\"[^\"]*\"", "")
                         .replace("file=\"" + module + "/db/", "file=\"db/"));
             }

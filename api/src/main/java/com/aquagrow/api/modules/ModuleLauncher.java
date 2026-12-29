@@ -49,7 +49,7 @@ public final class ModuleLauncher {
                         .add(() -> started.reversed().forEach(ConfigurableApplicationContext::close));
             }
         }
-        return started;
+        return List.copyOf(started);
     }
 
     private static ConfigurableApplicationContext run(String name) {
