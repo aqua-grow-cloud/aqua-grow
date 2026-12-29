@@ -6,14 +6,17 @@ import org.springframework.util.StringUtils;
 import java.time.Duration;
 
 /**
- * Where the feed warehouse is and how the api signs in to it. Nothing here is required: without a {@link #url} the
- * api never calls the warehouse and every company keeps its own feed stock.
+ * Where the feed warehouse is and how the api signs in to it. Nothing here is required: without a {@link #url} or
+ * {@link #direct} the api never calls the warehouse and every company keeps its own feed stock.
  */
 @ConfigurationProperties("warehouse")
 public class WarehouseProperties {
 
-    /** The warehouse's base URL, such as {@code http://warehouse:8092}. Blank: the warehouse is not in use. */
+    /** The base URL, such as {@code http://warehouse:8092}. Blank and not {@link #direct}: no warehouse is in use. */
     private String url;
+
+    /** Whether to call a warehouse that runs in this process, without REST. The URL and the login are then not used. */
+    private boolean direct;
 
     /** How long an account's warehouse status is trusted before it is asked again. */
     private Duration statusCacheTtl = Duration.ofSeconds(60);
@@ -39,6 +42,14 @@ public class WarehouseProperties {
 
     public void setUrl(String url) {
         this.url = url;
+    }
+
+    public boolean isDirect() {
+        return direct;
+    }
+
+    public void setDirect(boolean direct) {
+        this.direct = direct;
     }
 
     public Duration getStatusCacheTtl() {
@@ -98,7 +109,7 @@ public class WarehouseProperties {
     }
 
     public boolean isConfigured() {
-        return StringUtils.hasText(url);
+        return direct || StringUtils.hasText(url);
     }
 
     /** The URL without a trailing slash. */

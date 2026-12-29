@@ -125,6 +125,7 @@ REVOKE SELECT ON public.suppliers, public.supplier_feed_types, public.feed_order
 | `WAREHOUSE_CONNECT_TIMEOUT`, `WAREHOUSE_READ_TIMEOUT` | Optional; `3s`, `10s` |
 | `WAREHOUSE_TOKEN_REFRESH_MARGIN` | Optional; `30s` before expiry |
 | `WAREHOUSE_MAX_ATTEMPTS` | Optional; `2` tries of a call that is safe to repeat |
+| `WAREHOUSE_DIRECT` | Optional; `false`. `true`: `api` calls the warehouse in its own process instead of over REST. Needs `warehouse` in `AQUAGROW_MODULES`, otherwise `api` does not start. The URL and the service client are then not used; keep them set as the way back |
 
 `warehouse.status-cache-ttl` (default 60 seconds) is how long `api` trusts the warehouse's last answer on whether a
 company is switched on, so a switch on or suspend takes effect within that time.
@@ -302,7 +303,7 @@ While suspended:
 To bring it back: check its batches' access and switch it on again (or enrol it again first, which returns it to
 enrolled under the name given).
 
-Leave `WAREHOUSE_URL` set while any company has feed logs drawn from the warehouse. Unsetting it puts every company
-back on its own stock at once, but `api` then no longer knows which logs drew from the warehouse: editing or
-deleting one would change the company's own stock instead of giving the feed back, and unfinished draws and returns
-are no longer recovered. Suspend companies instead; unset `WAREHOUSE_URL` only as a last resort.
+Leave `WAREHOUSE_URL` set (or `WAREHOUSE_DIRECT` on) while any company has feed logs drawn from the warehouse. With
+neither, every company is back on its own stock at once, but `api` then no longer knows which logs drew from the
+warehouse: editing or deleting one would change the company's own stock instead of giving the feed back, and unfinished
+draws and returns are no longer recovered. Suspend companies instead; unset `WAREHOUSE_URL` only as a last resort.
