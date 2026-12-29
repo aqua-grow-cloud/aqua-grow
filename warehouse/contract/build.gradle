@@ -1,0 +1,19 @@
+// What other modules may use of the feed warehouse: a library, so it has a plain jar and no boot jar. It depends on
+// nothing but the JDK; keep it that way, both sides of a call put it on their classpath.
+plugins {
+    id 'aquagrow.spring-service'
+    id 'java-library'
+}
+
+tasks.named('bootJar') {
+    enabled = false
+}
+
+tasks.named('jar') {
+    enabled = true
+}
+
+dependencies {
+    // Only the annotation that names this package for the other modules
+    compileOnly libs.spring.modulith.api
+}

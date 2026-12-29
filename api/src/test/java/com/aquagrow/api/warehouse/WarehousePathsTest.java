@@ -1,5 +1,6 @@
 package com.aquagrow.api.warehouse;
 
+import com.aquagrow.warehouse.contract.WarehouseApi;
 import com.aquagrow.api.model.Batch;
 import com.aquagrow.api.model.FishSeed;
 import com.aquagrow.api.model.Pond;

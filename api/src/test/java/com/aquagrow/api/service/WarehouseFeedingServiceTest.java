@@ -21,7 +21,7 @@ import com.aquagrow.api.security.TenantContext;
 import com.aquagrow.api.security.TenantIsolationException;
 import com.aquagrow.api.support.PostgresTest;
 import com.aquagrow.api.warehouse.CompanyFeedStatusService;
-import com.aquagrow.api.warehouse.WarehouseApi;
+import com.aquagrow.warehouse.contract.WarehouseApi;
 import com.aquagrow.api.warehouse.WarehouseClient;
 import com.aquagrow.api.warehouse.WarehouseProperties;
 import org.junit.jupiter.api.AfterEach;

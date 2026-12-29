@@ -3,6 +3,8 @@ package com.aquagrow.api.warehouse;
 import com.aquagrow.api.exception.BusinessException;
 import com.aquagrow.api.exception.WarehouseRefusalException;
 import com.aquagrow.api.exception.WarehouseUnavailableException;
+import com.aquagrow.warehouse.contract.WarehouseApi;
+import com.aquagrow.warehouse.contract.WarehouseCompany;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpMethod;
@@ -29,13 +31,13 @@ import static org.springframework.test.web.client.response.MockRestResponseCreat
 import static org.springframework.test.web.client.response.MockRestResponseCreators.withStatus;
 import static org.springframework.test.web.client.response.MockRestResponseCreators.withSuccess;
 
-class WarehouseClientTest {
+class RestWarehouseClientTest {
 
     private static final String BASE = "http://warehouse.test";
     private static final String TOKEN_URI = "http://sso.test/token";
 
     private MockRestServiceServer server;
-    private WarehouseClient client;
+    private RestWarehouseClient client;
 
     @BeforeEach
     void setUp() {
@@ -48,7 +50,7 @@ class WarehouseClientTest {
         server = MockRestServiceServer.bindTo(builder).build();
         properties.setRetryBackoff(java.time.Duration.ZERO);
         company = new WarehouseCompany("c1", "b1", "Fïsh Farm + Co", "u1");
-        client = new WarehouseClient(properties, builder, () -> {
+        client = new RestWarehouseClient(properties, builder, () -> {
             if (company == null) {
                 throw new BusinessException("Sign in to use the feed warehouse");
             }

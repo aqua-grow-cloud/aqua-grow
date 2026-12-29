@@ -1,5 +1,6 @@
 package com.aquagrow.api.warehouse;
 
+import com.aquagrow.warehouse.contract.WarehouseApi;
 import com.aquagrow.api.model.FeedAccessLink;
 import com.aquagrow.api.model.FeedLog;
 import com.aquagrow.api.model.FeedStock;

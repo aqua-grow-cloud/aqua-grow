@@ -1,4 +1,4 @@
-package com.aquagrow.api.warehouse;
+package com.aquagrow.warehouse.contract;
 
 /**
  * The company a warehouse call is made for. The application decides this from the signed-in user; the warehouse takes
