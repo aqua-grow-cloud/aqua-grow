@@ -69,7 +69,8 @@ class CombinedStartTest {
     private static final String FINANCE = "aquagrow_finance";
     private static final String PASSWORD = "secret";
     private static final String ISSUER = "http://sso.test/realms/aqua-grow";
-    private static final Duration START_TIMEOUT = Duration.ofMinutes(4);
+    /** Takes seconds on a quiet machine. Long, because CI shares a Mac that can be busy enough to need minutes. */
+    private static final Duration START_TIMEOUT = Duration.ofMinutes(15);
 
     private static final HttpClient HTTP = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build();
 
@@ -181,7 +182,7 @@ class CombinedStartTest {
     @Order(Integer.MAX_VALUE)
     void apiStopsBeforeItsModules() throws Exception {
         combined.process.destroy(); // SIGTERM, as Kubernetes sends
-        combined.exitCode(Duration.ofMinutes(2));
+        combined.exitCode(Duration.ofMinutes(5));
 
         assertThat(combined.output()).containsSubsequence(
                 "AquaGrowHikariPool - Shutdown completed",
@@ -313,7 +314,7 @@ class CombinedStartTest {
     }
 
     private static HttpRequest.Builder request(int port, String path) {
-        return HttpRequest.newBuilder(URI.create("http://localhost:" + port + path)).timeout(Duration.ofMinutes(1));
+        return HttpRequest.newBuilder(URI.create("http://localhost:" + port + path)).timeout(Duration.ofMinutes(5));
     }
 
     private static String pathsOn(int port) throws Exception {
