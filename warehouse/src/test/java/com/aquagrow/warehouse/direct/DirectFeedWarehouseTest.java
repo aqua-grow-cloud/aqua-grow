@@ -4,14 +4,20 @@ import com.aquagrow.warehouse.contract.FeedWarehouse;
 import com.aquagrow.warehouse.contract.FeedWarehouseRefusal;
 import com.aquagrow.warehouse.contract.WarehouseApi;
 import com.aquagrow.warehouse.contract.WarehouseCompany;
+import com.aquagrow.warehouse.dto.DrawRequest;
 import com.aquagrow.warehouse.exception.BusinessException;
+import com.aquagrow.warehouse.exception.GlobalExceptionHandler;
+import com.aquagrow.warehouse.security.Caller;
 import com.aquagrow.warehouse.security.CallerContext;
 import com.aquagrow.warehouse.security.TenantIsolationException;
 import com.aquagrow.warehouse.service.CompanyService;
 import com.aquagrow.warehouse.support.Logins;
 import com.aquagrow.warehouse.support.PostgresContainerConfig;
 import com.jayway.jsonpath.JsonPath;
+import jakarta.persistence.EntityManager;
+import jakarta.persistence.EntityManagerFactory;
 import jakarta.persistence.OptimisticLockException;
+import org.hibernate.Session;
 import org.hibernate.exception.ConstraintViolationException;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -27,18 +33,30 @@ import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.context.annotation.Import;
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.orm.ObjectOptimisticLockingFailureException;
+import org.springframework.orm.jpa.EntityManagerHolder;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 import org.springframework.test.web.servlet.request.RequestPostProcessor;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
+import org.springframework.transaction.support.TransactionTemplate;
+import org.springframework.web.server.ResponseStatusException;
+import tools.jackson.core.JsonParser;
 import tools.jackson.core.type.TypeReference;
+import tools.jackson.databind.DeserializationContext;
+import tools.jackson.databind.ValueDeserializer;
+import tools.jackson.databind.exc.InvalidDefinitionException;
 import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.databind.module.SimpleModule;
 
 import java.math.BigDecimal;
 import java.sql.SQLException;
@@ -51,8 +69,11 @@ import java.util.function.BiFunction;
 import java.util.function.Function;
 import java.util.stream.Stream;
 
+import javax.sql.DataSource;
+
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.catchThrowableOfType;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -73,6 +94,8 @@ class DirectFeedWarehouseTest {
     @Autowired JdbcTemplate jdbc;
     @Autowired JsonMapper json;
     @Autowired FeedWarehouse warehouse;
+    @Autowired DataSource dataSource;
+    @Autowired EntityManagerFactory entityManagers;
     @MockitoSpyBean CompanyService companyService;
 
     private final LocalDate today = LocalDate.now(ZoneId.of("Africa/Johannesburg"));
@@ -383,7 +406,9 @@ class DirectFeedWarehouseTest {
                 new DataIntegrityViolationException("secret detail"),
                 new ConstraintViolationException("secret detail", new SQLException("secret detail"), "uq"),
                 new ObjectOptimisticLockingFailureException(Object.class, "secret detail"),
-                new OptimisticLockException("secret detail"));
+                new OptimisticLockException("secret detail"),
+                // From a handler the exception handler inherits
+                new ResponseStatusException(HttpStatus.CONFLICT, "Its own"));
     }
 
     @ParameterizedTest
@@ -407,6 +432,147 @@ class DirectFeedWarehouseTest {
 
         assertThat(perform(get("/api/me").with(user("c1", "c1"))).getStatus()).isEqualTo(500);
         assertThat(catchThrowableOfType(RuntimeException.class, () -> direct(w -> w.me(C1)))).isSameAs(broken);
+    }
+
+    /** The connection goes after the last statement: the stored answer cannot be written, so nothing is kept. */
+    @Test
+    void aDrawThatFailsAtCommitIsNoRefusalAndLeavesNothingOnEitherPath() throws Exception {
+        loseTheConnectionBeforeCommit();
+        assertThat(perform(drawOverRest("d-rest", drawBody("10"))).getStatus()).isEqualTo(500);
+        assertNothingDrawn();
+
+        loseTheConnectionBeforeCommit();
+        assertThat(catchThrowableOfType(RuntimeException.class,
+                () -> direct(w -> w.draw(C1, "d-direct", token, drawBody("10")))))
+                .isNotNull().isNotInstanceOf(FeedWarehouseRefusal.class);
+        assertNothingDrawn();
+
+        // Each key can still be used, on the other path too
+        direct(w -> w.draw(C1, "d-rest", token, drawBody("10")));
+        drawnOverRest("d-direct", drawBody("10"));
+        assertThat(issues()).isEqualTo(2);
+    }
+
+    private void loseTheConnectionBeforeCommit() {
+        doAnswer(call -> {
+            Integer connection = jdbc.queryForObject("select pg_backend_pid()", Integer.class);
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void beforeCompletion() {
+                    // From another connection; waits until this one has ended
+                    assertThat(CompletableFuture.supplyAsync(() -> jdbc.queryForObject(
+                            "select pg_terminate_backend(?, 5000)", Boolean.class, connection)).join()).isTrue();
+                }
+            });
+            return call.callRealMethod();
+        }).doCallRealMethod().when(companyService).requireEnrolled();
+    }
+
+    private void assertNothingDrawn() {
+        assertThat(issues()).isZero();
+        assertThat(onHand()).isEqualByComparingTo("100");
+        assertThat(jdbc.queryForList("select idem_key from warehouse.idempotency_keys", String.class))
+                .containsExactly("ask-1");
+    }
+
+    /** Over REST a 500 as well: the request may be fine. */
+    @Test
+    void aRequestTypeThatCannotBeReadAtAllIsNoRefusal() {
+        JsonMapper broken = JsonMapper.builder().addModule(new SimpleModule().addDeserializer(DrawRequest.class,
+                new ValueDeserializer<>() {
+                    @Override
+                    public DrawRequest deserialize(JsonParser parser, DeserializationContext context) {
+                        return context.reportBadDefinition(DrawRequest.class, "broken");
+                    }
+                })).build();
+        // It gets no further than the body, so it needs no controllers
+        FeedWarehouse unable = new DirectFeedWarehouse(null, null, null, null, null, null,
+                new GlobalExceptionHandler(), broken, null);
+
+        assertThat(catchThrowableOfType(RuntimeException.class, () -> direct(w -> unable.draw(C1, "k", "t", "{}"))))
+                .isInstanceOf(InvalidDefinitionException.class);
+    }
+
+    // ---- The thread ----
+
+    @Test
+    void aThreadWithACallerIsRefusedAndKeepsItsCaller() {
+        direct(w -> {
+            Caller outer = new Caller("c2", "c2", null, false, true);
+            CallerContext.set(outer);
+
+            assertNotAnsweredHere(w);
+
+            assertThat(CallerContext.get()).isSameAs(outer);
+            return null;
+        });
+    }
+
+    @Test
+    void aThreadWithATransactionIsRefusedAndKeepsItsTransaction() {
+        direct(w -> {
+            // Another module's: not the warehouse's own manager, so there is no session either
+            new TransactionTemplate(new DataSourceTransactionManager(dataSource)).executeWithoutResult(status -> {
+                jdbc.update("update warehouse.companies set name = 'Outer' where tenant_id = 'c1'");
+
+                assertNotAnsweredHere(w);
+
+                assertThat(TransactionSynchronizationManager.isActualTransactionActive()).isTrue();
+                assertThat(status.isRollbackOnly()).isFalse();
+                assertThat(CallerContext.get()).isNull();
+            });
+            return null;
+        });
+        assertThat(jdbc.queryForObject("select name from warehouse.companies where tenant_id = 'c1'", String.class))
+                .isEqualTo("Outer");
+    }
+
+    @Test
+    void aThreadWithTransactionSynchronizationIsRefusedAndKeepsIt() {
+        direct(w -> {
+            TransactionSynchronizationManager.initSynchronization();
+            TransactionSynchronization outer = new TransactionSynchronization() {
+            };
+            TransactionSynchronizationManager.registerSynchronization(outer);
+
+            assertNotAnsweredHere(w);
+
+            assertThat(TransactionSynchronizationManager.getSynchronizations()).containsExactly(outer);
+            assertThat(CallerContext.get()).isNull();
+            return null;
+        });
+    }
+
+    @Test
+    void aThreadWithASessionIsRefusedAndKeepsItsSessionAndFilter() {
+        direct(w -> {
+            Object module = new Object();
+            try (EntityManager outer = entityManagers.createEntityManager()) {
+                Session session = outer.unwrap(Session.class);
+                session.enableFilter("tenantFilter").setParameter("tenantId", "c2");
+                EntityManagerHolder holder = new EntityManagerHolder(outer);
+                TransactionSynchronizationManager.bindResource(module, holder);
+
+                assertNotAnsweredHere(w);
+
+                assertThat(TransactionSynchronizationManager.getResource(module)).isSameAs(holder);
+                assertThat(session.isOpen()).isTrue();
+                assertThat(session.getEnabledFilter("tenantFilter")).isNotNull();
+                assertThat(session.createQuery("select c.tenantId from Company c", String.class).list())
+                        .containsExactly("c2");
+                assertThat(CallerContext.get()).isNull();
+            }
+            return null;
+        });
+    }
+
+    /** Not a refusal, also when there would be one: farm must not take a mistake of its own for an answer. */
+    private static void assertNotAnsweredHere(FeedWarehouse w) {
+        for (Runnable call : List.<Runnable>of(() -> w.me(C1), () -> w.me(company(" ", " ")),
+                () -> w.systemCancelDraw("c1", "d-1"))) {
+            assertThat(catchThrowableOfType(IllegalStateException.class, call::run)).isNotNull()
+                    .hasMessageContaining("thread");
+        }
     }
 
     // ---- The caller ----
@@ -453,6 +619,9 @@ class DirectFeedWarehouseTest {
             assertThat(catchThrowableOfType(FeedWarehouseRefusal.class, () -> w.systemCancelDraw(null, "d-1")))
                     .isNotNull();
             assertThat(CallerContext.get()).isNull();
+            doThrow(new IllegalStateException("broken")).when(companyService).findCurrent();
+            assertThat(catchThrowableOfType(IllegalStateException.class, () -> w.me(C1))).hasMessage("broken");
+            assertThat(CallerContext.get()).isNull();
             return null;
         });
     }
@@ -495,12 +664,15 @@ class DirectFeedWarehouseTest {
     }
 
     @Test
-    void aCompanyAsksToEnrol() {
-        String status = direct(w -> w.requestEnrolment(company("c3", "c3"), "Red Farm"));
+    void aCompanyAsksToEnrolAsOverRest() throws Exception {
+        String directly = direct(w -> w.requestEnrolment(company("c3", "c3"), " Red Farm "));
+        String overRest = JsonPath.read(ok(body(post("/api/enrolment"), "{\"name\":\" Red Farm \"}")
+                .with(user("c4", "c4"))), "$.status");
 
-        assertThat(status).isEqualTo("REQUESTED");
-        assertThat(jdbc.queryForObject("select name from warehouse.companies where tenant_id = 'c3'", String.class))
-                .isEqualTo("Red Farm");
+        assertThat(directly).isEqualTo("REQUESTED").isEqualTo(overRest);
+        String row = "select name, status, version from warehouse.companies where tenant_id = ?";
+        assertThat(jdbc.queryForMap(row, "c3")).containsEntry("name", "Red Farm")
+                .isEqualTo(jdbc.queryForMap(row, "c4"));
     }
 
     @Test
@@ -580,7 +752,10 @@ class DirectFeedWarehouseTest {
         return response.getContentAsString();
     }
 
-    /** A filter refuses with the servlet's sendError, everything else with a body. */
+    /**
+     * A filter refuses with the servlet's sendError, everything else with a body. For sendError ("No company named")
+     * only the status is equal over real HTTP: Spring Boot leaves its message out of the body by default.
+     */
     private static String messageOf(MockHttpServletResponse response) throws Exception {
         return response.getErrorMessage() != null ? response.getErrorMessage()
                 : JsonPath.read(response.getContentAsString(), "$.message");

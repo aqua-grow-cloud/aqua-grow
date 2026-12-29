@@ -19,24 +19,21 @@ import com.aquagrow.warehouse.dto.ErrorResponse;
 import com.aquagrow.warehouse.dto.ReturnRequest;
 import com.aquagrow.warehouse.dto.SystemCloseRequest;
 import com.aquagrow.warehouse.dto.SystemReturnRequest;
-import com.aquagrow.warehouse.exception.BusinessException;
 import com.aquagrow.warehouse.exception.GlobalExceptionHandler;
-import com.aquagrow.warehouse.idempotency.IdempotencyConflictException;
 import com.aquagrow.warehouse.security.Caller;
 import com.aquagrow.warehouse.security.CallerContext;
-import com.aquagrow.warehouse.security.TenantIsolationException;
-import jakarta.persistence.OptimisticLockException;
 import jakarta.validation.Validator;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.hibernate.exception.ConstraintViolationException;
-import org.springframework.dao.DataIntegrityViolationException;
-import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.http.ResponseEntity;
-import org.springframework.security.access.AccessDeniedException;
+import org.springframework.orm.jpa.EntityManagerHolder;
 import org.springframework.stereotype.Component;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
+import org.springframework.util.ReflectionUtils;
 import org.springframework.util.StringUtils;
+import org.springframework.web.method.annotation.ExceptionHandlerMethodResolver;
 import tools.jackson.core.JacksonException;
+import tools.jackson.databind.exc.InvalidDefinitionException;
 import tools.jackson.databind.json.JsonMapper;
 
 import java.math.BigDecimal;
@@ -50,8 +47,10 @@ import java.util.function.Supplier;
  * into refusals with the status and message of the REST answer.
  * <p>
  * It takes the company on trust, as the REST API does from the service account, and offers nothing that account may
- * not reach. Call it on a thread without a transaction or session of another module: the warehouse would take that
- * session for its own.
+ * not reach.
+ * <p>
+ * A call needs a thread without a caller, transaction or session. The warehouse would take another module's session
+ * for its own, so on such a thread every call throws an {@link IllegalStateException} and changes nothing.
  */
 @Component
 @RequiredArgsConstructor
@@ -62,6 +61,9 @@ public class DirectFeedWarehouse implements FeedWarehouse {
 
     /** The recovery calls: the api itself, for the company named in the request. */
     private static final Caller SYSTEM = new Caller(null, null, null, false, true);
+
+    private static final ExceptionHandlerMethodResolver HANDLERS =
+            new ExceptionHandlerMethodResolver(GlobalExceptionHandler.class);
 
     private final MeController me;
     private final EnrolmentController enrolment;
@@ -130,23 +132,24 @@ public class DirectFeedWarehouse implements FeedWarehouse {
     public WarehouseApi.DrawResult systemCancelDraw(String companyId, String key) {
         // The key is in the body here, not in a header
         return answer(WarehouseApi.DrawResult.class,
-                as(SYSTEM, () -> system.cancel(new CancelDrawRequest(companyId, key))));
+                forSystem(() -> system.cancel(new CancelDrawRequest(companyId, key))));
     }
 
     @Override
     public WarehouseApi.ReturnResult systemReturn(String key, String companyId, String issueId, BigDecimal kg) {
         return answer(WarehouseApi.ReturnResult.class,
-                as(SYSTEM, () -> system.giveBack(key(key), issueId, new SystemReturnRequest(companyId, kg))));
+                forSystem(() -> system.giveBack(key(key), issueId, new SystemReturnRequest(companyId, kg))));
     }
 
     @Override
     public WarehouseApi.Access systemCloseAccess(String companyId, String accessId) {
         return answer(WarehouseApi.Access.class,
-                as(SYSTEM, () -> system.close(accessId, new SystemCloseRequest(companyId))));
+                forSystem(() -> system.close(accessId, new SystemCloseRequest(companyId))));
     }
 
     /** As {@code CallerFilter} does for the service account's headers. */
     private <T> T forCompany(WarehouseCompany company, String method, Supplier<T> call) {
+        requireFreeThread();
         String companyId = named(company.companyId());
         if (companyId == null) {
             log.warn("No company for a direct call: {}", method);
@@ -160,6 +163,22 @@ public class DirectFeedWarehouse implements FeedWarehouse {
         return as(caller, call);
     }
 
+    private <T> T forSystem(Supplier<T> call) {
+        requireFreeThread();
+        return as(SYSTEM, call);
+    }
+
+    /** These thread-bound states are shared by all modules in the process. */
+    private static void requireFreeThread() {
+        if (CallerContext.get() != null || TransactionSynchronizationManager.isActualTransactionActive()
+                || TransactionSynchronizationManager.isSynchronizationActive()
+                || TransactionSynchronizationManager.getResourceMap().values().stream()
+                        .anyMatch(EntityManagerHolder.class::isInstance)) {
+            throw new IllegalStateException(
+                    "The warehouse must be called on a thread without a caller, transaction or session");
+        }
+    }
+
     private <T> T as(Caller caller, Supplier<T> call) {
         CallerContext.set(caller);
         try {
@@ -167,9 +186,9 @@ public class DirectFeedWarehouse implements FeedWarehouse {
         } catch (FeedWarehouseRefusal refusal) {
             throw refusal;
         } catch (RuntimeException e) {
-            ResponseEntity<ErrorResponse> answer = restAnswer(e);
-            if (answer.getStatusCode().is4xxClientError()) {
-                throw new FeedWarehouseRefusal(answer.getStatusCode().value(), answer.getBody().getMessage());
+            ResponseEntity<?> answer = restAnswer(e);
+            if (answer.getStatusCode().is4xxClientError() && answer.getBody() instanceof ErrorResponse error) {
+                throw new FeedWarehouseRefusal(answer.getStatusCode().value(), error.getMessage());
             }
             throw e;
         } finally {
@@ -177,20 +196,11 @@ public class DirectFeedWarehouse implements FeedWarehouse {
         }
     }
 
-    /** What the REST API answers to this exception: the handler that Spring MVC would choose. None reads the request. */
-    private ResponseEntity<ErrorResponse> restAnswer(RuntimeException exception) {
-        return switch (exception) {
-            case IdempotencyConflictException e -> exceptionHandler.handleIdempotencyConflict(e, null);
-            case BusinessException e -> exceptionHandler.handleBusinessException(e, null);
-            case IllegalArgumentException e -> exceptionHandler.handleIllegalArgumentException(e, null);
-            case TenantIsolationException e -> exceptionHandler.handleTenantIsolation(e, null);
-            case AccessDeniedException e -> exceptionHandler.handleAccessDenied(e, null);
-            case DataIntegrityViolationException e -> exceptionHandler.handleConflict(e, null);
-            case ConstraintViolationException e -> exceptionHandler.handleConflict(e, null);
-            case OptimisticLockingFailureException e -> exceptionHandler.handleConflict(e, null);
-            case OptimisticLockException e -> exceptionHandler.handleConflict(e, null);
-            default -> exceptionHandler.handleGlobalException(exception, null);
-        };
+    /** What the REST API answers to this exception, by the handler method that Spring MVC would choose. */
+    private ResponseEntity<?> restAnswer(RuntimeException exception) {
+        // None of them reads the request, so there is none
+        return (ResponseEntity<?>) ReflectionUtils.invokeMethod(
+                HANDLERS.resolveMethodByThrowable(exception), exceptionHandler, exception, null);
     }
 
     /** The body as Spring MVC reads it: missing or {@code null} is as unreadable as broken JSON. */
@@ -199,6 +209,9 @@ public class DirectFeedWarehouse implements FeedWarehouse {
         if (body != null) {
             try {
                 request = json.readValue(body.getBytes(StandardCharsets.UTF_8), type);
+            } catch (InvalidDefinitionException e) {
+                // The type is at fault, not the body: over REST a 500
+                throw e;
             } catch (JacksonException e) {
                 log.debug("Unreadable {}", type.getSimpleName(), e);
             }
