@@ -1,5 +1,8 @@
 package com.aquagrow.api.modules;
 
+import com.tngtech.archunit.core.domain.JavaClass;
+import com.tngtech.archunit.core.importer.ClassFileImporter;
+import com.tngtech.archunit.core.importer.ImportOption;
 import org.junit.jupiter.api.Test;
 import org.springframework.modulith.ApplicationModule;
 import org.springframework.modulith.core.ApplicationModules;
@@ -24,10 +27,20 @@ class ModuleBoundariesTest {
         assertThat(moduleOf("com.aquagrow.warehouse.WarehouseApplication")).isEqualTo("warehouse");
     }
 
+    // Without allowedDependencies a module may use every other one, and verify() would pass
     @Test
-    void everyModuleNamesWhatItMayUse() {
+    void noModuleMayUseAnother() {
         assertThat(modules.stream()).allSatisfy(m -> assertThat(
-                m.getBasePackage().getAnnotation(ApplicationModule.class)).isPresent());
+                m.getBasePackage().getAnnotation(ApplicationModule.class))
+                .hasValueSatisfying(a -> assertThat(a.allowedDependencies()).isEmpty()));
+    }
+
+    // Such a class belongs to no module, so verify() would not look at it
+    @Test
+    void noClassIsOutsideTheModules() {
+        assertThat(new ClassFileImporter().withImportOption(new ImportOption.DoNotIncludeTests())
+                .importPackages("com.aquagrow").stream()
+                .filter(c -> c.getPackageName().equals("com.aquagrow")).map(JavaClass::getName)).isEmpty();
     }
 
     @Test
