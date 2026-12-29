@@ -271,6 +271,8 @@ Do Step 1 before Step 2, or in the same change:
     timeout: `WAREHOUSE_SPRING_DATASOURCE_HIKARI_CONNECTIONTIMEOUT=9000` and
     `WAREHOUSE_SPRING_DATASOURCE_HIKARI_CONNECTIONINITSQL="SET lock_timeout = '9s'"`. Otherwise stuck draws can hold
     all five direct threads, and three are enough to do it.
+    The 9 s limit each wait, not a whole call. `lock_timeout` also applies to the warehouse's migrations at start: one
+    that waits longer for a table fails, and `api` then does not start. Check this before a later schema change.
   - A stop can take 140 s in the worst case. Raise `terminationGracePeriodSeconds` to 150, or shorten
     `spring.lifecycle.timeout-per-shutdown-phase` in the three modules so that the stop fits the grace period.
 - [ ] **Step 2:** Set `WAREHOUSE_DIRECT=true` in `apps/api/base/api/deployment.yaml`. Keep `WAREHOUSE_URL` and the service login, which are the way back. Render every overlay.
