@@ -410,15 +410,25 @@ class DirectWarehouseClientTest {
 
     @Test
     void aSlowWarehouseIsGivenUpAfterTheReadTimeout() {
-        properties.setReadTimeout(SHORT);
+        // So that only the read timeout can end a call
+        properties.setConnectTimeout(Duration.ofHours(1));
         properties.setMaxAttempts(1);
         warehouse.answer = call -> waitUntilReleased();
-        long start = System.nanoTime();
 
+        // The longer one is past the limit for the short one, so no fixed timeout passes both
+        Duration limit = Duration.ofSeconds(5);
+        Duration longer = Duration.ofSeconds(6);
+        assertThat(timeToGiveUp(SHORT)).isBetween(SHORT, limit);
+        assertThat(timeToGiveUp(longer)).isGreaterThanOrEqualTo(longer);
         // The warehouse does not answer before the test ends
-        assertThatThrownBy(() -> client.me()).isInstanceOf(WarehouseUnavailableException.class);
-        assertThat(Duration.ofNanos(System.nanoTime() - start)).isLessThan(Duration.ofSeconds(5));
         assertThat(released.getCount()).isEqualTo(1);
+    }
+
+    private Duration timeToGiveUp(Duration readTimeout) {
+        properties.setReadTimeout(readTimeout);
+        long start = System.nanoTime();
+        assertThatThrownBy(() -> client.me()).isInstanceOf(WarehouseUnavailableException.class);
+        return Duration.ofNanos(System.nanoTime() - start);
     }
 
     @Test

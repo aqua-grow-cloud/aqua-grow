@@ -312,7 +312,7 @@ class CombinedStartTest {
                         + customer.feedType() + "' for update")) {
                     answer = there.feedAsync("10", key);
                     await("two tries in the warehouse", () -> waitingForALock(WAREHOUSE) == 2
-                            || answer.isDone() && waitingForALock(WAREHOUSE) == 0);
+                            || answer.isDone());
                     assertThat(waitingForALock(WAREHOUSE)).as(hasty::output).isEqualTo(2);
                     assertThat(customer.issues()).hasSize(1);
                 }

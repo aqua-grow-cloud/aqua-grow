@@ -277,8 +277,9 @@ machine_load() { uptime | sed 's/.*load average[s]*: *//'; }
 # build <service> <port>
 build() {
   ./gradlew ":$1:bootJar" --console=plain -q >&2
-  docker build -q -f docker/jvm.Dockerfile --build-arg "PORT=$2" -t "$run-$1" "$1/build/libs" >/dev/null
+  # Recorded first, so that an interrupted build leaves no image behind
   images+=("$run-$1")
+  docker build -q -f docker/jvm.Dockerfile --build-arg "PORT=$2" -t "$run-$1" "$1/build/libs" >/dev/null
 }
 
 # start <container> <docker run arguments...>; the container is also reachable by its name without the run's
@@ -286,6 +287,18 @@ start() {
   local name="$1"
   shift
   docker run -d --name "$run-$name" --network "$run" --network-alias "$name" --label "$label" "$@" >/dev/null
+}
+
+# wait_for <what> <command...>: tries the command for two minutes, then gives up
+wait_for() {
+  local what="$1"
+  shift
+  for _ in $(seq 120); do
+    "$@" 2>/dev/null && return
+    sleep 1
+  done
+  echo "Not ready: $what" >&2
+  exit 1
 }
 
 measure() { docker exec "$run-tool" java -cp /tmp Measure "$@"; }
@@ -308,7 +321,9 @@ rest_env=(
   -e WAREHOUSE_SYSTEM_CLIENT_SECRET=measure)
 
 # As the deployment of the combined api. No swap, as in Kubernetes
-limits=(--memory 768m --memory-swap 768m --cpus 1)
+limit_mib=768
+limit_cpus=1
+limits=(--memory "${limit_mib}m" --memory-swap "${limit_mib}m" --cpus "$limit_cpus")
 java_options="-Xmx256m -XX:+ExitOnOutOfMemoryError"
 combined_env=(-e AQUAGROW_MODULES=warehouse,finance -e "JAVA_TOOL_OPTIONS=$java_options")
 
@@ -373,14 +388,9 @@ docker create --name "$run-tool" --network "$run" --network-alias tool --label "
 docker cp -q "$work/Measure.java" "$run-tool:/tmp/Measure.java"
 docker start "$run-tool" >/dev/null
 # Over TCP: the first server of the image listens on its socket only, and is stopped again
-for _ in $(seq 120); do
-  docker exec "$run-postgres" pg_isready -q -h 127.0.0.1 -U postgres && break
-  sleep 1
-done
-for _ in $(seq 120); do
-  docker exec "$run-tool" wget -q -O /dev/null http://localhost:8000/certs 2>/dev/null && break
-  sleep 1
-done
+wait_for "PostgreSQL" docker exec "$run-postgres" pg_isready -q -h 127.0.0.1 -U postgres
+wait_for "the key server in the tool container" \
+  docker exec "$run-tool" wget -q -O /dev/null http://localhost:8000/certs
 sql -U postgres -c "CREATE ROLE aquagrow LOGIN CREATEROLE NOSUPERUSER PASSWORD 'measure'"
 sql -U postgres -c "CREATE DATABASE aquagrow OWNER aquagrow"
 # As production has it: the api's tables first, then the users and schemas of the others, then their tables
@@ -431,7 +441,8 @@ rest_calls="$(docker logs "$run-$warehouse_container" 2>&1 | grep -c 'Service ca
 
 cat <<RESULT
 Mode                    $mode
-Limits per container    768 MiB without swap, 1 CPU, $settings
+Limits per container    $limit_mib MiB without swap, $limit_cpus CPU, $settings
+Service containers      ${#services[@]}, allowed $((${#services[@]} * limit_cpus)) CPU and $((${#services[@]} * limit_mib)) MiB in all
 Memory at rest          $at_rest, $rest_seconds s after the start
 Memory after the load   $after_load
 Start until ready       $started
