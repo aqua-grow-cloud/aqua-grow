@@ -54,7 +54,8 @@ jobs:
           FINANCE_PUBLIC_URL: ${{ vars.FINANCE_PUBLIC_URL }}
           ALL: ${{ inputs.all }}
         run: |
-          services='["api","mcp","resource-monitor","frontend","warehouse","finance"]'
+          # Finance and the warehouse run inside api: its image holds their jars.
+          services='["api","mcp","resource-monitor","frontend"]'
           if [ -n "$WAREHOUSE_PUBLIC_URL" ]; then
             services="$(jq -c '. + ["warehouse-ui"]' <<<"$services")"
           fi
@@ -114,7 +115,7 @@ jobs:
         with:
           context: ${{ matrix.service }}/build/libs
           file: docker/jvm.Dockerfile
-          build-args: PORT=${{ matrix.service == 'api' && '8080' || matrix.service == 'mcp' && '8090' || matrix.service == 'warehouse' && '8092' || matrix.service == 'finance' && '8093' || matrix.service == 'resource-monitor' && '8091' }}
+          build-args: PORT=${{ matrix.service == 'api' && '8080' || matrix.service == 'mcp' && '8090' || matrix.service == 'resource-monitor' && '8091' }}
           push: true
           platforms: linux/amd64
           tags: ${{ env.IMAGE }}:${{ env.TAG }}

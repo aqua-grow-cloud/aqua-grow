@@ -122,8 +122,6 @@ jobs:
           - { service: api, port: 8080 }
           - { service: mcp, port: 8090 }
           - { service: resource-monitor, port: 8091 }
-          - { service: warehouse, port: 8092 }
-          - { service: finance, port: 8093 }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4

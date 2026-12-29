@@ -142,28 +142,28 @@ only read the four old tables the copy needs.
 
 ### Images
 
-Every publish pushes `ghcr.io/aqua-grow-cloud/aqua-grow-finance`. Set the repository variable **`FINANCE_PUBLIC_URL`**
-(Settings > Secrets and variables > Actions > Variables) to the service's public address to publish
-`aqua-grow-finance-ui` as well, then run Publish by hand.
+Finance has no image of its own: it runs inside `api`, whose image holds it. Set the repository variable
+**`FINANCE_PUBLIC_URL`** (Settings > Secrets and variables > Actions > Variables) to finance's public address to publish
+`aqua-grow-finance-ui`, then run Publish by hand.
 
 **Do not set `FINANCE_APP_URL` yet.** The next farm app built with it reads money from finance (step 6).
 
-New GHCR packages start private: give the cluster's pull secret access to both.
+New GHCR packages start private: give the cluster's pull secret access to it.
 
 ### Manifests (`aqua-grow-cloud/aqua-grow-config`)
 
-Put the overlays at `apps/finance/overlays/cloudpe` and `apps/finance-ui/overlays/cloudpe`, as for the warehouse. Until
-then `scripts/bump-config.sh` skips both with a notice; from then on every publish bumps them.
+Put the finance app's overlay at `apps/finance-ui/overlays/cloudpe`. Until then `scripts/bump-config.sh` skips it with a
+notice; from then on a publish bumps it.
 
-- **`aqua-grow-finance`:** container port **8093**, probes on `/actuator/health/liveness` and
-  `/actuator/health/readiness`. Its Service is named `aqua-grow-finance` and listens on port **8093** too, not 80: `mcp`
-  calls it there. One replica is enough; more are safe.
+- **Finance:** `finance` in `AQUAGROW_MODULES` of `api`. It listens on port **8093** of the `api` pod, which the Service
+  `aqua-grow-backend` offers under the same number: `mcp` calls it there.
 - **`aqua-grow-finance-ui`:** nginx, container and Service port **80**, no settings.
 - An ingress for each, listed in the ingress kustomization. Finance answers browsers' CORS requests itself, so give its
   ingress no CORS annotations.
 - An ArgoCD application for each.
 
-Settings of `aqua-grow-finance`:
+Settings of finance, on `api`'s deployment. The `SPRING_DATASOURCE_`, `CORS_` and `SERVER_PORT` ones get `FINANCE_` in
+front, such as `FINANCE_SPRING_DATASOURCE_URL`, because `api` has its own under the plain names:
 
 | Name | Required | Value |
 |---|---|---|
@@ -286,7 +286,7 @@ changed in the farm app from now on, and are entered in the finance app once you
    - **Its image tag must differ from the one the farm app runs now.** A tag is the UTC date and the commit, so a second
      publish of the same commit on the same day reuses the tag, and the cluster may keep the image it already has. If it
      is the same, close the pull request and publish again on the next day (UTC).
-   - Prepare a second one that gives `mcp` `FINANCE_URL=http://aqua-grow-finance:8093` (finance's address inside the
+   - Prepare a second one that gives `mcp` `FINANCE_URL=http://aqua-grow-backend:8093` (finance's address inside the
      cluster).
    - Until item 5, merge no other image update there, and nothing in this repository: any farm app built from now on
      reads money from finance.
