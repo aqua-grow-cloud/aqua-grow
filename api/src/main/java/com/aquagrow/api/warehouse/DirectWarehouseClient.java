@@ -194,6 +194,11 @@ public class DirectWarehouseClient implements WarehouseClient, AutoCloseable {
         pool.remove(call);
     }
 
+    /** How many calls wait for a thread. For tests. */
+    int waitingCalls() {
+        return pool.getQueue().size();
+    }
+
     /** As over REST, where only a 4xx is a refusal and a 401 is about the api's own sign-in. */
     private static RuntimeException refused(FeedWarehouseRefusal refusal) {
         int status = refusal.getStatus();

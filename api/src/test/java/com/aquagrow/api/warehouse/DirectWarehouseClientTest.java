@@ -411,10 +411,13 @@ class DirectWarehouseClientTest {
     @Test
     void aSlowWarehouseIsGivenUpAfterTheReadTimeout() {
         properties.setReadTimeout(SHORT);
+        properties.setMaxAttempts(1);
         warehouse.answer = call -> waitUntilReleased();
+        long start = System.nanoTime();
 
         // The warehouse does not answer before the test ends
         assertThatThrownBy(() -> client.me()).isInstanceOf(WarehouseUnavailableException.class);
+        assertThat(Duration.ofNanos(System.nanoTime() - start)).isLessThan(Duration.ofSeconds(5));
         assertThat(released.getCount()).isEqualTo(1);
     }
 
@@ -446,6 +449,16 @@ class DirectWarehouseClientTest {
         assertThatThrownBy(() -> client.draw("late", "t", "{}")).isInstanceOf(WarehouseUnavailableException.class);
 
         assertThatTheLateCallNeverRuns();
+    }
+
+    /** Otherwise calls that will never run pile up while the warehouse hangs. */
+    @Test
+    void aCallGivenUpDoesNotStayInTheQueue() {
+        keepAllThreadsBusy();
+
+        assertThatThrownBy(() -> client.draw("late", "t", "{}")).isInstanceOf(WarehouseUnavailableException.class);
+
+        assertThat(client.waitingCalls()).isZero();
     }
 
     @Test
