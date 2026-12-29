@@ -22,6 +22,9 @@ dependencies {
     implementation 'org.apache.logging.log4j:log4j-jcl'
     implementation libs.springdoc.webmvc.ui
 
+    // Only the annotation that names what this module may use; ModuleBoundariesTest in the api checks it
+    compileOnly libs.spring.modulith.api
+
     runtimeOnly 'org.postgresql:postgresql'
 
     testImplementation 'org.springframework.boot:spring-boot-starter-webmvc-test'
