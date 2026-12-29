@@ -1,27 +1,11 @@
 # Feed warehouse rollout
 
 How to put the feed warehouse into service and move companies onto it, in order. Until step 6 nothing changes for
-any farm: with `WAREHOUSE_URL` unset and `WAREHOUSE_DIRECT` off, or a company not switched on, `api` feeds from the
-company's own stock as today.
+any farm: with `WAREHOUSE_DIRECT` off, or a company not switched on, `api` feeds from the company's own stock as today.
 
-Spec: `docs/superpowers/specs/2026-12-19-feed-warehouse-service-design.md`, and for how `api` signs in
-`docs/superpowers/specs/2026-12-23-warehouse-service-account-design.md`.
+`api` calls the warehouse only inside its own process. It has no REST client for the warehouse any more.
 
-## Upgrading a running warehouse to the service account
-
-`api` now makes every warehouse call with its service account, and the warehouse accepts company calls from nothing
-else. In this order:
-
-1. **Keycloak first.** Apply `keycloak-base`, then `keycloak-tenants`, in `aqua-grow-infrastructure`. This adds the
-   `wh_read`, `wh_draw` and `wh_return` client roles to the service account, the `aqua-grow-warehouse` audience to
-   both warehouse clients, and the `wh-operator` role. The running versions are not affected.
-2. Check a token of the service client: `aud` holds `aqua-grow-warehouse`, `azp` is the client's id, and
-   `resource_access.aqua-grow-warehouse.roles` holds the three roles.
-3. **Release `api` and the warehouse together.** While only one of them is updated, draws and other company calls
-   are refused; the same request can be sent again afterwards. Operators signed in to the warehouse UI may have to
-   sign in again to get a token with the new audience.
-
-No deployment settings change: the defaults match the Terraform, and the client secret stays in the same Secret.
+Spec: `docs/superpowers/specs/2026-12-19-feed-warehouse-service-design.md`.
 
 ## 1. Deployment repository (`aqua-grow-cloud/aqua-grow-config`)
 
@@ -67,7 +51,7 @@ Settings (environment variables):
 | `JWT_JWK_SET_URI` | default fits | `https://sso.aqua-grow.cloud/realms/aqua-grow/protocol/openid-connect/certs` |
 | `WAREHOUSE_CLIENT_ID` | default fits | `aqua-grow-warehouse`, the Keycloak client of step 2 |
 | `WAREHOUSE_JWT_AUDIENCE` | default fits | `aqua-grow-warehouse`; tokens without it are refused |
-| `WAREHOUSE_SERVICE_CLIENT_ID` | default fits | `aqua-grow-api-warehouse`, the only client that may act for a company |
+| `WAREHOUSE_SERVICE_CLIENT_ID` | default fits | `aqua-grow-api-warehouse`, the only client that may act for a company over REST. `api` no longer uses it |
 | `WAREHOUSE_ALLOWED_CLIENTS` | default fits | The two clients above; tokens issued to any other are refused |
 | `SERVER_PORT` | default fits | `8092` |
 | `LOGGING_LEVEL_ROOT`, `LOGGING_LEVEL_COM_AQUAGROW_WAREHOUSE` | optional | `INFO` |
@@ -115,31 +99,29 @@ REVOKE SELECT ON public.suppliers, public.supplier_feed_types, public.feed_order
 
 ### api
 
-`api` keeps today's behaviour until `WAREHOUSE_URL` is set or `WAREHOUSE_DIRECT` is `true`. Add to its deployment:
+`api` keeps today's behaviour until `WAREHOUSE_DIRECT` is `true`. Add to its deployment:
 
 | Name | Value |
 |---|---|
-| `WAREHOUSE_URL` | The warehouse's address as `api` reaches it, for example `http://aqua-grow-warehouse:8092` inside the cluster |
-| `WAREHOUSE_SYSTEM_CLIENT_ID` | The `api` service client of step 2 |
-| `WAREHOUSE_SYSTEM_CLIENT_SECRET` | Its secret, from a secret |
-| `WAREHOUSE_SYSTEM_TOKEN_URI` | Optional; defaults to `${JWT_ISSUER_URI}/protocol/openid-connect/token` |
-| `WAREHOUSE_CONNECT_TIMEOUT`, `WAREHOUSE_READ_TIMEOUT` | Optional; `3s`, `10s` |
-| `WAREHOUSE_TOKEN_REFRESH_MARGIN` | Optional; `30s` before expiry |
+| `AQUAGROW_MODULES` | Has to name `warehouse`, which then runs in `api`'s process. Its settings are in `docs/superpowers/plans/2026-12-28-combined-api.md` |
+| `WAREHOUSE_DIRECT` | `true`: `api` calls that warehouse. Without `warehouse` in `AQUAGROW_MODULES` it then does not start. Default `false`: `api` calls no warehouse, and every company feeds from its own stock |
+| `WAREHOUSE_READ_TIMEOUT` | Optional; `10s` |
 | `WAREHOUSE_MAX_ATTEMPTS` | Optional; `2` tries of a call that is safe to repeat |
-| `WAREHOUSE_DIRECT` | Optional; `false`. `true`: `api` calls the warehouse in its own process instead of over REST. Needs `warehouse` in `AQUAGROW_MODULES`, otherwise `api` does not start. The URL and the service client are then not used; keep them set as the way back (below) |
 
 `warehouse.status-cache-ttl` (default 60 seconds) is how long `api` trusts the warehouse's last answer on whether a
 company is switched on, so a switch on or suspend takes effect within that time.
 
-**Going back from direct calls.** First check that `WAREHOUSE_URL`, `WAREHOUSE_SYSTEM_CLIENT_ID` and
-`WAREHOUSE_SYSTEM_CLIENT_SECRET` are still set. Then set `WAREHOUSE_DIRECT=false` and restart `api`. Pending draws
-carry on under the same keys. Without the URL `api` still starts, but every company silently goes back to its own
-stock, the recovery of unfinished draws and returns stops, and editing or deleting a log drawn from the warehouse
-changes the company's own stock instead. Without the service login every warehouse call fails.
+**`WAREHOUSE_DIRECT=false` is not a way back to REST.** `api` still starts, but every company goes to its own stock at
+once, the recovery of unfinished draws and returns stops, and editing or deleting a log drawn from the warehouse
+changes the company's own stock instead. The only way back for a company is to suspend it (**Switching a company
+back**, below).
 
-**Keycloak does not limit direct calls.** They use no token, so removing `wh_draw`, `wh_return` or `wh_read` from the
-service client, or disabling that client, does not stop them. Turning `WAREHOUSE_DIRECT` off does: calls then go over
-REST, where Keycloak applies again. To stop one company from drawing, suspend it in the warehouse.
+Going back to REST needs an older `api` image, from before the REST client was removed, together with what it used: the
+settings `WAREHOUSE_URL`, `WAREHOUSE_SYSTEM_CLIENT_ID` and `WAREHOUSE_SYSTEM_CLIENT_SECRET` with `WAREHOUSE_DIRECT=false`,
+a Service at that URL that reaches the warehouse, and the Keycloak client `aqua-grow-api-warehouse` with its roles.
+
+**Keycloak does not limit `api`'s calls.** They use no token, so no role or client in Keycloak stops them. To stop one
+company from drawing, suspend it in the warehouse.
 
 ## 2. Keycloak (realm `aqua-grow`)
 
@@ -150,10 +132,9 @@ Terraform in `aqua-grow-infrastructure` (`keycloak-base/warehouse.tf`) creates a
    count.
 2. **Client `aqua-grow-warehouse`** for the warehouse UI: public client, standard flow, PKCE `S256`, with an audience
    mapper for itself.
-3. **`api`'s service client** `aqua-grow-api-warehouse`: confidential, service accounts only, with an audience mapper
-   for `aqua-grow-warehouse` and the three client roles on its service account. Its secret goes in
-   `WAREHOUSE_SYSTEM_CLIENT_SECRET`. **One account serves every company, and `api` says which: keep the secret as
-   carefully as every company's data.**
+3. **Client `aqua-grow-api-warehouse`**: confidential, service accounts only. `api` signed in with it when it called the
+   warehouse over REST, and no longer uses it. While it exists, whoever has its secret can act for every company: keep
+   the secret as carefully as every company's data.
 4. **Operator users** (`keycloak-tenants/warehouse-operators.tf`, variable `warehouse_operators`): `wh-operator`,
    with no company, so the farm api refuses them. Set a temporary password for each in the Keycloak console. A
    `warehouse-admin` who also farms keeps `tenant_id` = `WAREHOUSE_OPERATOR_TENANT_ID`.
@@ -297,7 +278,7 @@ so keep these up:
   as soon as the warehouse is back from an unexpected stop; it takes effect within 60 seconds. While suspended, their
   new logs come off their own stock in Aqua Grow, not the warehouse's, so afterwards settle that feed between the
   warehouse and the company (a stock adjustment in the warehouse, a correction of the company's own stock) and switch
-  them on again. Unset `WAREHOUSE_URL` and turn `WAREHOUSE_DIRECT` off only as the last resort described at the end.
+  them on again. Do not turn `WAREHOUSE_DIRECT` off instead; the end of this page says why.
 
 ## Switching a company back
 
@@ -314,8 +295,7 @@ While suspended:
 To bring it back: check its batches' access and switch it on again (or enrol it again first, which returns it to
 enrolled under the name given).
 
-Leave `WAREHOUSE_URL` set (or `WAREHOUSE_DIRECT` on) while any company has feed logs drawn from the warehouse. With
-neither, every company is back on its own stock at once, but `api` then no longer knows which logs drew from the
-warehouse: editing or deleting one would change the company's own stock instead of giving the feed back, and unfinished
-draws and returns are no longer recovered. Suspend companies instead; unset `WAREHOUSE_URL` and turn
-`WAREHOUSE_DIRECT` off only as a last resort.
+Leave `WAREHOUSE_DIRECT` on while any company has feed logs drawn from the warehouse. With it off, every company is back
+on its own stock at once, but `api` then no longer knows which logs drew from the warehouse: editing or deleting one
+would change the company's own stock instead of giving the feed back, and unfinished draws and returns are no longer
+recovered. Suspend companies instead.

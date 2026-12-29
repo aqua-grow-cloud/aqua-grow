@@ -16,7 +16,7 @@ import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
 /**
  * Refuses a {@link LocalFeedStockWrite} for a company that feeds from the warehouse. It runs before every other
  * interceptor, open-in-view included, because asking whether the company is switched on may call the warehouse,
- * which must not happen with a database session held. Without a warehouse URL it answers at once and refuses nothing.
+ * which must not happen with a database session held. Without a warehouse it answers at once and refuses nothing.
  */
 @Configuration(proxyBeanMethods = false)
 public class LocalFeedStockGuardConfig {

@@ -5,14 +5,10 @@ import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
-import org.springframework.http.client.JdkClientHttpRequestFactory;
 import org.springframework.scheduling.annotation.EnableScheduling;
-import org.springframework.web.client.RestClient;
-
-import java.net.http.HttpClient;
 
 /**
- * The warehouse client, and scheduling for {@link FeedAccessCloseJob}. With neither {@code warehouse.url} nor
+ * The warehouse client, and scheduling for {@link FeedAccessCloseJob}. Without
  * {@code warehouse.direct} the client is never called and the job returns at once.
  */
 @Configuration
@@ -26,13 +22,10 @@ public class WarehouseConfig {
         if (properties.isDirect()) {
             return new DirectWarehouseClient(warehouse.getIfAvailable(() -> {
                 throw new IllegalStateException("WAREHOUSE_DIRECT is on, but the warehouse does not run in this "
-                        + "process. Add warehouse to AQUAGROW_MODULES, or turn WAREHOUSE_DIRECT off.");
+                        + "process. Add warehouse to AQUAGROW_MODULES. Turning WAREHOUSE_DIRECT off instead puts "
+                        + "every company on its own feed stock.");
             }), properties, SignedInWarehouseCompany::current);
         }
-        HttpClient http = HttpClient.newBuilder().connectTimeout(properties.getConnectTimeout()).build();
-        JdkClientHttpRequestFactory requestFactory = new JdkClientHttpRequestFactory(http);
-        requestFactory.setReadTimeout(properties.getReadTimeout());
-        return new RestWarehouseClient(properties, RestClient.builder().requestFactory(requestFactory),
-                SignedInWarehouseCompany::current);
+        return new NoWarehouseClient();
     }
 }

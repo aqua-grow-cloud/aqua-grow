@@ -16,10 +16,5 @@ dependencies {
     // The requests and answers are part of this library's own methods
     api project(':warehouse:contract')
 
-    implementation 'org.springframework:spring-web'
     implementation 'org.springframework.boot:spring-boot'
-    implementation 'org.slf4j:slf4j-api'
-    implementation 'tools.jackson.core:jackson-databind'
-
-    testImplementation 'org.springframework:spring-test'
 }

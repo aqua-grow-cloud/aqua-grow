@@ -671,7 +671,7 @@ public class WarehouseFeedingService {
     // ---- Undoing (recovery) ----
 
     /**
-     * Cancels a pending draw at the warehouse with api's own login, which returns all it issued and restores what it
+     * Cancels a pending draw at the warehouse in api's own name, which returns all it issued and restores what it
      * replaced, and blocks a late draw under its key. Called by recovery, under the draw's tenant.
      *
      * @return whether it is undone now
@@ -839,7 +839,7 @@ public class WarehouseFeedingService {
      * refuses the change: the returns not yet sent are never sent, and the log is lowered by what was taken back. No
      * answer leaves the return pending, to be sent again.
      *
-     * @param asSystem with api's own login (recovery), or with the signed-in user's
+     * @param asSystem in api's own name (recovery), or in the signed-in user's
      * @return the change as it stands after
      */
     private FeedDraw sendReturns(String changeId, boolean asSystem) {
@@ -920,7 +920,7 @@ public class WarehouseFeedingService {
     }
 
     /**
-     * Sends a pending return again with api's own login, under its key with its kg, and finishes its change.
+     * Sends a pending return again in api's own name, under its key with its kg, and finishes its change.
      * Called by recovery, under the return's tenant.
      *
      * @return whether the warehouse answered it

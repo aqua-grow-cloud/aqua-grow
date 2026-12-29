@@ -23,7 +23,7 @@ import static org.mockito.Mockito.when;
 /** The company's warehouse status, cached in the database for a minute and kept when the warehouse is down. */
 @PostgresTest
 @Import({CompanyFeedStatusService.class, CompanyFeedStatusServiceTest.Config.class})
-@TestPropertySource(properties = "warehouse.url=http://warehouse.test")
+@TestPropertySource(properties = "warehouse.direct=true")
 class CompanyFeedStatusServiceTest {
 
     @TestConfiguration
@@ -41,7 +41,7 @@ class CompanyFeedStatusServiceTest {
         jdbcTemplate.execute("TRUNCATE feed_company_statuses");
         TenantContext.setTenantId("branch-1");
         TenantContext.setParentTenantId("company-1");
-        properties.setUrl("http://warehouse.test");
+        properties.setDirect(true);
     }
 
     @AfterEach
@@ -114,7 +114,7 @@ class CompanyFeedStatusServiceTest {
 
     @Test
     void withoutAWarehouseNothingIsCalledOrStored() {
-        properties.setUrl("");
+        properties.setDirect(false);
 
         assertThat(service.isSwitchedOn()).isFalse();
 

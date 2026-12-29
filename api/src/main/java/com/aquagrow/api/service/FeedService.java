@@ -131,8 +131,8 @@ public class FeedService {
     }
 
     /**
-     * The warehouse is called with the api's service account and cannot see the user, so who may draw or give back
-     * its feed is decided here.
+     * The warehouse takes the api's calls on trust and does not check the user, so who may draw or give back its
+     * feed is decided here.
      */
     private static void requireFeedingRole() {
         Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
@@ -143,14 +143,14 @@ public class FeedService {
     }
 
     /**
-     * Asked with no session open: the feed log writes are listed in {@code WarehousePaths}, and without a warehouse
-     * URL nothing is asked at all.
+     * Asked with no session open: the feed log writes are listed in {@code WarehousePaths}, and without a
+     * warehouse nothing is asked at all.
      */
     private boolean feedsFromWarehouse() {
         return warehouseFeeding != null && warehouseFeeding.isSwitchedOn();
     }
 
-    /** Asked only when the company is not switched on; without a warehouse URL nothing is read. */
+    /** Asked only when the company is not switched on; without a warehouse nothing is read. */
     private boolean drawnFromWarehouse(String feedLogId) {
         return warehouseFeeding != null && warehouseFeeding.isDrawnFromWarehouse(feedLogId);
     }

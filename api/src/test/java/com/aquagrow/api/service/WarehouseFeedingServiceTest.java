@@ -75,7 +75,7 @@ import static org.mockito.Mockito.when;
 @PostgresTest
 @Import({FeedService.class, WarehouseFeedingService.class, FeedDrawRecovery.class, FeedAccessService.class,
         CompanyFeedStatusService.class, WarehouseFeedingServiceTest.Config.class})
-@TestPropertySource(properties = "warehouse.url=http://warehouse.test")
+@TestPropertySource(properties = "warehouse.direct=true")
 class WarehouseFeedingServiceTest {
 
     /** A sub-account: it draws as itself, under its parent farm's company. */
@@ -116,7 +116,7 @@ class WarehouseFeedingServiceTest {
                 + "feed_access_links, feed_company_statuses CASCADE");
         jdbcTemplate.execute("DROP TRIGGER IF EXISTS refuse_feed_logs ON feed_logs");
         jdbcTemplate.execute("DROP TRIGGER IF EXISTS slow_feed_returns ON feed_returns");
-        properties.setUrl("http://warehouse.test");
+        properties.setDirect(true);
         access(ACCOUNT, COMPANY, "acc-1", "tok-1", Instant.now().minusSeconds(60));
         // The parent farm's own access to a batch of the same id must never be used by the branch
         access(COMPANY, COMPANY, "acc-parent", "tok-parent", Instant.now());

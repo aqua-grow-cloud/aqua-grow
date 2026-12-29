@@ -22,16 +22,10 @@ import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
-import org.springframework.http.HttpStatusCode;
-import org.springframework.http.MediaType;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
-import org.springframework.test.web.client.ExpectedCount;
-import org.springframework.test.web.client.MockRestServiceServer;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
-import org.springframework.web.client.RestClient;
-import tools.jackson.databind.json.JsonMapper;
 
 import java.io.IOException;
 import java.io.InputStream;
@@ -58,9 +52,6 @@ import java.util.stream.Stream;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.catchThrowable;
-import static org.springframework.test.web.client.match.MockRestRequestMatchers.requestTo;
-import static org.springframework.test.web.client.response.MockRestResponseCreators.withStatus;
-import static org.springframework.test.web.client.response.MockRestResponseCreators.withSuccess;
 
 /** A test that waits does so for an event. The limit is only there to end a test that would hang. */
 @Timeout(120)
@@ -342,38 +333,27 @@ class DirectWarehouseClientTest {
                 .flatMap(status -> Stream.of("Not now", "", " ", null).map(message -> Arguments.of(status, message)));
     }
 
-    /** The same answer of the warehouse over both clients: farm keeps or drops a draw by what it sees here. */
+    /** Farm keeps or drops a draw by what it sees here. */
     @ParameterizedTest
     @MethodSource("failures")
-    void aFailureLooksAsOverRest(int status, String message) {
-        AtomicInteger restTries = new AtomicInteger();
-        RestClient.Builder builder = RestClient.builder();
-        MockRestServiceServer server = MockRestServiceServer.bindTo(builder).ignoreExpectOrder(true).build();
-        server.expect(ExpectedCount.manyTimes(), requestTo("http://sso.test/token")).andRespond(withSuccess(
-                "{\"access_token\":\"jwt\",\"expires_in\":300}", MediaType.APPLICATION_JSON));
-        String body = JsonMapper.builder().build()
-                .writeValueAsString(message == null ? Map.of() : Map.of("message", message));
-        server.expect(ExpectedCount.manyTimes(), requestTo("http://warehouse.test/api/me")).andRespond(request -> {
-            restTries.incrementAndGet();
-            return withStatus(HttpStatusCode.valueOf(status)).contentType(MediaType.APPLICATION_JSON).body(body)
-                    .createResponse(request);
-        });
-        WarehouseProperties rest = new WarehouseProperties();
-        rest.setUrl("http://warehouse.test");
-        rest.setRetryBackoff(Duration.ofMillis(1));
-        rest.getSystem().setTokenUri("http://sso.test/token");
-        rest.getSystem().setClientId("id");
-        rest.getSystem().setClientSecret("secret");
+    void onlyA4xxIsARefusalAndOnly400And422AreDecisions(int status, String message) {
         warehouse.answer = failing(() -> new FeedWarehouseRefusal(status, message));
 
-        Throwable overRest = catchThrowable(() -> new RestWarehouseClient(rest, builder, () -> COMPANY).me());
-        Throwable direct = catchThrowable(() -> client.me());
+        Throwable failure = catchThrowable(() -> client.me());
 
-        assertThat(direct).isExactlyInstanceOf(overRest.getClass()).hasMessage(overRest.getMessage());
-        if (overRest instanceof WarehouseRefusalException refusal) {
-            assertThat(((WarehouseRefusalException) direct).getStatus()).isEqualTo(refusal.getStatus());
+        if (Set.of(401, 500, 503).contains(status)) {
+            assertThat(failure).isExactlyInstanceOf(WarehouseUnavailableException.class)
+                    .hasMessage("The feed warehouse cannot be reached. Try again in a few minutes.");
+            assertThat(warehouse.calls).as("tries").hasSize(2);
+        } else {
+            assertThat(failure).isExactlyInstanceOf(WarehouseRefusalException.class).hasMessage(
+                    "Not now".equals(message) ? message : "The feed warehouse refused the request (" + status + ")");
+            WarehouseRefusalException refusal = (WarehouseRefusalException) failure;
+            assertThat(refusal.getStatus()).isEqualTo(status);
+            assertThat(refusal.isDecision()).isEqualTo(status == 400 || status == 422);
+            assertThat(refusal.isRetryable()).isEqualTo(!refusal.isDecision());
+            assertThat(warehouse.calls).as("tries").hasSize(1);
         }
-        assertThat(warehouse.calls).hasSize(restTries.get());
     }
 
     @Test
@@ -410,8 +390,6 @@ class DirectWarehouseClientTest {
 
     @Test
     void aSlowWarehouseIsGivenUpAfterTheReadTimeout() {
-        // So that only the read timeout can end a call
-        properties.setConnectTimeout(Duration.ofHours(1));
         properties.setMaxAttempts(1);
         warehouse.answer = call -> waitUntilReleased();
 
