@@ -25,12 +25,16 @@ dependencies {
     implementation libs.springdoc.webmvc.ui
     implementation libs.opencsv
 
+    // Only the annotation that names what this module may use; ModuleBoundariesTest in the api checks it
+    compileOnly libs.spring.modulith.api
+
     runtimeOnly 'org.postgresql:postgresql'
 
     // Started by ModuleLauncher in the api's process. Never compile against them
     runtimeOnly project(':finance')
     runtimeOnly project(':warehouse')
 
+    testImplementation libs.spring.modulith.core
     testImplementation 'org.springframework.boot:spring-boot-starter-webmvc-test'
     testImplementation 'org.springframework.boot:spring-boot-starter-security-test'
     testImplementation 'org.springframework.boot:spring-boot-starter-data-jpa-test'

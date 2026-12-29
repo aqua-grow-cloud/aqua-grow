@@ -5,6 +5,7 @@ springAi = "2.1.0"
 springdoc = "3.2.1"
 opencsv = "5.9"
 fabric8 = "7.4.0"
+springModulith = "2.2.0"
 
 [libraries]
 # Build-logic classpath (the convention plugin applies these plugins)
@@ -15,6 +16,8 @@ spring-dependency-management-plugin = { module = "io.spring.gradle:dependency-ma
 spring-ai-bom = { module = "org.springframework.ai:spring-ai-bom", version.ref = "springAi" }
 springdoc-webmvc-ui = { module = "org.springdoc:springdoc-openapi-starter-webmvc-ui", version.ref = "springdoc" }
 opencsv = { module = "com.opencsv:opencsv", version.ref = "opencsv" }
+spring-modulith-api = { module = "org.springframework.modulith:spring-modulith-api", version.ref = "springModulith" }
+spring-modulith-core = { module = "org.springframework.modulith:spring-modulith-core", version.ref = "springModulith" }
 fabric8-client = { module = "io.fabric8:kubernetes-client", version.ref = "fabric8" }
 fabric8-server-mock = { module = "io.fabric8:kubernetes-server-mock", version.ref = "fabric8" }
 fabric8-junit = { module = "io.fabric8:kubernetes-junit-jupiter", version.ref = "fabric8" }
