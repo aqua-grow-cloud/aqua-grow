@@ -126,7 +126,7 @@ for layout in tagged kustomize; do
         fail "$layout: every service a publish builds is bumped"
     fi
 
-    # Until the config repo has the manifests of the warehouse and finance, those are skipped and the others still bumped.
+    # Until the config repo has the manifests of the warehouse and finance UIs, those are skipped and the others still bumped.
     fixture "$layout" $DEPLOYED_EARLIER
     if bump $SERVICES && [ "$(rendered $DEPLOYED_EARLIER)" = 4 ]; then
         ok "$layout: services without a manifest yet do not hold back the others"
@@ -135,17 +135,17 @@ for layout in tagged kustomize; do
     fi
 done
 
-fixture kustomize warehouse warehouse-ui
-if bump warehouse && [ "$(TAG=20261001-0945; rendered warehouse-ui)" = 1 ]; then
-    ok "bumping the warehouse leaves the warehouse UI alone"
+fixture kustomize api api-x
+if bump api && [ "$(TAG=20261001-0945; rendered api-x)" = 1 ]; then
+    ok "a bump leaves an image whose name only starts the same alone"
 else
-    fail "bumping the warehouse leaves the warehouse UI alone"
+    fail "a bump leaves an image whose name only starts the same alone"
 fi
 
 # A manifest that names the image but holds no tag to update must not pass as "not deployed yet"
-fixture kustomize warehouse
-printf 'resources:\n  - ../../../base-warehouse\n' > "$CONFIG/$(overlay_of warehouse)/kustomization.yaml"
-if bump warehouse; then
+fixture kustomize warehouse-ui
+printf 'resources:\n  - ../../../base-warehouse-ui\n' > "$CONFIG/$(overlay_of warehouse-ui)/kustomization.yaml"
+if bump warehouse-ui; then
     fail "an image with no tag to set is an error"
 else
     ok "an image with no tag to set is an error"
@@ -163,8 +163,8 @@ change() {
 }
 change README.md
 DEPLOYED="$(git -C "$SRC" rev-parse --short=7 HEAD)"
-ALL_SERVICES="api mcp resource-monitor frontend warehouse warehouse-ui finance finance-ui"
-EVERY='["api","mcp","resource-monitor","frontend","warehouse","warehouse-ui","finance","finance-ui"]'
+ALL_SERVICES="api mcp resource-monitor frontend warehouse-ui finance-ui"
+EVERY='["api","mcp","resource-monitor","frontend","warehouse-ui","finance-ui"]'
 # publishes <name> <expected JSON> <changed file>...: from the deployed commit, change the files and ask
 publishes() {
     local name="$1" want="$2" got
@@ -181,11 +181,11 @@ for layout in tagged kustomize; do
     publishes "$layout: a docs change publishes nothing"        '[]' docs/a.md
     publishes "$layout: a frontend change publishes only it"    '["frontend"]' frontend/a.ts
     publishes "$layout: a backend change publishes only it"     '["mcp"]' mcp/A.java
-    publishes "$layout: a finance change publishes it and api"  '["api","finance"]' finance/A.java
-    publishes "$layout: a warehouse change publishes it and api" '["api","warehouse"]' warehouse/A.java
+    publishes "$layout: a finance change publishes api"         '["api"]' finance/A.java
+    publishes "$layout: a warehouse change publishes api"       '["api"]' warehouse/A.java
     publishes "$layout: a warehouse UI change publishes only it" '["warehouse-ui"]' warehouse-ui/a.ts
     publishes "$layout: a finance UI change publishes only it"  '["finance-ui"]' finance-ui/a.ts
-    publishes "$layout: shared build files publish every jar"   '["api","mcp","resource-monitor","warehouse","finance"]' gradle/a.toml
+    publishes "$layout: shared build files publish every jar"   '["api","mcp","resource-monitor"]' gradle/a.toml
     publishes "$layout: a workflow change publishes nothing"    '[]' .github/workflows/publish.yml
 done
 # Two pushes, the first never deployed: both of their services go out
