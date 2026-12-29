@@ -27,6 +27,10 @@ dependencies {
 
     runtimeOnly 'org.postgresql:postgresql'
 
+    // Started by ModuleLauncher in the api's process. Never compile against them
+    runtimeOnly project(':finance')
+    runtimeOnly project(':warehouse')
+
     testImplementation 'org.springframework.boot:spring-boot-starter-webmvc-test'
     testImplementation 'org.springframework.boot:spring-boot-starter-security-test'
     testImplementation 'org.springframework.boot:spring-boot-starter-data-jpa-test'
@@ -42,6 +46,10 @@ dependencies {
 tasks.named('test') {
     // CI runs :api:test, which would otherwise skip the client's tests
     dependsOn ':api:warehouse-client:test'
+
+    // Without this, a change to a script alone would reuse the last green CombinedStartTest
+    inputs.files('../scripts/finance-db-user.sql', '../scripts/warehouse-db-user.sql')
+            .withPathSensitivity(PathSensitivity.RELATIVE).withPropertyName('databaseUserScripts')
 
     def baseDir = providers.environmentVariable('MIGRATION_BASE_DIR')
     inputs.property('migrationBaseDir', baseDir.orElse(''))

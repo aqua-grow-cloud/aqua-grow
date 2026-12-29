@@ -13,10 +13,13 @@ shift
 . "$(dirname "$0")/overlay-for.sh"
 
 # What goes into a service's image
+BUILD_PATHS="build-logic gradle gradlew build.gradle settings.gradle gradle.properties docker"
 paths_for() {
   case "$1" in
     frontend|warehouse-ui|finance-ui) echo "$1" ;;
-    *) echo "$1 build-logic gradle gradlew build.gradle settings.gradle gradle.properties docker" ;;
+    # api's image also holds the finance and warehouse jars
+    api) echo "$1 finance warehouse $BUILD_PATHS" ;;
+    *) echo "$1 $BUILD_PATHS" ;;
   esac
 }
 

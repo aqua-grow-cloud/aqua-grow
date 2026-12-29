@@ -55,8 +55,9 @@ jobs:
               - 'finance-ui/**'
               - '.github/workflows/ci.yml'
 
-  # One job per service so api, mcp and resource-monitor build and test at the same time. The services share no
-  # Gradle project, so they do not need each other. The api-only steps below are guarded by matrix.service.
+  # One job per service so api, mcp and resource-monitor build and test at the same time. No job needs another's
+  # output: api contains finance and warehouse at run time, and its own job builds their jars. The api-only steps
+  # below are guarded by matrix.service.
   backend:
     needs: changes
     if: needs.changes.outputs.backend == 'true'

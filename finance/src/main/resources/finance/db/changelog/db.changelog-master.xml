@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<databaseChangeLog
+        xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+        xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog
+        http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-latest.xsd">
+
+    <!-- Each new file needs logicalFilePath="db/changelog/changesets/<file name>" on its databaseChangeLog, or
+         Liquibase records it under a path that differs from the released ones. -->
+
+    <!-- Liquibase's default schema is public, which belongs to the api. Every change to a table, index or
+         constraint in these changesets must say schemaName="finance". -->
+    <include file="finance/db/changelog/changesets/01-schema.xml"/>
+    <include file="finance/db/changelog/changesets/02-idempotency.xml"/>
+    <include file="finance/db/changelog/changesets/03-expenses.xml"/>
+    <include file="finance/db/changelog/changesets/04-payments.xml"/>
+    <include file="finance/db/changelog/changesets/05-leases.xml"/>
+    <include file="finance/db/changelog/changesets/06-pay.xml"/>
+    <include file="finance/db/changelog/changesets/07-service-bills.xml"/>
+
+</databaseChangeLog>

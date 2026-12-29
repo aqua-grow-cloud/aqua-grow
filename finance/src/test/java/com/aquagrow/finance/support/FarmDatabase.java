@@ -42,11 +42,11 @@ public final class FarmDatabase implements AutoCloseable {
         succeed(psql(superuser, postgres.getDatabaseName(), "-v", "ON_ERROR_STOP=1",
                 "-c", "CREATE ROLE " + API + " LOGIN CREATEROLE NOSUPERUSER PASSWORD '" + PASSWORD + "'",
                 "-c", "CREATE DATABASE " + NAME + " OWNER " + API));
-        update(Path.of("../api/src/main/resources"), API, null);
+        update(Path.of("../api/src/main/resources"), "db/changelog/db.changelog-master.xml", API, null);
         // As in production: not every role may use the schema public, so the script has to grant it
         succeed(psql(superuser, NAME, "-v", "ON_ERROR_STOP=1", "-c", "REVOKE ALL ON SCHEMA public FROM PUBLIC"));
         succeed(createFinanceUser(PASSWORD));
-        update(Path.of("src/main/resources"), FINANCE, "finance_");
+        update(Path.of("src/main/resources"), "finance/db/changelog/db.changelog-master.xml", FINANCE, "finance_");
     }
 
     public JdbcTemplate as(String user) {
@@ -91,7 +91,7 @@ public final class FarmDatabase implements AutoCloseable {
     }
 
     /** Applies a service's changelog as the service does on start. */
-    private void update(Path resources, String user, String bookkeepingPrefix) throws Exception {
+    private void update(Path resources, String changelog, String user, String bookkeepingPrefix) throws Exception {
         try (Connection connection = DriverManager.getConnection(url(), user, PASSWORD);
                 DirectoryResourceAccessor accessor = new DirectoryResourceAccessor(resources.toAbsolutePath())) {
             Database database = DatabaseFactory.getInstance()
@@ -101,7 +101,7 @@ public final class FarmDatabase implements AutoCloseable {
                 database.setDatabaseChangeLogTableName(bookkeepingPrefix + "databasechangelog");
                 database.setDatabaseChangeLogLockTableName(bookkeepingPrefix + "databasechangeloglock");
             }
-            new Liquibase("db/changelog/db.changelog-master.xml", accessor, database)
+            new Liquibase(changelog, accessor, database)
                     .update(new Contexts(), new LabelExpression());
         }
     }

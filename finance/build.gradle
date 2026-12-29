@@ -41,3 +41,7 @@ tasks.named('test') {
             .withPropertyName('scripts')
     inputs.dir('../api/src/main/resources/db').withPathSensitivity(PathSensitivity.RELATIVE).withPropertyName('apiChangelog')
 }
+
+// The api runs this service inside its own process, so it needs a plain jar. In its own folder: docker/jvm.Dockerfile
+// copies build/libs/*.jar and expects exactly one
+tasks.named('jar') { enabled = true; destinationDirectory = layout.buildDirectory.dir('plain-libs') }
