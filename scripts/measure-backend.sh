@@ -1,25 +1,18 @@
 #!/bin/bash
-# Measures the backend as containers on this machine: memory, start time, p95 and failed requests.
+# Measures the backend as a container on this machine: memory, start time, p95 and failed requests. api, warehouse and
+# finance run in api's process, and api calls the warehouse directly.
 #
-#   scripts/measure-backend.sh separate|rest|direct
+#   scripts/measure-backend.sh
 #
-#   separate  api, warehouse and finance in a container each; api calls the warehouse over REST
-#   rest      all three in api's process; api still calls the warehouse over REST
-#   direct    all three in api's process; api calls the warehouse without REST
-#
-# It builds the images from this working copy with docker/jvm.Dockerfile and never pushes them. The database is a new
+# It builds the image from this working copy with docker/jvm.Dockerfile and never pushes it. The database is a new
 # PostgreSQL 15. Everything has a name of this run, publishes no port and is removed at the end, also after a failure.
-# Run the modes one after another: the machine's load, printed with the result, changes the numbers.
+# The machine's load, printed with the result, changes the numbers.
 #
 # Needs Docker and a JDK 21 for Gradle.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-mode="${1:-}"
-case "$mode" in
-  separate | rest | direct) ;;
-  *) echo "Usage: $0 separate|rest|direct" >&2; exit 2 ;;
-esac
+[ "$#" -eq 0 ] || { echo "Usage: $0" >&2; exit 2; }
 
 seconds=60
 per_second=10
@@ -28,7 +21,6 @@ rest_seconds=30
 run="aqua-measure-$$"
 work="$(mktemp -d)"
 label="aqua-measure=$run"
-images=()
 
 cleanup() {
   status=$?
@@ -42,7 +34,7 @@ cleanup() {
   fi
   docker ps -aq --filter "label=$label" | xargs docker rm -fv >/dev/null 2>&1
   docker network rm "$run" >/dev/null 2>&1
-  [ "${#images[@]}" -gt 0 ] && docker rmi "${images[@]}" >/dev/null 2>&1
+  docker rmi "$run-api" >/dev/null 2>&1
   rm -rf "$work"
   exit "$status"
 }
@@ -50,8 +42,8 @@ trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
-# Signs the users and the service account in, waits for a service, and sends the load. It runs in a container of its
-# own, from the base image of the services.
+# Signs the users in, waits for the backend, and sends the load. It runs in a container of its own, from the base image
+# of the services.
 cat > "$work/Measure.java" <<'JAVA'
 import com.sun.net.httpserver.HttpServer;
 
@@ -112,11 +104,7 @@ public class Measure {
                 + number(key.getModulus()) + "\",\"e\":\"" + number(key.getPublicExponent()) + "\"}]}";
         HttpServer server = HttpServer.create(new InetSocketAddress(8000), 0);
         server.createContext("/", exchange -> {
-            String body = exchange.getRequestURI().getPath().equals("/token")
-                    ? "{\"expires_in\":300,\"access_token\":\"" + token("aqua-grow-warehouse",
-                            "aqua-grow-api-warehouse", "none", "wh_draw", "wh_return", "wh_read") + "\"}"
-                    : keys;
-            byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
+            byte[] bytes = keys.getBytes(StandardCharsets.UTF_8);
             exchange.getResponseHeaders().add("Content-Type", "application/json");
             exchange.sendResponseHeaders(200, bytes.length);
             exchange.getResponseBody().write(bytes);
@@ -174,7 +162,7 @@ public class Measure {
         String feeding = "{\"batchId\":\"" + batch + "\",\"date\":\"" + TODAY
                 + "\",\"feedType\":\"Grower\",\"amount\":0.5,\"time\":\"08:00\"}";
 
-        // 7 reads at the farm, one of which asks the warehouse, 1 at each other service, 2 feedings
+        // 7 reads at the farm, one of which asks the warehouse, 1 at each other module, 2 feedings
         String[][] mix = {
                 {"GET", farm + "/api/batches", manager, null},
                 {"POST", farm + "/api/feed-logs", manager, feeding},
@@ -274,14 +262,6 @@ JAVA
 say() { echo "[$(date +%H:%M:%S)] $*" >&2; }
 machine_load() { uptime | sed 's/.*load average[s]*: *//'; }
 
-# build <service> <port>
-build() {
-  ./gradlew ":$1:bootJar" --console=plain -q >&2
-  # Recorded first, so that an interrupted build leaves no image behind
-  images+=("$run-$1")
-  docker build -q -f docker/jvm.Dockerfile --build-arg "PORT=$2" -t "$run-$1" "$1/build/libs" >/dev/null
-}
-
 # start <container> <docker run arguments...>; the container is also reachable by its name without the run's
 start() {
   local name="$1"
@@ -316,69 +296,26 @@ warehouse_env=(
 finance_env=(
   -e "FINANCE_SPRING_DATASOURCE_URL=$database" -e FINANCE_SPRING_DATASOURCE_USERNAME=aquagrow_finance
   -e FINANCE_SPRING_DATASOURCE_PASSWORD=measure -e FINANCE_TIME_ZONE=Asia/Kolkata)
-rest_env=(
-  -e WAREHOUSE_SYSTEM_TOKEN_URI=http://tool:8000/token -e WAREHOUSE_SYSTEM_CLIENT_ID=aqua-grow-api-warehouse
-  -e WAREHOUSE_SYSTEM_CLIENT_SECRET=measure)
 
 # As the deployment of the combined api. No swap, as in Kubernetes
 limit_mib=768
 limit_cpus=1
 limits=(--memory "${limit_mib}m" --memory-swap "${limit_mib}m" --cpus "$limit_cpus")
 java_options="-Xmx256m -XX:+ExitOnOutOfMemoryError"
-combined_env=(-e AQUAGROW_MODULES=warehouse,finance -e "JAVA_TOOL_OPTIONS=$java_options")
+combined_env=(-e AQUAGROW_MODULES=warehouse,finance -e WAREHOUSE_DIRECT=true -e "JAVA_TOOL_OPTIONS=$java_options")
 
-# start_service <service>: one container of the mode under test
-start_service() {
-  case "$mode-$1" in
-    separate-api)
-      start api "${limits[@]}" "${farm_env[@]}" "${rest_env[@]}" -e WAREHOUSE_URL=http://warehouse:8092 "$run-api" ;;
-    separate-warehouse) start warehouse "${limits[@]}" "${login[@]}" "${warehouse_env[@]}" "$run-warehouse" ;;
-    separate-finance) start finance "${limits[@]}" "${login[@]}" "${finance_env[@]}" "$run-finance" ;;
-    rest-api)
-      start api "${limits[@]}" "${farm_env[@]}" "${warehouse_env[@]}" "${finance_env[@]}" "${combined_env[@]}" \
-        "${rest_env[@]}" -e WAREHOUSE_URL=http://localhost:8092 "$run-api" ;;
-    direct-api)
-      start api "${limits[@]}" "${farm_env[@]}" "${warehouse_env[@]}" "${finance_env[@]}" "${combined_env[@]}" \
-        -e WAREHOUSE_DIRECT=true "$run-api" ;;
-  esac
+start_backend() {
+  start api "${limits[@]}" "${farm_env[@]}" "${warehouse_env[@]}" "${finance_env[@]}" "${combined_env[@]}" "$run-api"
 }
-
-port_of() { case "$1" in api) echo 8080 ;; warehouse) echo 8092 ;; finance) echo 8093 ;; esac; }
-
-if [ "$mode" = separate ]; then
-  # One after another, so that they do not slow each other down
-  services=(warehouse finance api)
-  warehouse_url=http://warehouse:8092
-  finance_url=http://finance:8093
-  settings="no Java options (the repository shows no limits for the separate services)"
-else
-  services=(api)
-  warehouse_url=http://api:8092
-  finance_url=http://api:8093
-  settings="$java_options"
-fi
 
 # What the kernel counts without the files it can drop, as Kubernetes and docker stats do, in MiB
-memory_of() {
-  docker exec "$run-$1" sh -c 'echo $(( ($(cat /sys/fs/cgroup/memory.current) - $(awk "/^inactive_file /{print \$2}" /sys/fs/cgroup/memory.stat)) / 1048576 ))'
-}
-
 memory() {
-  local total=0 parts="" service mib
-  for service in "${services[@]}"; do
-    mib="$(memory_of "$service")"
-    total=$((total + mib))
-    parts="$parts${parts:+ + }$service $mib"
-  done
-  if [ "${#services[@]}" -gt 1 ]; then echo "$total MiB ($parts)"; else echo "$total MiB"; fi
+  docker exec "$run-api" sh -c 'echo $(( ($(cat /sys/fs/cgroup/memory.current) - $(awk "/^inactive_file /{print \$2}" /sys/fs/cgroup/memory.stat)) / 1048576 ))'
 }
 
-say "Building the images"
-build api 8080
-if [ "$mode" = separate ]; then
-  build warehouse 8092
-  build finance 8093
-fi
+say "Building the image"
+./gradlew :api:bootJar --console=plain -q >&2
+docker build -q -f docker/jvm.Dockerfile --build-arg PORT=8080 -t "$run-api" api/build/libs >/dev/null
 
 say "Preparing the database"
 docker network create --label "$label" "$run" >/dev/null
@@ -400,56 +337,45 @@ docker rm -f "$run-api" >/dev/null
 sql -U postgres -d aquagrow -c "REVOKE ALL ON SCHEMA public FROM PUBLIC"
 sql -U aquagrow -d aquagrow -v warehouse_password=measure < scripts/warehouse-db-user.sql
 sql -U aquagrow -d aquagrow -v finance_password=measure < scripts/finance-db-user.sql
-for service in "${services[@]}"; do
-  start_service "$service"
-  measure ready "http://$service:$(port_of "$service")" >/dev/null
-done
-for service in "${services[@]}"; do docker rm -f "$run-$service" >/dev/null; done
+start_backend
+measure ready http://api:8080 >/dev/null
+docker rm -f "$run-api" >/dev/null
 
-say "Starting $mode"
+say "Starting the backend"
 load_before="$(machine_load)"
-started=""
-for service in "${services[@]}"; do
-  start_service "$service"
-  ready="$(measure ready "http://$service:$(port_of "$service")")"
-  # Both from the clock of the machine that runs the containers
-  since="$(docker exec "$run-tool" date -d "$(docker inspect -f '{{.State.StartedAt}}' "$run-$service" \
-    | cut -c1-19 | tr T ' ')" +%s)"
-  started="$started${started:+, }$service $((ready / 1000 - since)) s"
-done
+start_backend
+ready="$(measure ready http://api:8080)"
+# Both from the clock of the machine that runs the containers
+since="$(docker exec "$run-tool" date -d "$(docker inspect -f '{{.State.StartedAt}}' "$run-api" \
+  | cut -c1-19 | tr T ' ')" +%s)"
 
 sleep "$rest_seconds"
 at_rest="$(memory)"
 
 say "Sending $per_second requests a second for $seconds s"
 read -r sent failed p50 p95 p95_feedings slowest \
-  <<< "$(measure load http://api:8080 "$warehouse_url" "$finance_url" "$seconds" "$per_second")"
+  <<< "$(measure load http://api:8080 http://api:8092 http://api:8093 "$seconds" "$per_second")"
 [ -n "$slowest" ] || { echo "The load did not run" >&2; exit 1; }
 after_load="$(memory)"
 load_after="$(machine_load)"
 
-# Both sides' records, and which way the draws went
+# Both sides' records, and the draws that the warehouse answered
 records="$(sql -U postgres -d aquagrow -At -F ' ' -c "select (select count(*) from feed_logs),
   (select count(*) from warehouse.feed_issues where returned_kg = 0),
   (select count(*) from feed_draws where state = 'PENDING'),
   (select 10000 - on_hand_kg from warehouse.stock_items)")"
 read -r logs issues pending drawn <<< "$records"
 direct_calls="$(docker logs "$run-api" 2>&1 | grep -c 'Direct call for company .*: draw$' || true)"
-warehouse_container=api
-[ "$mode" = separate ] && warehouse_container=warehouse
-rest_calls="$(docker logs "$run-$warehouse_container" 2>&1 | grep -c 'Service call for company .*: POST /api/draws$' || true)"
 
 cat <<RESULT
-Mode                    $mode
-Limits per container    $limit_mib MiB without swap, $limit_cpus CPU, $settings
-Service containers      ${#services[@]}, allowed $((${#services[@]} * limit_cpus)) CPU and $((${#services[@]} * limit_mib)) MiB in all
-Memory at rest          $at_rest, $rest_seconds s after the start
-Memory after the load   $after_load
-Start until ready       $started
+Limits                  $limit_mib MiB without swap, $limit_cpus CPU, $java_options
+Memory at rest          $at_rest MiB, $rest_seconds s after the start
+Memory after the load   $after_load MiB
+Start until ready       $((ready / 1000 - since)) s
 Requests                $sent sent, $failed failed
 p50 / p95 / slowest     $p50 / $p95 / $slowest ms
 p95 of the feedings     $p95_feedings ms
 Records                 $logs feed logs, $issues issues, $drawn kg drawn, $pending pending
-Draws by REST / direct  $rest_calls / $direct_calls
+Direct draws            $direct_calls
 Machine load            $load_before before the start; $load_after after the load
 RESULT
