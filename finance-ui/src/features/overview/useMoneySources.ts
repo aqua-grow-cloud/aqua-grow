@@ -28,5 +28,5 @@ export function useMoneySources() {
       : undefined)
   const retry = () => queries.filter((query) => query.isError.value).forEach((query) => query.refetch())
 
-  return { sales, money, error, retry }
+  return { money, error, retry }
 }

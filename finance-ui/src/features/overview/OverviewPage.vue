@@ -7,21 +7,22 @@
     </PageHeader>
 
     <v-row dense class="mb-2">
-      <v-col cols="6" md="3">
-        <v-card data-test="sold" variant="flat" class="rounded-lg pa-3 fill-height">
-          <div class="text-caption text-grey-darken-1">Sold</div>
-          <div class="text-h6">{{ sold === undefined ? '-' : rupees(sold) }}</div>
+      <v-col v-for="card in cards" :key="card.name" cols="6" md="3">
+        <v-card :data-test="card.name" variant="flat" class="rounded-lg pa-3 fill-height">
+          <div class="text-caption text-grey-darken-1">{{ card.label }}</div>
+          <div class="text-h6">{{ card.value === undefined ? '-' : rupees(card.value) }}</div>
+          <div v-if="card.note" class="text-caption text-grey-darken-1">{{ card.note }}</div>
         </v-card>
       </v-col>
     </v-row>
-    <SummaryCards :summary="summary.data.value" />
+    <SummaryCards :summary="summary.data.value" without-spent />
 
     <v-alert v-if="loadError" type="error" variant="tonal" class="mb-4">{{ loadError }}</v-alert>
 
     <v-card variant="outlined" class="rounded-lg mb-3">
       <v-card-title class="text-subtitle-1">To do</v-card-title>
       <v-progress-linear v-if="isLoading" indeterminate color="primary" />
-      <v-list v-if="waiting.length > 0" density="comfortable">
+      <v-list v-if="waiting.length + lost.length > 0" density="comfortable">
         <v-list-item
           v-for="task in waiting"
           :key="task.to"
@@ -29,18 +30,30 @@
           :to="task.to"
           append-icon="mdi-chevron-right"
         />
+        <v-list-item
+          v-for="payment in lost"
+          :key="payment.id"
+          :data-test="`lost-${payment.id}`"
+          :title="`A payment of ${rupees(payment.amount)} has lost its harvest`"
+          append-icon="mdi-chevron-right"
+          @click="offerReversal(payment.id)"
+        />
       </v-list>
-      <v-card-text v-else-if="!isLoading && !loadError" class="text-grey-darken-1">Nothing is waiting</v-card-text>
+      <v-card-text v-else-if="!isLoading && !loadError && !owing.error.value" class="text-grey-darken-1">
+        Nothing is waiting
+      </v-card-text>
     </v-card>
 
-    <v-alert v-if="moneyError" type="error" variant="tonal">
-      {{ moneyError }}
+    <v-alert v-if="sourceError" type="error" variant="tonal" class="mb-3">
+      {{ sourceError }}
       <template #append>
         <v-btn data-test="retry-money" size="small" variant="outlined" @click="retry">Try again</v-btn>
       </template>
     </v-alert>
-    <MoneyCharts v-else-if="money" v-bind="money" />
-    <v-progress-linear v-else indeterminate color="primary" />
+    <MoneyCharts v-if="money" v-bind="money" />
+    <v-progress-linear v-else-if="!moneyError" indeterminate color="primary" />
+
+    <SaleReversalDialog v-if="reversing" :payment="reversing" @done="reversed()" />
   </v-container>
 </template>
 
@@ -49,27 +62,51 @@ import { computed, defineAsyncComponent, ref } from 'vue'
 
 import { errorMessage } from '@/api/client'
 import { formatDay, formatMonth, lastDayOf, rupees, today } from '@/api/format'
-import type { Todo } from '@/api/types'
+import type { SalePayment, Todo } from '@/api/types'
 import PageHeader from '@/components/PageHeader.vue'
 import { billForm } from '../companies/billForm'
 import { type ExpenseQuery, useExpenses, useSummary } from '../expenses/api/expensesApi'
 import SummaryCards from '../expenses/components/SummaryCards.vue'
+import { useRefreshSales, useSaleSummary, useSaleTodo } from '../income/api/salesApi'
+import SaleReversalDialog from '../income/components/SaleReversalDialog.vue'
 import { renewalForm } from '../leases/leaseForm'
 import { payRun } from '../pay/payForm'
 import { useTodos } from './api/todosApi'
-import { moneyByMonth } from './money'
 import { useMoneySources } from './useMoneySources'
 
 /** Loaded apart from the page, so that the chart library comes only with the charts. */
 const MoneyCharts = defineAsyncComponent(() => import('./components/MoneyCharts.vue'))
 
 const month = today().slice(0, 7)
-const summary = useSummary(ref({ from: `${month}-01`, to: lastDayOf(month) }))
+const thisMonth = ref({ from: `${month}-01`, to: lastDayOf(month) })
+const summary = useSummary(thisMonth)
+const saleSummary = useSaleSummary(thisMonth)
+const owing = useSaleTodo()
 
-const { sales, money, error: moneyError, retry } = useMoneySources()
-/** What this month's harvests sold for; unknown unless the sales were read */
-const sold = computed(() =>
-  sales.data.value && !sales.error.value ? moneyByMonth(sales.data.value, [], [month])[0]!.sold : undefined)
+const { money, error: moneyError, retry: retryMoney } = useMoneySources()
+
+/** A figure that could not be read is left out, never shown as nothing */
+const cards = computed(() => {
+  const sales = saleSummary.error.value ? undefined : saleSummary.data.value
+  return [
+    { name: 'sold', label: 'Sold', value: sales?.sold },
+    { name: 'spent', label: 'Spent', value: summary.data.value?.spent },
+    { name: 'received', label: 'Received', value: sales?.received },
+    { name: 'owed', label: 'Owed by buyers', value: sales?.owed, note: 'For harvests of every date' },
+  ]
+})
+
+/** Why something of the sales or the charts is missing */
+const sourceError = computed(() => {
+  const failed = [saleSummary, owing].find((query) => query.error.value)
+  return moneyError.value ?? (failed ? errorMessage(failed.error.value) : null)
+})
+
+function retry() {
+  retryMoney()
+  const failed = [saleSummary, owing].filter((query) => query.isError.value)
+  failed.forEach((query) => query.refetch())
+}
 
 /** How many expenses match, of every month. */
 const count = (filter: Partial<ExpenseQuery>) => useExpenses(ref({ ...filter, page: 0, size: 1 }))
@@ -98,6 +135,23 @@ function describe(todo: Todo): { title: string; to: string } {
   }
 }
 
+const openSales = computed(() => (owing.error.value ? 0 : owing.data.value?.open ?? 0))
+const lost = computed(() => (owing.error.value ? [] : owing.data.value?.withoutHarvest ?? []))
+
+const reversing = ref<SalePayment | null>(null)
+const refreshSales = useRefreshSales()
+
+/** The list can be a moment old, so it is asked again before a reversal is offered. */
+async function offerReversal(id: string) {
+  const fresh = await owing.refetch()
+  reversing.value = fresh.isError ? null : fresh.data?.withoutHarvest.find((payment) => payment.id === id) ?? null
+}
+
+async function reversed() {
+  reversing.value = null
+  await refreshSales()
+}
+
 const waiting = computed(() => [...(todos.data.value ?? []).map(describe), ...[
   {
     total: review.data.value?.total ?? 0,
@@ -114,10 +168,15 @@ const waiting = computed(() => [...(todos.data.value ?? []).map(describe), ...[
     title: words(partPaid.data.value?.total ?? 0, 'part-paid expense', 'part-paid expenses'),
     to: '/expenses?status=PART_PAID',
   },
+  {
+    total: openSales.value,
+    title: words(openSales.value, 'harvest is not fully paid', 'harvests are not fully paid'),
+    to: '/income?open=true',
+  },
 ].filter((task) => task.total > 0)])
 
 const queries = [summary, todos, review, unpaid, partPaid]
-const isLoading = computed(() => queries.some((query) => query.isLoading.value))
+const isLoading = computed(() => [...queries, owing].some((query) => query.isLoading.value))
 const loadError = computed(() => {
   const failed = queries.find((query) => query.error.value)
   return failed ? errorMessage(failed.error.value) : null

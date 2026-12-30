@@ -400,11 +400,61 @@ export interface Sale {
   pondId: string | null
   weightKg: number | null
   amount: number
+  paid: number
+  /** What it is worth less what is paid: negative when overpaid */
+  due: number
+  status: SaleStatus
+}
+
+export const SALE_STATUSES = {
+  UNPAID: 'Unpaid',
+  PART_PAID: 'Part-paid',
+  PAID: 'Paid',
+  OVERPAID: 'Overpaid',
+} as const
+export type SaleStatus = keyof typeof SALE_STATUSES
+
+/** Money a buyer paid for one harvest; negative when it was given back. */
+export interface SalePayment extends Payment {
+  harvestId: string
+}
+
+export interface SaleDetail {
+  sale: Sale
+  /** As recorded, the oldest first, reversals included */
+  payments: SalePayment[]
+}
+
+export interface SaleSummary {
+  /** By harvest date within the period */
+  sold: number
+  /** By payment date within the period */
+  received: number
+  /** For harvests of every date */
+  owed: number
+}
+
+export interface SaleTodo {
+  /** How many sales are unpaid or part-paid */
+  open: number
+  owed: number
+  /** Standing payments whose harvest no longer exists */
+  withoutHarvest: SalePayment[]
+}
+
+export interface PayInFullRequest {
+  harvestIds: string[]
+  method: PaymentMethod
+  /** Null for each harvest's own date */
+  date: string | null
 }
 
 /** The amounts of every sale in the list, all pages. */
 export interface SaleTotals {
   sold: number
+  paid: number
+  /** Only what is still due: an overpaid sale lowers nobody else's debt */
+  owed: number
 }
 
 /** One page of the list, newest first; the total and totals cover every page. */

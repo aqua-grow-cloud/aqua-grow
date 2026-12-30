@@ -16,10 +16,14 @@ import { computed } from 'vue'
 import { rupees } from '@/api/format'
 import type { ExpenseSummary } from '@/api/types'
 
-const props = defineProps<{ summary: ExpenseSummary | undefined }>()
+const props = defineProps<{
+  summary: ExpenseSummary | undefined
+  /** Where Spent is shown already */
+  withoutSpent?: boolean
+}>()
 
 const cards = computed(() => [
-  { label: 'Spent', value: props.summary?.spent },
+  ...(props.withoutSpent ? [] : [{ label: 'Spent', value: props.summary?.spent }]),
   { label: 'Settled', value: props.summary?.settled },
   { label: 'Due', value: props.summary?.due },
   { label: 'Upcoming lease', value: props.summary?.upcoming, note: 'Dated after today, paid or not' },
