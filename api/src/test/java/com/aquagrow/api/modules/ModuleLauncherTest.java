@@ -1,6 +1,7 @@
 package com.aquagrow.api.modules;
 
 import com.aquagrow.api.warehouse.FakeFeedWarehouse;
+import com.aquagrow.finance.contract.HarvestPayments;
 import com.aquagrow.finance.contract.HarvestSales;
 import com.aquagrow.finance.contract.HarvestSalesReceiver;
 import com.aquagrow.warehouse.contract.FeedWarehouse;
@@ -47,6 +48,28 @@ class ModuleLauncherTest {
         try (ConfigurableApplicationContext finance = module(null);
                 ConfigurableApplicationContext farm = farmWith(List.of(finance))) {
             assertThat(farm.getBeanProvider(FeedWarehouse.class).getIfAvailable()).isNull();
+        }
+    }
+
+    @Test
+    void farmGetsFinancesHarvestPayments() {
+        HarvestPayments payments = mock(HarvestPayments.class);
+        try (ConfigurableApplicationContext warehouse = module(null);
+                AnnotationConfigApplicationContext finance = new AnnotationConfigApplicationContext()) {
+            finance.registerBean("standingHarvestPayments", HarvestPayments.class, () -> payments);
+            finance.refresh();
+
+            try (ConfigurableApplicationContext farm = farmWith(List.of(warehouse, finance))) {
+                assertThat(farm.getBean("harvestPayments")).isSameAs(payments);
+            }
+        }
+    }
+
+    @Test
+    void withoutAFinanceModuleFarmGetsNoHarvestPayments() {
+        try (ConfigurableApplicationContext warehouse = module(null);
+                ConfigurableApplicationContext farm = farmWith(List.of(warehouse))) {
+            assertThat(farm.getBeanProvider(HarvestPayments.class).getIfAvailable()).isNull();
         }
     }
 

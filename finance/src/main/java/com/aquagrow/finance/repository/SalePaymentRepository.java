@@ -36,6 +36,9 @@ public interface SalePaymentRepository extends JpaRepository<SalePayment, String
     /** Every payment that still stands. */
     List<SalePayment> findByReversalOfIsNullAndReversedByIdIsNull();
 
+    /** Whether a payment on the company's harvest still stands. Names the company: the farm asks with no caller bound. */
+    boolean existsByTenantIdAndHarvestIdAndReversalOfIsNullAndReversedByIdIsNull(String tenantId, String harvestId);
+
     /**
      * Makes another write for the same harvest wait until this one has committed or failed. The harvest has no row
      * here to hold.

@@ -1,5 +1,6 @@
 package com.aquagrow.api.modules;
 
+import com.aquagrow.finance.contract.HarvestPayments;
 import com.aquagrow.finance.contract.HarvestSales;
 import com.aquagrow.finance.contract.HarvestSalesReceiver;
 import com.aquagrow.warehouse.contract.FeedWarehouse;
@@ -56,15 +57,22 @@ public final class ModuleLauncher {
     }
 
     /**
-     * Gives farm the warehouse's {@link FeedWarehouse}, as the bean {@code feedWarehouse}, before farm creates its
-     * own beans. Does nothing if the warehouse is not among the modules.
+     * Gives farm the warehouse's {@link FeedWarehouse}, as the bean {@code feedWarehouse}, and finance's
+     * {@link HarvestPayments}, as the bean {@code harvestPayments}, before farm creates its own beans. A module that
+     * is not among them hands over nothing.
      */
     public static void handOver(List<ConfigurableApplicationContext> modules, SpringApplication farm) {
         for (ConfigurableApplicationContext module : modules) {
-            FeedWarehouse warehouse = module.getBeanProvider(FeedWarehouse.class).getIfAvailable();
-            if (warehouse != null) {
-                farm.addInitializers(context -> context.getBeanFactory().registerSingleton("feedWarehouse", warehouse));
-            }
+            handOver(module, FeedWarehouse.class, "feedWarehouse", farm);
+            handOver(module, HarvestPayments.class, "harvestPayments", farm);
+        }
+    }
+
+    private static <T> void handOver(ConfigurableApplicationContext module, Class<T> type, String name,
+                                     SpringApplication farm) {
+        T bean = module.getBeanProvider(type).getIfAvailable();
+        if (bean != null) {
+            farm.addInitializers(context -> context.getBeanFactory().registerSingleton(name, bean));
         }
     }
 
