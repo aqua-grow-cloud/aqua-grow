@@ -1,6 +1,13 @@
 import {createRouter, createWebHistory} from 'vue-router'
 import {financeAppLink, isFinanceOn} from '../features/finance/api/financeClient'
 
+/** Once finance keeps the money, old bookmarks of a money page lead to the page that took its place. */
+const toFinanceApp = (path: string) => () => {
+    if (!isFinanceOn()) return true
+    window.location.replace(financeAppLink(path))
+    return false
+}
+
 /** Made after sign-in: the history reads the address when it is created, and would write the callback back. */
 export const createAppRouter = () => createRouter({
     history: createWebHistory(),
@@ -53,16 +60,13 @@ export const createAppRouter = () => createRouter({
         {
             path: '/payroll',
             name: 'payroll',
-            beforeEnter: () => {
-                if (!isFinanceOn()) return true
-                window.location.replace(financeAppLink('/pay'))
-                return false
-            },
+            beforeEnter: toFinanceApp('/pay'),
             component: () => import('../features/payroll/PayrollPage.vue')
         },
         {
             path: '/finance',
             name: 'finance',
+            beforeEnter: toFinanceApp('/income'),
             component: () => import('../features/finance/FinancePage.vue')
         },
         {
