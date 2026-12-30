@@ -17,7 +17,7 @@ public class AquaGrowApiApplication {
 			List<ConfigurableApplicationContext> modules = ModuleLauncher.start(System.getenv("AQUAGROW_MODULES"));
 			SpringApplication farm = new SpringApplication(AquaGrowApiApplication.class);
 			ModuleLauncher.handOver(modules, farm);
-			// Last, so that the pod is ready only once every module is up
+			// Last, so that the pod is ready only once every module is up. Finance's income is connected after that
 			ModuleLauncher.connect(modules, farm.run(args));
 		} catch (Throwable e) {
 			log.error("The start failed", e);
