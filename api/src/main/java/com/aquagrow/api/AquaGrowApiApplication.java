@@ -18,7 +18,7 @@ public class AquaGrowApiApplication {
 			SpringApplication farm = new SpringApplication(AquaGrowApiApplication.class);
 			ModuleLauncher.handOver(modules, farm);
 			// Last, so that the pod is ready only once every module is up
-			farm.run(args);
+			ModuleLauncher.connect(modules, farm.run(args));
 		} catch (Throwable e) {
 			log.error("The start failed", e);
 			// The web servers that did start would otherwise keep a half-working process alive

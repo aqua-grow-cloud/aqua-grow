@@ -1,5 +1,7 @@
 package com.aquagrow.api.modules;
 
+import com.aquagrow.finance.contract.HarvestSales;
+import com.aquagrow.finance.contract.HarvestSalesReceiver;
 import com.aquagrow.warehouse.contract.FeedWarehouse;
 import org.springframework.boot.SpringApplication;
 import org.springframework.context.ConfigurableApplicationContext;
@@ -63,6 +65,17 @@ public final class ModuleLauncher {
             if (warehouse != null) {
                 farm.addInitializers(context -> context.getBeanFactory().registerSingleton("feedWarehouse", warehouse));
             }
+        }
+    }
+
+    /** Gives finance the farm's {@link HarvestSales}, once farm is up. Does nothing if finance is not among the modules. */
+    public static void connect(List<ConfigurableApplicationContext> modules, ConfigurableApplicationContext farm) {
+        HarvestSales sales = farm.getBeanProvider(HarvestSales.class).getIfAvailable();
+        if (sales == null) {
+            return;
+        }
+        for (ConfigurableApplicationContext module : modules) {
+            module.getBeanProvider(HarvestSalesReceiver.class).ifAvailable(finance -> finance.connect(sales));
         }
     }
 
