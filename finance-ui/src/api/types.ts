@@ -157,6 +157,8 @@ export interface ImportResult {
 export interface Batch {
   id: string
   name: string
+  /** 'Completed' once all its fish are harvested */
+  status: string
 }
 
 /** A pond of the farm's api; only what finance reads. */

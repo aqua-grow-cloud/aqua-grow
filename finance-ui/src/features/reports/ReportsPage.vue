@@ -78,6 +78,8 @@
         </tfoot>
       </v-table>
     </v-card>
+
+    <BatchBalance />
   </v-container>
 </template>
 
@@ -89,6 +91,7 @@ import { lastDayOf, rupees, today } from '@/api/format'
 import PageHeader from '@/components/PageHeader.vue'
 import { useApiAction } from '@/composables/useApiAction'
 import { downloadExpenses, type Period, useEntries } from '../expenses/api/expensesApi'
+import BatchBalance from './components/BatchBalance.vue'
 import { type GroupBy, monthsAfter, monthsBetween, pivotExpenses } from './pivot'
 
 const MAX_MONTHS = 60
