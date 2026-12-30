@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<databaseChangeLog
+        xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+        xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog
+        http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-latest.xsd"
+        logicalFilePath="db/changelog/changesets/08-sale-payments.xml">
+
+    <changeSet id="finance-08-sale-payments" author="aquagrow">
+        <createTable schemaName="finance" tableName="sale_payments">
+            <column name="id" type="varchar(255)">
+                <constraints nullable="false" primaryKey="true" primaryKeyName="pk_sale_payments"/>
+            </column>
+            <column name="tenant_id" type="varchar(255)">
+                <constraints nullable="false"/>
+            </column>
+            <!-- The harvest is the farm's, in another schema: no foreign key -->
+            <column name="harvest_id" type="varchar(255)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="payment_date" type="date">
+                <constraints nullable="false"/>
+            </column>
+            <column name="method" type="varchar(20)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="amount" type="numeric(14,2)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="reversal_of" type="varchar(255)"/>
+            <column name="reversed_by_id" type="varchar(255)"/>
+            <column name="reason" type="varchar(500)"/>
+            <column name="created_at" type="timestamp with time zone">
+                <constraints nullable="false"/>
+            </column>
+            <column name="created_by" type="varchar(255)"/>
+            <column name="version" type="bigint">
+                <constraints nullable="false"/>
+            </column>
+        </createTable>
+        <!-- A payment is reversed once, whatever races -->
+        <addUniqueConstraint schemaName="finance" tableName="sale_payments" columnNames="reversal_of"
+                             constraintName="uq_sale_payments_reversal_of"/>
+        <createIndex schemaName="finance" tableName="sale_payments" indexName="ix_sale_payments_harvest">
+            <column name="tenant_id"/>
+            <column name="harvest_id"/>
+        </createIndex>
+        <rollback>
+            <dropTable schemaName="finance" tableName="sale_payments"/>
+        </rollback>
+    </changeSet>
+
+</databaseChangeLog>

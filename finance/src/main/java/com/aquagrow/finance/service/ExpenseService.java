@@ -89,11 +89,7 @@ public class ExpenseService {
     /** Records money handed over, or for a negative expense money that came back. It cannot be more than is due. */
     public Payment pay(String expenseId, NewPayment p) {
         BigDecimal amount = Money.exact(p.amount());
-        requireDate(p.date());
-        requireNotAfterToday(p.date());
-        if (p.method() == null) {
-            throw new BusinessException("A payment method is needed");
-        }
+        requirePayable(p.date(), p.method());
         Expense expense = lockLive(expenseId);
         BigDecimal due = expense.getAmount().subtract(settled(expense));
         if (due.signum() == 0) {
@@ -107,6 +103,15 @@ public class ExpenseService {
             throw new BusinessException("Only ₹" + due.toPlainString() + " is due");
         }
         return savePayment(expense, new NewPayment(p.date(), p.method(), amount));
+    }
+
+    /** A payment has a date that has come, and a method. */
+    void requirePayable(LocalDate date, PaymentMethod method) {
+        requireDate(date);
+        requireNotAfterToday(date);
+        if (method == null) {
+            throw new BusinessException("A payment method is needed");
+        }
     }
 
     private Payment savePayment(Expense expense, NewPayment p) {
