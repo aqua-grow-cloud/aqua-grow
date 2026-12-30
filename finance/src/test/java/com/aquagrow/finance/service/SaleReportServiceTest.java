@@ -8,14 +8,12 @@ import com.aquagrow.finance.exception.NotFoundException;
 import com.aquagrow.finance.security.Caller;
 import com.aquagrow.finance.security.CallerContext;
 import com.aquagrow.finance.support.FakeHarvestSales;
-import com.aquagrow.finance.support.TestClock;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import java.math.BigDecimal;
-import java.time.Instant;
-import java.time.ZoneId;
+import java.time.LocalDate;
 
 import static com.aquagrow.finance.support.FakeHarvestSales.sale;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -25,9 +23,7 @@ class SaleReportServiceTest {
 
     private final FakeHarvestSales farm = new FakeHarvestSales();
     private final FarmSales farmSales = new FarmSales();
-    /** Already 6 January in India. */
-    private final TestClock clock = new TestClock(ZoneId.of("Asia/Kolkata"), Instant.parse("2026-01-05T20:00:00Z"));
-    private final SaleReportService service = new SaleReportService(farmSales, clock);
+    private final SaleReportService service = new SaleReportService(farmSales);
 
     @BeforeEach
     void signIn() {
@@ -65,15 +61,16 @@ class SaleReportServiceTest {
     }
 
     @Test
-    void entriesEndToday() {
-        farm.add("t1", sale("today", "2026-01-06", null, "1"), sale("tomorrow", "2026-01-07", null, "1"),
+    void entriesCountEveryHarvestOnItsOwnDateEvenALaterOne() {
+        farm.add("t1", sale("past", "2026-01-05", null, "1"), sale("future", "2999-01-07", null, "1"),
                 sale("undated", null, null, "1"));
 
-        assertThat(service.entries(null, null)).extracting(SaleResponse::id).containsExactly("today", "undated");
-        assertThat(service.entries(null, java.time.LocalDate.of(2026, 12, 31))).extracting(SaleResponse::id)
-                .containsExactly("today");
-        // The list, as that of expenses, also shows what is dated later
-        assertThat(service.list(everything(), 0, 50).total()).isEqualTo(3);
+        assertThat(service.entries(null, null)).extracting(SaleResponse::id)
+                .containsExactly("future", "past", "undated");
+        assertThat(service.entries(LocalDate.of(2026, 1, 1), null)).extracting(SaleResponse::id)
+                .containsExactly("future", "past");
+        assertThat(service.entries(null, LocalDate.of(2999, 12, 31))).extracting(SaleResponse::id)
+                .containsExactly("future", "past");
     }
 
     @Test

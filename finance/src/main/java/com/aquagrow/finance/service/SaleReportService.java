@@ -10,7 +10,6 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 
 import java.math.BigDecimal;
-import java.time.Clock;
 import java.time.LocalDate;
 import java.util.Comparator;
 import java.util.List;
@@ -31,15 +30,10 @@ public class SaleReportService {
             .thenComparing(HarvestSale::id);
 
     private final FarmSales farmSales;
-    private final Clock clock;
 
-    /** Every sale of the period up to today. One without a date belongs to no period. */
+    /** Every sale of the period, later dates too: a harvest counts on its own date. */
     public List<SaleResponse> entries(LocalDate from, LocalDate to) {
-        LocalDate today = LocalDate.now(clock);
-        return matching(new SaleFilter(from, to, null, null)).stream()
-                .filter(sale -> sale.date() == null || !sale.date().isAfter(today))
-                .map(SaleResponse::of)
-                .toList();
+        return matching(new SaleFilter(from, to, null, null)).stream().map(SaleResponse::of).toList();
     }
 
     public SalePage list(SaleFilter filter, int page, int size) {

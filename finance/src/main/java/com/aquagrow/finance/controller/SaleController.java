@@ -30,7 +30,7 @@ public class SaleController {
         return reportService.list(new SaleFilter(from, to, batchId, buyer), page, size);
     }
 
-    /** Every sale of the period up to today. */
+    /** Every sale of the period; without one, those without a date too. */
     @GetMapping("/entries")
     public List<SaleResponse> entries(@RequestParam(required = false) LocalDate from,
                                       @RequestParam(required = false) LocalDate to) {
