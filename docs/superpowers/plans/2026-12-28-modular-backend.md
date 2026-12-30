@@ -313,7 +313,7 @@ Start two weeks after Task 6 without a rollback.
 - [ ] **Step 2:** Ask the user before this one, since it removes the way back to REST: delete `RestWarehouseClient`, its test and the `warehouse.url` and `warehouse.system.*` settings. Then remove the Keycloak client `aqua-grow-api-warehouse` in `aqua-grow-infrastructure` (`terraform/stacks/keycloak-base/warehouse.tf`) and its secret. The warehouse's REST endpoints stay.
   - `warehouse.direct` stays, as a safeguard. With `true`, `api` does not start without the warehouse in its process, so a wrong deployment cannot silently put companies back on their own stock. Without the setting, `api` alone and local runs still start and use no warehouse.
   - From then on `WAREHOUSE_DIRECT=false` is no longer the way back named in release 4 and Task 6: it puts every company on its own stock. See `warehouse-rollout.md`.
-- [ ] **Step 3:** Update `AGENTS.md` (modules, contract, boundary test) and write `docs/superpowers/specs/<date>-modular-backend-report.md`: architecture before and after, module diagram from Modulith's `Documenter`, moved components, manifest changes, memory and CPU before and after from the live cluster, test results, known limits, follow-ups.
+- [ ] **Step 3:** Update `AGENTS.md` (modules, contract, boundary test) and write `docs/superpowers/specs/2026-12-30-modular-backend-report.md`: architecture before and after, module diagram from Modulith's `Documenter`, moved components, manifest changes, memory and CPU before and after from the live cluster, test results, known limits, follow-ups.
 
 ---
 

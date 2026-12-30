@@ -1,19 +1,30 @@
 # AGENTS.md - Aqua Grow monorepo
 
-Multi-tenant aquaculture SaaS. One repo, eight deployables. Deployment config lives in a
+Multi-tenant aquaculture SaaS. One repo, six deployables. Deployment config lives in a
 separate repo (`aqua-grow-cloud/aqua-grow-config`) and is **not** touched from here.
 
 | Dir | What | Stack |
 |---|---|---|
-| `api/` | REST API | Spring Boot 4.2, Java 21, PostgreSQL, Liquibase |
+| `api/` | Farm REST API; its process also runs `warehouse/` and `finance/` | Spring Boot 4.2, Java 21, PostgreSQL, Liquibase |
 | `mcp/` | MCP server for AI tools | Spring Boot 4.2, Spring AI 2.1 |
 | `resource-monitor/` | Kubernetes pod metrics | Spring Boot 4.2, fabric8 |
 | `frontend/` | Web UI (plain npm, NOT a Gradle project) | Vue 3, TypeScript, Vite, Vuetify, Pinia, TanStack Query |
-| `warehouse/`, `warehouse-ui/` | Feed warehouse service and its web UI | as `api/`, as `frontend/` |
-| `finance/` | Finance service: expenses, leases, pay (schema `finance` in `api`'s database) | Spring Boot 4.2, Java 21, PostgreSQL, Liquibase |
+| `warehouse/`, `warehouse-ui/` | Feed warehouse module and its web UI | as `api/`, as `frontend/` |
+| `finance/` | Finance module: expenses, leases, pay | Spring Boot 4.2, Java 21, PostgreSQL, Liquibase |
 | `finance-ui/` | Finance web UI (plain npm) | Vue 3, TypeScript, Vite, Vuetify, TanStack Query |
 | `build-logic/`, `gradle/` | Shared Gradle convention plugin and version catalog | |
 | `docker/`, `scripts/` | Shared Dockerfile and helper scripts | |
+
+## Backend modules
+Farm (`api`), `warehouse` and `finance` ship as one image and run in one JVM. Each stays a Spring application of its own,
+with its own port, security, settings, database user, schema and changelog.
+- Farm reaches the warehouse only through `warehouse/contract`; every other use of another module's code fails
+  `ModuleBoundariesTest`. Farm needs something new from the warehouse: extend `FeedWarehouse` there.
+- Finance and warehouse keep their settings in `src/main/resources/<module>/`. Inside `api` they read only environment
+  variables with their prefix: `FINANCE_...`, `WAREHOUSE_...`.
+- Deployments keep `WAREHOUSE_DIRECT=true`. Without it every company feeds from its own stock, with no error.
+
+Why it is built this way: `docs/superpowers/specs/2026-12-30-modular-backend-report.md`.
 
 ## Commands
 ```bash
@@ -37,6 +48,7 @@ Some `api` tests start PostgreSQL 15 with Testcontainers, so `:api:test` and `bu
 1. **Multi-tenancy:** every JPA entity has `tenantId` and `@Filter(name = "tenantFilter", condition = "tenant_id = :tenantId")`. Always set `TenantContext.getTenantId()` when creating entities.
 2. **Never edit `frontend/src/api/generated/`** (Orval output, gitignored). Wrap generated hooks in feature service files.
 3. **Never modify an existing Liquibase changeset.** Add `db/changelog/changesets/NN-description.xml` and register it in `db.changelog-master.xml`.
+   `finance` and `warehouse` keep their changelog under `src/main/resources/<module>/db/changelog/`, and each new file there needs `logicalFilePath="db/changelog/changesets/<file name>"` on its `<databaseChangeLog>`.
 4. **Do not touch** `.github/workflows/`, `docker/`, `build-logic/` or secrets unless the task is explicitly about them.
 5. **No try/catch in controllers.** Throw `BusinessException`; the global `@ControllerAdvice` handles it.
 6. **TypeScript strict, no `any`.**
