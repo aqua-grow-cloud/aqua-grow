@@ -16,7 +16,7 @@ async function routerAt(path: string) {
 }
 
 const PAY_SCREENS = ['Employees and pay', 'Service companies']
-const SCREENS = ['Overview', 'Expenses', 'Leases', 'Reports']
+const SCREENS = ['Overview', 'Income', 'Expenses', 'Leases', 'Reports']
 
 let wrapper: VueWrapper | undefined
 
@@ -43,6 +43,15 @@ describe('App', () => {
     for (const screen of [...SCREENS, ...PAY_SCREENS]) {
       expect(document.body.textContent).toContain(screen)
     }
+  })
+
+  it.each([undefined, 'main'])('has Income after Overview, whether the parent company is %s', async (parent) => {
+    keycloak.tokenParsed = { realm_access: { roles: ['Manager'] }, parent_tenant_id: parent }
+    wrapper = await mountPage(App, [await routerAt('/')])
+
+    const titles = [...document.body.querySelectorAll('nav .v-list--nav .v-list-item-title')]
+      .map((title) => title.textContent)
+    expect(titles.slice(0, 2)).toEqual(['Overview', 'Income'])
   })
 
   it('marks the menu entry a page belongs to', async () => {

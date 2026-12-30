@@ -18,8 +18,10 @@ separate repo (`aqua-grow-cloud/aqua-grow-config`) and is **not** touched from h
 ## Backend modules
 Farm (`api`), `warehouse` and `finance` ship as one image and run in one JVM. Each stays a Spring application of its own,
 with its own port, security, settings, database user, schema and changelog.
-- Farm reaches the warehouse only through `warehouse/contract`; every other use of another module's code fails
-  `ModuleBoundariesTest`. Farm needs something new from the warehouse: extend `FeedWarehouse` there.
+- Farm reaches the warehouse only through `warehouse/contract`, and finance only through `finance/contract`; every other
+  use of another module's code fails `ModuleBoundariesTest`. Farm needs something new from the warehouse: extend
+  `FeedWarehouse` there.
+- Ask the other module before your own first query, never inside a transaction.
 - Finance and warehouse keep their settings in `src/main/resources/<module>/`. Inside `api` they read only environment
   variables with their prefix: `FINANCE_...`, `WAREHOUSE_...`.
 - Deployments keep `WAREHOUSE_DIRECT=true`. Without it every company feeds from its own stock, with no error.

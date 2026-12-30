@@ -101,6 +101,11 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
         return new ResponseEntity<>(ErrorResponse.businessError(ex.getMessage()), HttpStatus.FORBIDDEN);
     }
 
+    @ExceptionHandler(FarmUnavailableException.class)
+    public ResponseEntity<ErrorResponse> handleFarmUnavailable(FarmUnavailableException ex, WebRequest request) {
+        return new ResponseEntity<>(ErrorResponse.systemError(ex.getMessage()), HttpStatus.SERVICE_UNAVAILABLE);
+    }
+
     @ExceptionHandler(IdempotencyConflictException.class)
     public ResponseEntity<ErrorResponse> handleIdempotencyConflict(
             IdempotencyConflictException ex, WebRequest request) {

@@ -4,7 +4,10 @@ import { createPinia, setActivePinia } from 'pinia';
 import HarvestPage from './HarvestPage.vue';
 import { useAquaStore } from '../../stores/useAquaStore';
 
-vi.mock('vue-router', () => ({ useRouter: () => ({ push: vi.fn() }) }));
+vi.mock('vue-router', () => ({
+    useRoute: () => ({ query: {} }),
+    useRouter: () => ({ push: vi.fn(), replace: vi.fn() }),
+}));
 vi.mock('../batches/composables/useBatches', () => ({
     useBatches: () => {
         const batch = { id: 'batch-1', status: 'Active', fishSeeds: [{ fishTypeId: 'rohu' }, { fishTypeId: 'vannamei' }] };

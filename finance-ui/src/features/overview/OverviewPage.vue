@@ -6,11 +6,19 @@
       </template>
     </PageHeader>
 
+    <v-row dense class="mb-2">
+      <v-col cols="6" md="3">
+        <v-card data-test="sold" variant="flat" class="rounded-lg pa-3 fill-height">
+          <div class="text-caption text-grey-darken-1">Sold</div>
+          <div class="text-h6">{{ sold === undefined ? '-' : rupees(sold) }}</div>
+        </v-card>
+      </v-col>
+    </v-row>
     <SummaryCards :summary="summary.data.value" />
 
     <v-alert v-if="loadError" type="error" variant="tonal" class="mb-4">{{ loadError }}</v-alert>
 
-    <v-card variant="outlined" class="rounded-lg">
+    <v-card variant="outlined" class="rounded-lg mb-3">
       <v-card-title class="text-subtitle-1">To do</v-card-title>
       <v-progress-linear v-if="isLoading" indeterminate color="primary" />
       <v-list v-if="waiting.length > 0" density="comfortable">
@@ -24,14 +32,23 @@
       </v-list>
       <v-card-text v-else-if="!isLoading && !loadError" class="text-grey-darken-1">Nothing is waiting</v-card-text>
     </v-card>
+
+    <v-alert v-if="moneyError" type="error" variant="tonal">
+      {{ moneyError }}
+      <template #append>
+        <v-btn data-test="retry-money" size="small" variant="outlined" @click="retry">Try again</v-btn>
+      </template>
+    </v-alert>
+    <MoneyCharts v-else-if="money" v-bind="money" />
+    <v-progress-linear v-else indeterminate color="primary" />
   </v-container>
 </template>
 
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, defineAsyncComponent, ref } from 'vue'
 
 import { errorMessage } from '@/api/client'
-import { formatDay, formatMonth, lastDayOf, today } from '@/api/format'
+import { formatDay, formatMonth, lastDayOf, rupees, today } from '@/api/format'
 import type { Todo } from '@/api/types'
 import PageHeader from '@/components/PageHeader.vue'
 import { billForm } from '../companies/billForm'
@@ -40,9 +57,19 @@ import SummaryCards from '../expenses/components/SummaryCards.vue'
 import { renewalForm } from '../leases/leaseForm'
 import { payRun } from '../pay/payForm'
 import { useTodos } from './api/todosApi'
+import { moneyByMonth } from './money'
+import { useMoneySources } from './useMoneySources'
+
+/** Loaded apart from the page, so that the chart library comes only with the charts. */
+const MoneyCharts = defineAsyncComponent(() => import('./components/MoneyCharts.vue'))
 
 const month = today().slice(0, 7)
 const summary = useSummary(ref({ from: `${month}-01`, to: lastDayOf(month) }))
+
+const { sales, money, error: moneyError, retry } = useMoneySources()
+/** What this month's harvests sold for; unknown unless the sales were read */
+const sold = computed(() =>
+  sales.data.value && !sales.error.value ? moneyByMonth(sales.data.value, [], [month])[0]!.sold : undefined)
 
 /** How many expenses match, of every month. */
 const count = (filter: Partial<ExpenseQuery>) => useExpenses(ref({ ...filter, page: 0, size: 1 }))

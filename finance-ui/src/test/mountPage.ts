@@ -4,10 +4,15 @@ import { createPinia } from 'pinia'
 import { createVuetify } from 'vuetify'
 import * as components from 'vuetify/components'
 import * as directives from 'vuetify/directives'
+import { expect, vi } from 'vitest'
 import type { Component, Plugin } from 'vue'
 import { createMemoryHistory, createRouter } from 'vue-router'
 
-export const newQueryClient = () => new QueryClient({ defaultOptions: { queries: { retry: false } } })
+/** Retries nothing, except where a query asks to itself, and then at once. */
+export const newQueryClient = () => new QueryClient({ defaultOptions: { queries: { retry: false, retryDelay: 0 } } })
+
+/** Waits until the page says this: a query that retries fails a moment later. */
+export const shows = (words: string) => vi.waitFor(() => expect(document.body.textContent).toContain(words))
 
 /**
  * Mounts a page with the app's plugins: real Vuetify, a fresh store, and any others given. The query cache is fresh too,

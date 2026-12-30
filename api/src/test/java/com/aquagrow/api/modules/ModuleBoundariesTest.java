@@ -12,7 +12,7 @@ import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-/** farm, finance and warehouse share a JVM, but none may use another's code, except farm the warehouse's contract. */
+/** farm, finance and warehouse share a JVM, but none may use another's code, except farm their contracts. */
 class ModuleBoundariesTest {
     private final ApplicationModules modules = ApplicationModules.of("com.aquagrow");
 
@@ -33,7 +33,7 @@ class ModuleBoundariesTest {
     // Without allowedDependencies a module may use every other one, and verify() would pass
     @Test
     void eachModuleMayUseOnlyWhatIsNamedHere() {
-        Map<String, List<String>> allowed = Map.of("api", List.of("warehouse :: contract"),
+        Map<String, List<String>> allowed = Map.of("api", List.of("warehouse :: contract", "finance :: contract"),
                 "finance", List.of(), "warehouse", List.of());
 
         assertThat(modules.stream()).allSatisfy(m -> assertThat(

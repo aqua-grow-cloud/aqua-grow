@@ -156,6 +156,30 @@ class CombinedStartTest {
     }
 
     @Test
+    void financeReadsTheFarmsHarvests() throws Exception {
+        String company = newCompany();
+        String harvestId = UUID.randomUUID().toString();
+        database().update("insert into harvest_logs (id, tenant_id, date, revenue) values (?, ?, ?, ?)",
+                harvestId, company, TODAY, 1250.5);
+        User finance = new User(combined.financePort, company, "aqua-grow-finance", "Manager");
+
+        // The api is ready a moment before it hands its harvests to finance, which answers 503 until then
+        Instant deadline = Instant.now().plus(Duration.ofSeconds(30));
+        HttpResponse<String> response;
+        do {
+            response = HTTP.send(finance.request("GET", "/api/sales", null, "unused"),
+                    HttpResponse.BodyHandlers.ofString());
+            Thread.sleep(100);
+        } while (response.statusCode() == 503 && Instant.now().isBefore(deadline));
+
+        assertThat(response.statusCode()).as(response.body()).isEqualTo(200);
+        assertThat(JSON.readTree(response.body()).get("items")).singleElement().satisfies(sale -> {
+            assertThat(sale.get("id").asString()).isEqualTo(harvestId);
+            assertThat(sale.get("amount").asDecimal()).isEqualByComparingTo("1250.50");
+        });
+    }
+
+    @Test
     void eachPortAllowsOnlyItsOwnWebsites() throws Exception {
         for (int website : combined.ports()) {
             for (int port : combined.ports()) {

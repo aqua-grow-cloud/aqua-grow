@@ -2,6 +2,7 @@ import { createRouter, createWebHistory, type RouteRecordRaw } from 'vue-router'
 
 export const routes: RouteRecordRaw[] = [
   { path: '/', name: 'overview', component: () => import('../features/overview/OverviewPage.vue') },
+  { path: '/income', name: 'income', component: () => import('../features/income/IncomePage.vue') },
   // /expenses/new opens the form, filled in from the address
   { path: '/expenses/:form(new)?', name: 'expenses', component: () => import('../features/expenses/ExpensesPage.vue') },
   { path: '/leases', name: 'leases', component: () => import('../features/leases/LeasesPage.vue') },

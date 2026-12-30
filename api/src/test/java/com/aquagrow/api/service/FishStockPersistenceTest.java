@@ -165,6 +165,38 @@ class FishStockPersistenceTest {
                 .hasMessageContaining("exceeds available stock");
     }
 
+    @Test
+    void updateHarvestLog_anotherBatch_movesTheEventToIt() {
+        String id = recordHarvest(30);
+        String otherBatchId = batchRepository.save(Batch.builder()
+                .name("B2").tenantId(TENANT).stockingDate(LocalDate.now()).build()).getId();
+        HarvestLog update = harvest(30);
+        update.setBatchId(otherBatchId);
+
+        harvestService.updateHarvestLog(id, update);
+
+        assertThat(fishStockEventRepository.findAll()).singleElement().satisfies(event -> {
+            assertThat(event.getType()).isEqualTo(FishStockEventType.HARVEST);
+            assertThat(event.getReferenceId()).isEqualTo(id);
+            assertThat(event.getBatchId()).isEqualTo(otherBatchId);
+            assertThat(event.getQuantityDelta()).isEqualTo(-30);
+        });
+        assertThat(balance()).isEqualTo(70);
+    }
+
+    /** The event must name a batch, so it keeps the one it has. */
+    @Test
+    void updateHarvestLog_noBatch_keepsTheEventsBatch() {
+        String id = recordHarvest(30);
+        HarvestLog update = harvest(30);
+        update.setBatchId(null);
+
+        harvestService.updateHarvestLog(id, update);
+
+        assertThat(fishStockEventRepository.findAll()).singleElement()
+                .extracting(FishStockEvent::getBatchId).isEqualTo(batchId);
+    }
+
     /** 10 kg over 20 fish is 500 g each, so a basic rate of 100 drops by 500 x 0.02. */
     @Test
     void harvestUnderOneKilo_appliesTheRateReduction_whenClientSendsNoAverageWeight() {

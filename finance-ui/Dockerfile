@@ -6,6 +6,7 @@ COPY . .
 # The public addresses, baked into the bundle. Without them the UI calls http://localhost:8093 and :8080.
 ARG VITE_FINANCE_URL
 ARG VITE_FARM_API_URL
+ARG VITE_FARM_APP_URL
 ARG VITE_KEYCLOAK_URL
 RUN npm run build
 

@@ -1,6 +1,8 @@
 package com.aquagrow.api.modules;
 
 import com.aquagrow.api.warehouse.FakeFeedWarehouse;
+import com.aquagrow.finance.contract.HarvestSales;
+import com.aquagrow.finance.contract.HarvestSalesReceiver;
 import com.aquagrow.warehouse.contract.FeedWarehouse;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.SpringApplication;
@@ -9,10 +11,12 @@ import org.springframework.context.ConfigurableApplicationContext;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
 import org.springframework.context.annotation.Configuration;
 
+import java.util.ArrayList;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.mock;
 
 class ModuleLauncherTest {
 
@@ -43,6 +47,24 @@ class ModuleLauncherTest {
         try (ConfigurableApplicationContext finance = module(null);
                 ConfigurableApplicationContext farm = farmWith(List.of(finance))) {
             assertThat(farm.getBeanProvider(FeedWarehouse.class).getIfAvailable()).isNull();
+        }
+    }
+
+    @Test
+    void financeGetsTheFarmsHarvests() {
+        HarvestSales sales = mock(HarvestSales.class);
+        List<HarvestSales> received = new ArrayList<>();
+        try (ConfigurableApplicationContext warehouse = module(null);
+                AnnotationConfigApplicationContext finance = new AnnotationConfigApplicationContext();
+                AnnotationConfigApplicationContext farm = new AnnotationConfigApplicationContext()) {
+            finance.registerBean(HarvestSalesReceiver.class, () -> received::add);
+            finance.refresh();
+            farm.registerBean(HarvestSales.class, () -> sales);
+            farm.refresh();
+
+            ModuleLauncher.connect(List.of(warehouse, finance), farm);
+
+            assertThat(received).containsExactly(sales);
         }
     }
 
