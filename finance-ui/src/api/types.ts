@@ -388,3 +388,28 @@ export type Todo =
   | { kind: 'LEASE_ENDING'; leaseId: string; ponds: string[]; endsOn: string }
   | { kind: 'BILL_MISSING'; companyId: string; companyName: string; month: string }
   | { kind: 'PAY_NOT_CONFIRMED'; month: string; workers: number }
+
+/** One harvest as a sale. */
+export interface Sale {
+  id: string
+  date: string | null
+  buyer: string | null
+  batchId: string | null
+  pondId: string | null
+  weightKg: number | null
+  amount: number
+}
+
+/** The amounts of every sale in the list, all pages. */
+export interface SaleTotals {
+  sold: number
+}
+
+/** One page of the list, newest first; the total and totals cover every page. */
+export interface SalePage {
+  items: Sale[]
+  total: number
+  page: number
+  size: number
+  totals: SaleTotals
+}

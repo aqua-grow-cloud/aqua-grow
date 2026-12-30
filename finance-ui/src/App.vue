@@ -107,6 +107,7 @@ const userName = computed(() => {
 
 const allScreens = [
   { title: 'Overview', icon: 'mdi-view-dashboard-outline', to: '/' },
+  { title: 'Income', icon: 'mdi-cash-plus', to: '/income' },
   { title: 'Expenses', icon: 'mdi-receipt-text-outline', to: '/expenses' },
   { title: 'Leases', icon: 'mdi-file-sign', to: '/leases' },
   { title: 'Employees and pay', icon: 'mdi-account-cash-outline', to: '/pay', mainAccountOnly: true },

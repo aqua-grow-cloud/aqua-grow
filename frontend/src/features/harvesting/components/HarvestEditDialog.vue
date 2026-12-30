@@ -21,6 +21,24 @@
             <v-text-field :model-value="fishTypeName" label="Fish type" variant="outlined" density="compact" readonly data-testid="fishtype-readonly" />
           </v-col>
           <v-col cols="6">
+            <v-text-field v-model="date" type="date" label="Date" variant="outlined" density="compact" required data-testid="date" />
+          </v-col>
+          <v-col cols="6">
+            <v-select
+              v-model="batchId"
+              :items="batchItems"
+              item-title="label"
+              item-value="id"
+              label="Batch"
+              variant="outlined"
+              density="compact"
+              :disabled="isBatchFixed"
+              :hint="isBatchFixed ? 'A final harvest keeps its batch' : ''"
+              persistent-hint
+              data-testid="batch"
+            />
+          </v-col>
+          <v-col cols="6">
             <v-text-field v-model.number="count" type="number" label="Count" variant="outlined" density="compact" />
           </v-col>
           <v-col cols="6">
@@ -73,6 +91,7 @@ import { computed, ref, watch } from 'vue';
 import type { HarvestLog } from '../api/harvestLogService';
 import { useHarvestLogs } from '../composables/useHarvestLogs';
 import { fishTypeService } from '../../settings/api/fishTypeService';
+import { useBatches } from '../../batches/composables/useBatches';
 
 const props = defineProps<{
   log: HarvestLog;
@@ -84,6 +103,12 @@ const open = defineModel<boolean>('open', { default: false });
 
 const { updateHarvestLog, isUpdating } = useHarvestLogs();
 
+const date = ref('');
+const batchId = ref<string | undefined>();
+// Every batch, completed ones too, so that the harvest's own is always named
+const { batches } = useBatches();
+const batchItems = computed(() =>
+  batches.value?.map((b) => ({ id: b.id, label: b.name || b.stockingDate })) ?? []);
 const count = ref(0);
 const biomassWeight = ref(0);
 const basicRate = ref(0);
@@ -98,6 +123,8 @@ const confirmUnfinalize = ref(false);
 const originallyFinal = ref(false);
 
 function resetFromLog(log: HarvestLog) {
+  date.value = log.date ?? '';
+  batchId.value = log.batchId;
   count.value = log.count ?? 0;
   biomassWeight.value = log.biomassWeight ?? 0;
   basicRate.value = log.basicRate ?? 0;
@@ -116,20 +143,23 @@ watch(open, (isOpen) => { if (isOpen) resetFromLog(props.log); });
 // confirmation the checkout wizard uses for the forward direction (FRS-006).
 const isUnfinalizing = computed(() => originallyFinal.value && !isFinal.value);
 
-const canSave = computed(() => !isUnfinalizing.value || confirmUnfinalize.value);
+// Also while un-finalizing: the farm re-opens whichever batch it is sent
+const isBatchFixed = computed(() => originallyFinal.value || isFinal.value);
+
+const canSave = computed(() => date.value !== '' && (!isUnfinalizing.value || confirmUnfinalize.value));
 
 async function onSave() {
   if (!props.log.id) return;
   await updateHarvestLog(props.log.id, {
     pondId: props.log.pondId,
     fishTypeId: props.log.fishTypeId,
-    batchId: props.log.batchId,
+    batchId: batchId.value,
     count: count.value,
     biomassWeight: biomassWeight.value,
     basicRate: basicRate.value,
     commissionRate: isShrimp.value ? 0 : commissionRate.value,
     buyer: buyer.value,
-    date: props.log.date,
+    date: date.value,
     isFinal: isFinal.value,
   });
   open.value = false;

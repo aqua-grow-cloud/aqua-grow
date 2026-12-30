@@ -302,7 +302,7 @@
 <script setup lang="ts">
 import {computed, ref, watch} from 'vue';
 import {useAquaStore} from '@/stores/useAquaStore.ts';
-import {useRouter} from 'vue-router';
+import {useRoute, useRouter} from 'vue-router';
 import PageHeader from '../../components/PageHeader.vue';
 import HarvestCheckoutDialog from './components/HarvestCheckoutDialog.vue';
 import HarvestEditDialog from './components/HarvestEditDialog.vue';
@@ -314,6 +314,7 @@ import type {Batch, HarvestLog} from '@/api/generated/model';
 
 const store = useAquaStore();
 const router = useRouter();
+const route = useRoute();
 
 const checkoutOpen = ref(false);
 const editDialogOpen = ref(false);
@@ -326,7 +327,7 @@ function openEdit(log: HarvestLog) {
 
 function confirmDelete(log: HarvestLog) {
   if (!log.id) return;
-  if (confirm('Are you sure you want to delete this harvest log? This cannot be undone.')) {
+  if (confirm('Are you sure you want to delete this harvest log? The fish go back into the pond\'s stock. This cannot be undone.')) {
     deleteHarvestLog(log.id);
   }
 }
@@ -347,6 +348,22 @@ const { harvestLogs, recordHarvest, deleteHarvestLog } = useHarvestLogs(computed
 })));
 const { data: fishTypes } = fishTypeService.useGetAll();
 const { getPondById } = usePonds();
+
+// /harvest?edit=<id> opens that harvest's form, once the records are here
+let isAddressRead = false;
+watch(() => harvestLogs.value, (logs) => {
+  if (isAddressRead || !logs) return;
+  isAddressRead = true;
+  const linked = logs.find((log: HarvestLog) => log.id === route.query.edit);
+  if (linked) openEdit(linked);
+}, { immediate: true });
+
+// The address would open the form again on a reload
+watch(editDialogOpen, (isOpen) => {
+  if (!isOpen && route.query.edit) {
+    router.replace({ query: { ...route.query, edit: undefined } });
+  }
+});
 
 const activeBatches = computed(() => {
   return batches.value?.filter((b: Batch) => b.status === 'Active').map((b: Batch) => {

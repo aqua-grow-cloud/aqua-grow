@@ -1,11 +1,20 @@
-import { describe, it, expect, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { nextTick } from 'vue';
 import { shallowMount } from '@vue/test-utils';
 import { createPinia, setActivePinia } from 'pinia';
 import HarvestPage from './HarvestPage.vue';
+import HarvestEditDialog from './components/HarvestEditDialog.vue';
+import { useAquaStore } from '../../stores/useAquaStore';
 
 const mockLogs: { value: Record<string, unknown>[] } = { value: [] };
 
-vi.mock('vue-router', () => ({ useRouter: () => ({ push: vi.fn() }) }));
+const address = vi.hoisted(() => ({ query: {} as Record<string, string> }));
+const replace = vi.hoisted(() => vi.fn());
+
+vi.mock('vue-router', () => ({
+    useRoute: () => address,
+    useRouter: () => ({ push: vi.fn(), replace }),
+}));
 vi.mock('../batches/composables/useBatches', () => ({
     useBatches: () => ({ batches: { value: [] }, getBatchById: () => undefined }),
 }));
@@ -15,8 +24,10 @@ vi.mock('../ponds/composables/usePonds', () => ({
 vi.mock('../settings/api/fishTypeService', () => ({
     fishTypeService: { useGetAll: () => ({ data: { value: [] } }) },
 }));
+const deleteHarvestLog = vi.hoisted(() => vi.fn());
+
 vi.mock('./composables/useHarvestLogs', () => ({
-    useHarvestLogs: () => ({ harvestLogs: mockLogs, recordHarvest: vi.fn(), deleteHarvestLog: vi.fn() }),
+    useHarvestLogs: () => ({ harvestLogs: mockLogs, recordHarvest: vi.fn(), deleteHarvestLog }),
 }));
 
 const slot = { template: '<div><slot /></div>' };
@@ -52,5 +63,66 @@ describe('HarvestPage history', () => {
     // The API leaves these out for a harvester-only account, so zero would be wrong.
     it('shows a dash for money the API did not send', () => {
         expect(moneyCells({})).toEqual(['—', '—', '—']);
+    });
+});
+
+function mountPage(query: Record<string, string> = {}) {
+    address.query = query;
+    mockLogs.value = [
+        { id: 'harvest-1', date: '2026-01-01', count: 100, buyer: 'First' },
+        { id: 'harvest-2', date: '2026-01-02', count: 100, buyer: 'Second' },
+    ];
+    setActivePinia(createPinia());
+    useAquaStore().setUserRole('Manager');
+    return shallowMount(HarvestPage, {
+        global: {
+            stubs: {
+                ...Object.fromEntries(VUETIFY.map((name) => [`v-${name}`, true])),
+                'v-container': slot,
+                'v-row': slot,
+                'v-col': slot,
+                'v-card': slot,
+                'v-table': { template: '<table><slot /></table>' },
+                'v-btn': { template: '<button @click="$emit(\'click\')"><slot /></button>' },
+            },
+        },
+    });
+}
+
+describe('HarvestPage edit address', () => {
+    afterEach(() => replace.mockClear());
+
+    it('opens the form of the harvest in the address', () => {
+        const dialog = mountPage({ edit: 'harvest-2' }).findComponent(HarvestEditDialog);
+
+        expect(dialog.props('open')).toBe(true);
+        expect(dialog.props('log')).toMatchObject({ id: 'harvest-2' });
+    });
+
+    it('drops the address once the form closes, so that a reload does not open it again', async () => {
+        const wrapper = mountPage({ edit: 'harvest-2', from: 'finance' });
+        expect(replace).not.toHaveBeenCalled();
+
+        wrapper.findComponent(HarvestEditDialog).vm.$emit('update:open', false);
+        await nextTick();
+
+        expect(replace).toHaveBeenCalledWith({ query: { from: 'finance' } });
+    });
+
+    it('opens nothing for a harvest that is not there', () => {
+        expect(mountPage({ edit: 'gone' }).findComponent(HarvestEditDialog).exists()).toBe(false);
+    });
+});
+
+describe('HarvestPage delete', () => {
+    it('says that the fish go back into stock, and deletes nothing when declined', async () => {
+        const ask = vi.fn().mockReturnValue(false);
+        vi.stubGlobal('confirm', ask);
+
+        await mountPage().find('[data-testid="delete-harvest-1"]').trigger('click');
+
+        expect(ask).toHaveBeenCalledWith(expect.stringContaining("The fish go back into the pond's stock"));
+        expect(deleteHarvestLog).not.toHaveBeenCalled();
+        vi.unstubAllGlobals();
     });
 });

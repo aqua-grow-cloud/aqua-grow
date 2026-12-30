@@ -20,6 +20,17 @@ vi.mock('../../settings/api/fishTypeService', () => ({
     },
 }));
 
+vi.mock('../../batches/composables/useBatches', () => ({
+    useBatches: () => ({
+        batches: {
+            value: [
+                { id: 'batch-1', name: 'Batch 7', status: 'Completed' },
+                { id: 'batch-2', name: 'Batch 9', status: 'Active' },
+            ],
+        },
+    }),
+}));
+
 const mockUpdate = vi.fn().mockResolvedValue({ id: 'harvest-1' });
 
 vi.mock('../api/harvestLogService', () => ({
@@ -32,6 +43,14 @@ vi.mock('../api/harvestLogService', () => ({
 }));
 
 const stubs = {
+    VSelect: {
+        template:
+            '<select :data-testid="$attrs[\'data-testid\']" :value="modelValue" :disabled="disabled" ' +
+            '@change="$emit(\'update:modelValue\', $event.target.value)">' +
+            '<option v-for="it in items" :key="it.id" :value="it.id">{{ it.label }}</option></select>',
+        props: ['modelValue', 'items', 'label', 'disabled'],
+        inheritAttrs: false,
+    },
     VDialog: { template: '<div v-if="modelValue"><slot /></div>', props: ['modelValue'] },
     VCard: { template: '<div><slot /></div>' },
     VCardTitle: { template: '<div><slot /></div>' },
@@ -140,5 +159,52 @@ describe('HarvestEditDialog', () => {
         expect(confirmCheckbox.exists()).toBe(true);
         await confirmCheckbox.setValue(true);
         expect(saveButton().attributes('disabled')).toBeUndefined();
+    });
+
+    function mountDialog(log: typeof baseLog) {
+        return mount(HarvestEditDialog, {
+            props: { open: true, log, pondName: 'Pond A', fishTypeName: 'Rohu' },
+            global: { stubs },
+        });
+    }
+
+    it('sends a changed date and batch', async () => {
+        const wrapper = mountDialog(baseLog);
+        const batch = wrapper.find('[data-testid="batch"]');
+        expect((batch.element as HTMLSelectElement).value).toBe('batch-1');
+        expect(batch.text()).toContain('Batch 7');
+
+        await wrapper.find('[data-testid="date"]').setValue('2025-12-30');
+        await batch.setValue('batch-2');
+        await wrapper.find('[data-testid="save-harvest-edit"]').trigger('click');
+
+        expect(mockUpdate).toHaveBeenCalledWith('harvest-1',
+            expect.objectContaining({ date: '2025-12-30', batchId: 'batch-2' }));
+    });
+
+    it('does not save without a date', async () => {
+        const wrapper = mountDialog(baseLog);
+
+        await wrapper.find('[data-testid="date"]').setValue('');
+
+        expect(wrapper.find('[data-testid="save-harvest-edit"]').attributes('disabled')).toBeDefined();
+    });
+
+    it('fixes the batch of a final harvest, even while it is being un-finalized', async () => {
+        const wrapper = mountDialog({ ...baseLog, isFinal: true });
+        const batch = () => wrapper.find('[data-testid="batch"]');
+        expect(batch().attributes('disabled')).toBeDefined();
+
+        await wrapper.findAll('input[type="checkbox"]')[0]!.setValue(false);
+
+        expect(batch().attributes('disabled')).toBeDefined();
+    });
+
+    it('fixes the batch once the harvest is marked final', async () => {
+        const wrapper = mountDialog(baseLog);
+
+        await wrapper.findAll('input[type="checkbox"]')[0]!.setValue(true);
+
+        expect(wrapper.find('[data-testid="batch"]').attributes('disabled')).toBeDefined();
     });
 });
