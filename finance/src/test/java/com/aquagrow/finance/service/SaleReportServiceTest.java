@@ -1,10 +1,14 @@
 package com.aquagrow.finance.service;
 
+import com.aquagrow.finance.dto.PaidSale;
 import com.aquagrow.finance.dto.SaleFilter;
 import com.aquagrow.finance.dto.SalePage;
 import com.aquagrow.finance.dto.SaleResponse;
+import com.aquagrow.finance.dto.SaleTotals;
 import com.aquagrow.finance.exception.FarmUnavailableException;
 import com.aquagrow.finance.exception.NotFoundException;
+import com.aquagrow.finance.model.SaleStatus;
+import com.aquagrow.finance.repository.SalePaymentRepository;
 import com.aquagrow.finance.security.Caller;
 import com.aquagrow.finance.security.CallerContext;
 import com.aquagrow.finance.support.FakeHarvestSales;
@@ -14,16 +18,20 @@ import org.junit.jupiter.api.Test;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.util.List;
 
 import static com.aquagrow.finance.support.FakeHarvestSales.sale;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 class SaleReportServiceTest {
 
     private final FakeHarvestSales farm = new FakeHarvestSales();
     private final FarmSales farmSales = new FarmSales();
-    private final SaleReportService service = new SaleReportService(farmSales);
+    private final SalePaymentRepository payments = mock(SalePaymentRepository.class);
+    private final SaleReportService service = new SaleReportService(farmSales, payments);
 
     @BeforeEach
     void signIn() {
@@ -37,7 +45,7 @@ class SaleReportServiceTest {
     }
 
     private static SaleFilter everything() {
-        return new SaleFilter(null, null, null, null);
+        return new SaleFilter(null, null, null, null, null, false);
     }
 
     @Test
@@ -58,6 +66,38 @@ class SaleReportServiceTest {
         assertThat(page.items()).isEmpty();
         assertThat(page.total()).isOne();
         assertThat(page.totals().sold()).isEqualByComparingTo(new BigDecimal("10.25"));
+    }
+
+    @Test
+    void theTotalsHaveTwoDecimalsAlsoWhenNothingMatches() {
+        SalePage page = service.list(everything(), 0, 50);
+
+        assertThat(page.totals()).isEqualTo(new SaleTotals(new BigDecimal("0.00"), new BigDecimal("0.00"),
+                new BigDecimal("0.00")));
+    }
+
+    @Test
+    void theStatusAndOpenFiltersFollowFromThePayments() {
+        farm.add("t1", sale("unpaid", "2026-01-04", null, "10.00"), sale("part", "2026-01-03", null, "10.00"),
+                sale("paid", "2026-01-02", null, "10.00"), sale("over", "2026-01-01", null, "10.00"));
+        when(payments.paidPerHarvest()).thenReturn(List.of(paid("part", "4.00"), paid("paid", "10.00"),
+                paid("over", "12.00"), paid("gone", "99.00")));
+
+        assertThat(ids(null, true)).containsExactly("unpaid", "part");
+        assertThat(ids(SaleStatus.PAID, false)).containsExactly("paid");
+        assertThat(ids(SaleStatus.OVERPAID, false)).containsExactly("over");
+        assertThat(ids(SaleStatus.PAID, true)).isEmpty();
+        assertThat(service.list(everything(), 0, 1).totals()).isEqualTo(new SaleTotals(new BigDecimal("40.00"),
+                new BigDecimal("26.00"), new BigDecimal("16.00")));
+    }
+
+    private static PaidSale paid(String harvestId, String amount) {
+        return new PaidSale(harvestId, new BigDecimal(amount));
+    }
+
+    private List<String> ids(SaleStatus status, boolean open) {
+        return service.list(new SaleFilter(null, null, null, null, status, open), 0, 50).items().stream()
+                .map(SaleResponse::id).toList();
     }
 
     @Test

@@ -28,6 +28,10 @@ public class FakeHarvestSales implements HarvestSales {
         harvests.computeIfAbsent(tenantId, id -> new ArrayList<>()).addAll(List.of(sales));
     }
 
+    public void remove(String tenantId, String harvestId) {
+        harvests.get(tenantId).removeIf(sale -> sale.id().equals(harvestId));
+    }
+
     /** Makes every later call throw this. */
     public void fail(RuntimeException with) {
         failure = with;
