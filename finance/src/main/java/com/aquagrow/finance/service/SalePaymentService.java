@@ -62,6 +62,7 @@ public class SalePaymentService {
      * Records for each harvest one payment of all that is owed for it: all of them, or none.
      *
      * @param date of every payment, or null for each harvest's own
+     * @return the payments in the order of the harvests' ids, not as given
      */
     public List<SalePayment> payInFull(List<HarvestSale> sales, PaymentMethod method, LocalDate date) {
         if (sales.isEmpty() || sales.size() > MAX_AT_ONCE) {
@@ -71,6 +72,9 @@ public class SalePaymentService {
             throw new BusinessException("A harvest is chosen twice");
         }
         for (HarvestSale sale : sales) {
+            if (sale.amount().signum() == 0) {
+                throw new BusinessException("One of these harvests has no value yet");
+            }
             if (date == null && sale.date() == null) {
                 throw new BusinessException("A harvest has no date. Choose one date for all.");
             }
@@ -88,7 +92,7 @@ public class SalePaymentService {
         }).toList();
     }
 
-    /** Takes a payment back, on its original date. */
+    /** Takes a payment back, on its original date. What is left as paid cannot be less than nothing. */
     public SalePayment reverse(String paymentId, String reason) {
         String why = ExpenseService.requireReason(reason);
         SalePayment payment = payments.findById(paymentId).orElseThrow(NotFoundException::new);
@@ -98,6 +102,9 @@ public class SalePaymentService {
         entityManager.refresh(payment);
         if (payment.getReversalOf() != null || payment.getReversedById() != null) {
             throw new BusinessException("This payment was already reversed");
+        }
+        if (payments.paidFor(payment.getHarvestId()).compareTo(payment.getAmount()) < 0) {
+            throw new BusinessException("Reverse the money given back first");
         }
         Caller caller = CallerContext.require();
         SalePayment reversal = payments.save(SalePayment.builder()

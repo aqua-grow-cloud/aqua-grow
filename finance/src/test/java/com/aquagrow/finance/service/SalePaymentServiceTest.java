@@ -72,7 +72,11 @@ class SalePaymentServiceTest {
     }
 
     private void refused(HarvestSale sale, String amount, String message) {
-        assertThatThrownBy(() -> service.pay(sale, bank(amount))).as(amount)
+        refused(sale, bank(amount), message);
+    }
+
+    private void refused(HarvestSale sale, NewPayment payment, String message) {
+        assertThatThrownBy(() -> service.pay(sale, payment)).as("%s", payment)
                 .isInstanceOf(BusinessException.class).hasMessage(message);
     }
 
@@ -124,11 +128,11 @@ class SalePaymentServiceTest {
 
         service.pay(sale, new NewPayment(DEC_1.minusDays(20), PaymentMethod.CASH, BigDecimal.TEN));
 
-        for (NewPayment wrong : List.of(new NewPayment(TODAY.plusDays(1), PaymentMethod.CASH, BigDecimal.TEN),
-                new NewPayment(null, PaymentMethod.CASH, BigDecimal.TEN), new NewPayment(TODAY, null, BigDecimal.TEN),
-                new NewPayment(TODAY, PaymentMethod.CASH, null))) {
-            assertThatThrownBy(() -> service.pay(sale, wrong)).isInstanceOf(BusinessException.class);
-        }
+        refused(sale, new NewPayment(TODAY.plusDays(1), PaymentMethod.CASH, BigDecimal.TEN),
+                "The date cannot be after today");
+        refused(sale, new NewPayment(null, PaymentMethod.CASH, BigDecimal.TEN), "A date is needed");
+        refused(sale, new NewPayment(TODAY, null, BigDecimal.TEN), "A payment method is needed");
+        refused(sale, new NewPayment(TODAY, PaymentMethod.CASH, null), "An amount is needed");
         assertThat(payments.paidFor("h1")).isEqualByComparingTo("10");
     }
 
@@ -154,6 +158,19 @@ class SalePaymentServiceTest {
         service.pay(sales.get(1), bank("200"));
 
         refusedInFull(sales, TODAY, JUST_PAID);
+
+        assertThat(payments.findAll()).hasSize(1);
+    }
+
+    @Test
+    void payInFullRefusesAHarvestWithoutAValue() {
+        service.pay(harvest("h2", "100.00"), bank("100"));
+        String noValue = "One of these harvests has no value yet";
+
+        refusedInFull(List.of(harvest("h1", "0.00")), TODAY, noValue);
+        // Also when it was paid before the value was taken off
+        refusedInFull(List.of(harvest("h2", "0.00")), TODAY, noValue);
+        refusedInFull(List.of(harvest("h2", "40.00")), TODAY, JUST_PAID);
 
         assertThat(payments.findAll()).hasSize(1);
     }
@@ -212,7 +229,7 @@ class SalePaymentServiceTest {
         assertThat(payments.findAll()).hasSize(2);
     }
 
-    @Test
+    @RepeatedTest(5)
     void aReversalKeepsBothEntries() {
         HarvestSale sale = harvest("h1", "100.00");
         SalePayment payment = service.pay(sale, bank("60"));
@@ -248,6 +265,44 @@ class SalePaymentServiceTest {
         assertThatThrownBy(() -> service.reverse(payment.getId(), "x")).isInstanceOf(BusinessException.class);
         assertThatThrownBy(() -> service.reverse(reversal.getId(), "x")).isInstanceOf(BusinessException.class);
         assertThat(payments.paidFor("h1")).isEqualByComparingTo("0");
+    }
+
+    /** The reversal needs no harvest, so it works also when the farm no longer has it. */
+    @Test
+    void moneyGivenBackIsReversedBeforeThePaymentItCameFrom() {
+        SalePayment paid = service.pay(harvest("h1", "500.00"), bank("500"));
+        SalePayment givenBack = service.pay(harvest("h1", "400.00"), bank("-100"));
+
+        assertThatThrownBy(() -> service.reverse(paid.getId(), "Wrong harvest"))
+                .isInstanceOf(BusinessException.class).hasMessage("Reverse the money given back first");
+        assertThat(payments.historyFor("h1")).hasSize(2).allMatch(p -> p.getReversedById() == null);
+        assertThat(payments.paidFor("h1")).isEqualByComparingTo("400");
+
+        service.reverse(givenBack.getId(), "Wrong harvest");
+        service.reverse(paid.getId(), "Wrong harvest");
+
+        assertThat(payments.paidFor("h1")).isEqualTo(new BigDecimal("0.00"));
+    }
+
+    @RepeatedTest(5)
+    void aReversalAndAPaymentAtOnce() throws Exception {
+        HarvestSale sale = harvest("h1", "500.00");
+        SalePayment first = service.pay(sale, bank("500"));
+
+        var results = race(() -> service.reverse(first.getId(), "Wrong harvest"),
+                () -> service.pay(sale, bank("500")));
+
+        assertThat(results.getFirst().error()).isNull();
+        Race.Result second = results.getLast();
+        // The payment went through only if the reversal had gone first
+        if (second.succeeded()) {
+            assertThat(payments.paidFor("h1")).isEqualByComparingTo("500");
+            assertThat(payments.findAll()).hasSize(3);
+        } else {
+            assertThat(second.error()).hasMessage("Nothing is owed for this harvest");
+            assertThat(payments.paidFor("h1")).isEqualByComparingTo("0");
+            assertThat(payments.findAll()).hasSize(2);
+        }
     }
 
     @Test
