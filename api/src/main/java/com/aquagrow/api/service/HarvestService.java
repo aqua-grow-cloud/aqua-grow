@@ -390,6 +390,10 @@ public class HarvestService {
         fishStockEventRepository.findByTypeAndReferenceId(FishStockEventType.HARVEST, harvestLog.getId())
                 .ifPresentOrElse(event -> {
                     if (hasFish) {
+                        // The event must name a batch, so a log sent without one leaves it where it is
+                        if (harvestLog.getBatchId() != null) {
+                            event.setBatchId(harvestLog.getBatchId());
+                        }
                         event.setQuantityDelta(-harvestLog.getCount());
                         event.setDate(harvestLog.getDate());
                         event.setAvgWeightGram(harvestLog.getAvgWeightGrams());
