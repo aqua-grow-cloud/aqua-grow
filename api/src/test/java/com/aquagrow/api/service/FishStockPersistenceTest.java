@@ -197,6 +197,47 @@ class FishStockPersistenceTest {
                 .extracting(FishStockEvent::getBatchId).isEqualTo(batchId);
     }
 
+    /** Saving merges into the loaded harvest, so without the guard this reopens the new batch, not the closed one. */
+    @Test
+    void updateHarvestLog_finalHarvestToAnotherBatch_isRefusedAndChangesNothing() {
+        addSeed(batchId, "Active");
+        String otherBatchId = batchRepository.save(Batch.builder()
+                .name("B2").tenantId(TENANT).stockingDate(LocalDate.now()).build()).getId();
+        addSeed(otherBatchId, "Harvested");
+        HarvestLog finalHarvest = harvest(30);
+        finalHarvest.setIsFinal(true);
+        String id = harvestService.recordHarvest(finalHarvest).getId();
+        HarvestLog update = harvest(45);
+        update.setBatchId(otherBatchId);
+
+        assertThatThrownBy(() -> harvestService.updateHarvestLog(id, update))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("Remove the final mark first");
+
+        assertThat(harvestLogRepository.findById(id)).get().satisfies(log -> {
+            assertThat(log.getBatchId()).isEqualTo(batchId);
+            assertThat(log.getIsFinal()).isTrue();
+            assertThat(log.getCount()).isEqualTo(30);
+        });
+        assertThat(fishStockEventRepository.findAll()).singleElement()
+                .extracting(FishStockEvent::getBatchId).isEqualTo(batchId);
+        assertThat(eventDelta()).isEqualTo(-30);
+        assertThat(balance()).isEqualTo(70);
+        assertThat(seedStatus(batchId)).isEqualTo("Harvested");
+        assertThat(seedStatus(otherBatchId)).isEqualTo("Harvested");
+        assertThat(pondRepository.findById(pondId)).get().extracting(Pond::getCurrentBatchId).isNull();
+    }
+
+    private void addSeed(String batch, String status) {
+        new TransactionTemplate(transactionManager).executeWithoutResult(tx ->
+                batchRepository.findById(batch).orElseThrow().getFishSeeds().add(FishSeed.builder()
+                        .tenantId(TENANT).pondId(pondId).fishTypeId(fishTypeId).status(status).build()));
+    }
+
+    private String seedStatus(String batch) {
+        return jdbcTemplate.queryForObject("SELECT status FROM fish_seeds WHERE batch_id = ?", String.class, batch);
+    }
+
     /** 10 kg over 20 fish is 500 g each, so a basic rate of 100 drops by 500 x 0.02. */
     @Test
     void harvestUnderOneKilo_appliesTheRateReduction_whenClientSendsNoAverageWeight() {

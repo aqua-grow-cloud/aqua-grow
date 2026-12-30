@@ -14,6 +14,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
+import java.util.Objects;
 import java.util.Set;
 import java.util.stream.Collectors;
 
@@ -109,7 +110,8 @@ public class HarvestService {
      * and fish type are immutable once a log exists (FRS-008); flipping
      * {@code isFinal} runs or reverses the same batch-closure logic as
      * create, unless the pond has moved on to a different batch since,
-     * in which case the whole update is blocked (FRS-010).
+     * in which case the whole update is blocked (FRS-010). The batch
+     * of a final harvest is fixed until its final mark is removed.
      */
     @Transactional
     public HarvestLog updateHarvestLog(String id, HarvestLog updated) {
@@ -129,6 +131,13 @@ public class HarvestService {
 
         boolean wasFinal = Boolean.TRUE.equals(existing.getIsFinal());
         boolean willBeFinal = Boolean.TRUE.equals(updated.getIsFinal());
+
+        // A final harvest has closed its batch, so moving it would leave that batch closed
+        // or reopen the wrong one. A missing batch counts as a change: the save would clear it.
+        if (wasFinal && !Objects.equals(existing.getBatchId(), updated.getBatchId())) {
+            throw new BusinessException("The batch of a final harvest cannot be changed. "
+                    + "Remove the final mark first and save, then change the batch.");
+        }
 
         // Block before anything is changed if un-finalizing would conflict
         // with a pond that's since moved on to a different batch (FRS-010).

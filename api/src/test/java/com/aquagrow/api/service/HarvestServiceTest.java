@@ -812,6 +812,68 @@ class HarvestServiceTest {
         verify(pondRepository, never()).save(any());
     }
 
+    @Test
+    @DisplayName("updateHarvestLog - should reject a batch change that also removes the final mark")
+    void updateHarvestLog_trueToFalse_rejectsBatchChange() {
+        assertFinalHarvestRefusesBatch("batch-other", false);
+    }
+
+    @Test
+    @DisplayName("updateHarvestLog - should reject a batch change on a harvest that stays final")
+    void updateHarvestLog_staysFinal_rejectsBatchChange() {
+        assertFinalHarvestRefusesBatch("batch-other", true);
+    }
+
+    @Test
+    @DisplayName("updateHarvestLog - should reject clearing the batch of a final harvest")
+    void updateHarvestLog_trueToFalse_rejectsClearingTheBatch() {
+        assertFinalHarvestRefusesBatch(null, false);
+    }
+
+    private void assertFinalHarvestRefusesBatch(String newBatchId, boolean staysFinal) {
+        HarvestLog existing = HarvestLog.builder()
+                .id("harvest-1").tenantId(TEST_TENANT_ID).pondId(TEST_POND_ID).fishTypeId(TEST_FISH_TYPE_ID)
+                .batchId(TEST_BATCH_ID).count(10).isFinal(true).build();
+        HarvestLog updated = HarvestLog.builder()
+                .pondId(TEST_POND_ID).fishTypeId(TEST_FISH_TYPE_ID).batchId(newBatchId).count(20)
+                .biomassWeight(TEST_BIOMASS).basicRate(TEST_BASIC_RATE).isFinal(staysFinal).build();
+        when(harvestLogRepository.findById("harvest-1")).thenReturn(Optional.of(existing));
+
+        assertThatThrownBy(() -> harvestService.updateHarvestLog("harvest-1", updated))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("Remove the final mark first");
+
+        verify(harvestLogRepository, never()).save(any());
+        verifyNoInteractions(batchRepository, pondRepository, fishStockEventRepository,
+                fishStockBalanceRepository, fishStockBalanceService, events);
+    }
+
+    @Test
+    @DisplayName("updateHarvestLog - changing the batch while marking final should close the new batch")
+    void updateHarvestLog_falseToTrue_withBatchChange_closesTheNewBatch() {
+        FishSeed seed = FishSeed.builder().id("seed-2").fishTypeId(TEST_FISH_TYPE_ID).pondId(TEST_POND_ID)
+                .status("Active").build();
+        Batch newBatch = Batch.builder().id("batch-other").fishSeeds(new ArrayList<>(List.of(seed))).build();
+        Pond pond = Pond.builder().id(TEST_POND_ID).currentBatchId("batch-other").build();
+        HarvestLog existing = HarvestLog.builder()
+                .id("harvest-1").tenantId(TEST_TENANT_ID).pondId(TEST_POND_ID).fishTypeId(TEST_FISH_TYPE_ID)
+                .batchId(TEST_BATCH_ID).isFinal(false).build();
+        HarvestLog updated = HarvestLog.builder()
+                .pondId(TEST_POND_ID).fishTypeId(TEST_FISH_TYPE_ID).batchId("batch-other")
+                .biomassWeight(TEST_BIOMASS).basicRate(TEST_BASIC_RATE).isFinal(true).build();
+        when(harvestLogRepository.findById("harvest-1")).thenReturn(Optional.of(existing));
+        stubShrimpFishType();
+        when(harvestLogRepository.save(any(HarvestLog.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(batchRepository.findById("batch-other")).thenReturn(Optional.of(newBatch));
+        when(pondRepository.findById(TEST_POND_ID)).thenReturn(Optional.of(pond));
+
+        harvestService.updateHarvestLog("harvest-1", updated);
+
+        assertThat(seed.getStatus()).isEqualTo("Harvested");
+        assertThat(pond.getCurrentBatchId()).isNull();
+        verify(batchRepository, never()).findById(TEST_BATCH_ID);
+    }
+
     // ========== DELETE HARVEST LOG TESTS (STORY-006) ==========
 
     @Test
