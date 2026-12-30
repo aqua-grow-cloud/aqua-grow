@@ -80,6 +80,7 @@ Sold 9,00,000        Paid 6,00,000        Owed 3,00,000
 ### Farm app
 
 - **Finances** in the menu opens finance's Income page. Old bookmarks of `/finance` lead there too.
+- **Payroll** leaves the menu, because Pay is in finance's own menu. Old bookmarks of `/payroll` still lead to finance's Pay page.
 - The two money charts leave the dashboard. Ponds, biomass, feed, growth, survival, water and the timeline stay.
 - The Harvest page's edit form gains **Date** and **Batch**. Today only the Finances page can change those, so without
   this the ability would be lost. Batch is fixed while the harvest is marked final **(proposed)**.

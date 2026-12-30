@@ -332,9 +332,9 @@ String holdHarvest(String name)                                // as ExpenseRepo
 **Interfaces, consumed:** `isFinanceOn()` and `financeAppLink(path)`.
 
 - [ ] **Step 1: Write the failing tests**, with `test/financeOn.ts`:
-  - finance on: "Finances" links to `<finance app>/income` in a new tab, as Payroll does; `/finance` leads there; the dashboard has neither chart and asks finance for nothing; ponds, biomass, feed, FCR, survival, water, growth, timeline and pivots are still there;
+  - finance on: "Finances" links to `<finance app>/income` in a new tab; the menu has no "Payroll"; `/finance` leads to finance's Income page and `/payroll` still to its Pay page; the dashboard has neither chart and asks finance for nothing; ponds, biomass, feed, FCR, survival, water, growth, timeline and pivots are still there;
   - finance off: menu, `/finance` and the dashboard are as before.
 - [ ] **Step 2: Run** `npm test -- --run` in `frontend`. Expected: the finance-on tests fail.
-- [ ] **Step 3: Implement.** `/finance` gets the same `beforeEnter` as `/payroll`. The money row on the dashboard shows only when finance is off, and the expenses query is not started when it is on.
+- [ ] **Step 3: Implement.** `/finance` gets the same `beforeEnter` as `/payroll`. The Payroll menu item shows only when finance is off, so `App.vue` no longer needs its link to `/pay`. The money row on the dashboard shows only when finance is off, and the expenses query is not started when it is on.
 - [ ] **Step 4: Run** `npm test -- --run && npm run build`. Expected: PASS.
-- [ ] **Step 5: Commit** `"Leave money to finance in the farm app"`, then a draft pull request. After its release: old bookmark, menu link, and both branch logins see only their own income.
+- [ ] **Step 5: Commit** `"Leave money to finance in the farm app"`, then a draft pull request. After its release: old bookmarks of `/finance` and `/payroll`, the menu link and no Payroll item, and both branch logins see only their own income.
