@@ -135,6 +135,7 @@ jobs:
             VITE_FINANCE_URL=${{ vars.FINANCE_PUBLIC_URL }}
             VITE_FINANCE_APP_URL=${{ vars.FINANCE_APP_URL }}
             VITE_FARM_API_URL=https://api.aqua-grow.cloud
+            VITE_FARM_APP_URL=https://frontend.aqua-grow.cloud
           push: true
           platforms: linux/amd64
           tags: ${{ env.IMAGE }}:${{ env.TAG }}
