@@ -1,6 +1,7 @@
 package com.aquagrow.api.config;
 
 import com.aquagrow.api.controller.HarvestLogController;
+import com.aquagrow.api.finance.HarvestPaymentCheck;
 import com.aquagrow.api.model.HarvestLog;
 import com.aquagrow.api.service.HarvestService;
 import jakarta.persistence.EntityManager;
@@ -40,6 +41,7 @@ class HarvesterResponseTest {
     @Autowired private MockMvc mockMvc;
     @Autowired private SecurityConfig securityConfig;
     @MockitoBean private HarvestService harvestService;
+    @MockitoBean private HarvestPaymentCheck paymentCheck;
     @MockitoBean private EntityManager entityManager;
 
     private final JsonMapper json = JsonMapper.builder().build();

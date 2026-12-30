@@ -17,5 +17,6 @@
     <include file="finance/db/changelog/changesets/05-leases.xml"/>
     <include file="finance/db/changelog/changesets/06-pay.xml"/>
     <include file="finance/db/changelog/changesets/07-service-bills.xml"/>
+    <include file="finance/db/changelog/changesets/08-sale-payments.xml"/>
 
 </databaseChangeLog>

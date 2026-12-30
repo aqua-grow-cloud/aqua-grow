@@ -1,6 +1,7 @@
 # Income and the money dashboard in finance: design
 
-Status: **approved in chat on 2026-12-30**, after a clickable mockup. Nothing has been built.
+Status: **approved in chat on 2026-12-30**, after a clickable mockup. Releases 1 and 3 are live since 30 December
+2026 and release 2 is built.
 
 Items marked **(proposed)** were the author's calls, approved with the design.
 
@@ -60,6 +61,7 @@ Sold 9,00,000        Paid 6,00,000        Owed 3,00,000
 - A mistake is reversed with a reason, never deleted. Both stay in the history.
 - **Mark as paid in full (proposed):** tick several harvests and record one payment for each, for all that is owed, with
   one method and either one date or each harvest's own date. This makes a transfer for many harvests one action.
+  The request carries the sum the person confirmed (`expectedTotal`); if what is owed has changed, nothing is recorded.
 - The buyer filter searches the name as typed. Names are not merged.
 - The three amounts at the top cover the harvests in the list, all pages.
 

@@ -4,8 +4,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { expense, pageOf } from '@/test/expenses'
 import { fakeFinance, type Handler, NO_ANSWER, refusal } from '@/test/fakeFinance'
-import { choose, click, find, last, mountPage, routerAt, shows } from '@/test/mountPage'
-import { sale } from '@/test/sales'
+import { choose, click, find, last, mountPage, routerAt, shows, typeInto } from '@/test/mountPage'
+import { sale, salePayment } from '@/test/sales'
+import { useNotifyStore } from '@/stores/useNotifyStore'
 import OverviewPage from './OverviewPage.vue'
 
 // The canvas cannot draw here: the test reads what each chart is given
@@ -19,7 +20,10 @@ vi.mock('echarts/renderers', () => ({ CanvasRenderer: {} }))
 let wrapper: VueWrapper
 let finance: ReturnType<typeof fakeFinance>
 
-interface Money { sales?: Handler; expenses?: Handler; batches?: Handler }
+interface Money {
+  sales?: Handler; expenses?: Handler; batches?: Handler; summary?: Handler; owing?: Handler
+  routes?: Record<string, Handler>
+}
 
 async function open(count: Handler, todos: Handler = () => ({ body: [] }), money: Money = {}) {
   finance = fakeFinance({
@@ -29,6 +33,9 @@ async function open(count: Handler, todos: Handler = () => ({ body: [] }), money
     'GET /api/expenses/summary': () => ({ body: { spent: 59500, settled: 19500, due: 40000, upcoming: 0 } }),
     'GET /api/expenses': count,
     'GET /api/to-do': todos,
+    'GET /api/sales/summary': money.summary ?? (() => ({ body: { sold: 0, received: 0, owed: 0 } })),
+    'GET /api/sales/to-do': money.owing ?? (() => ({ body: { open: 0, owed: 0, withoutHarvest: [] } })),
+    ...money.routes,
   })
   wrapper = await mountPage(OverviewPage, [await routerAt('/')])
   await chartsLoaded()
@@ -55,6 +62,7 @@ const soldCard = () => find('[data-test="sold"]')!.textContent
 const nothing = () => ({ body: pageOf([]) })
 
 const MONEY: Money = {
+  summary: () => ({ body: { sold: 300000.5, received: 120000, owed: 180007.5 } }),
   sales: () => ({ body: [
     sale('s1', { date: '2026-12-12', amount: 300000 }), sale('s2', { date: '2026-12-30', amount: 0.5 }),
     sale('s3', { date: '2026-11-02', batchId: 'b2', amount: 1000 }), sale('s4', { date: null, amount: 7 }),
@@ -123,11 +131,20 @@ describe('OverviewPage', () => {
     expect(document.body.textContent).not.toContain('Nothing is waiting')
   })
 
-  it('adds up what the month sold for', async () => {
+  it('shows what the month sold, spent and received, and what buyers owe', async () => {
     await open(nothing, undefined, MONEY)
 
     expect(find('h1')!.textContent).toContain('December 2026')
     expect(soldCard()).toContain('₹3,00,000.50')
+    for (const [card, label, amount] of [['spent', 'Spent', '₹59,500'], ['received', 'Received', '₹1,20,000'],
+      ['owed', 'Owed by buyers', '₹1,80,007.50']] as const) {
+      expect(find(`[data-test="${card}"]`)!.textContent).toContain(label)
+      expect(find(`[data-test="${card}"]`)!.textContent).toContain(amount)
+    }
+    // Spent is not shown twice; the other expense amounts stay
+    expect(document.body.textContent!.match(/Spent(?!:| by)/g)).toHaveLength(1)
+    expect(document.body.textContent).toContain('Upcoming lease')
+    expect(finance.to('GET', '/api/sales/summary')[0]!.params).toEqual({ from: '2026-12-01', to: '2026-12-31' })
     expect(finance.to('GET', '/api/sales/entries')).toHaveLength(1)
     expect(finance.to('GET', '/api/sales/entries')[0]!.params).toEqual({ from: undefined, to: undefined })
     expect(finance.to('GET', '/api/expenses/entries')[0]!.params).toEqual({})
@@ -178,9 +195,11 @@ describe('OverviewPage', () => {
 
   it('shows no sold figure and no chart when the farm does not answer, and the rest all the same', async () => {
     let down = true
+    const unread = refusal('The farm did not answer. Try again.', 503)
     await open(({ params }) => ({ body: pageOf([], params.needsReview ? 2 : 0) }), undefined, {
       ...MONEY,
-      sales: (request) => (down ? refusal('The farm did not answer. Try again.', 503) : MONEY.sales!(request)),
+      sales: (request) => (down ? unread : MONEY.sales!(request)),
+      summary: (request) => (down ? unread : MONEY.summary!(request)),
     })
 
     await shows('The farm did not answer. Try again.')
@@ -204,5 +223,124 @@ describe('OverviewPage', () => {
     expect(charts()).toHaveLength(0)
     expect(find('[data-test="retry-money"]')).not.toBeNull()
     expect(soldCard()).toContain('₹3,00,000.50')
+  })
+
+  const owing = (open: number, ...withoutHarvest: ReturnType<typeof salePayment>[]) =>
+    () => ({ body: { open, owed: open * 100, withoutHarvest } })
+
+  it.each([[1, '1 harvest is not fully paid'], [3, '3 harvests are not fully paid']])(
+    'links %s open sales to the list of them', async (count, words) => {
+      await open(nothing, undefined, { owing: owing(count) })
+
+      expect(find('a[href="/income?open=true"]')!.textContent).toContain(words)
+      expect(document.body.textContent).not.toContain('Nothing is waiting')
+    })
+
+  it('does not say nothing is waiting when the sales could not be asked, and tries again', async () => {
+    let down = true
+    await open(nothing, undefined, {
+      owing: () => (down ? refusal('The farm did not answer. Try again.', 503) : owing(2)()),
+    })
+    await shows('The farm did not answer. Try again.')
+    expect(document.body.textContent).not.toContain('Nothing is waiting')
+    expect(find('a[href="/income?open=true"]')).toBeNull()
+
+    down = false
+    await click('[data-test="retry-money"]')
+
+    expect(find('a[href="/income?open=true"]')).not.toBeNull()
+    expect(document.body.textContent).not.toContain('The farm did not answer')
+  })
+
+  it('shows no amount from buyers when the summary cannot be read', async () => {
+    await open(nothing, undefined, { summary: () => NO_ANSWER })
+    await shows('Finance could not be reached')
+
+    for (const card of ['sold', 'received', 'owed']) {
+      expect(find(`[data-test="${card}"]`)!.textContent).not.toContain('₹')
+    }
+  })
+
+  const LOST = salePayment('p9', { harvestId: 'gone' })
+
+  it('reverses a payment that has lost its harvest, after looking again', async () => {
+    let listed = [LOST]
+    await open(nothing, undefined, {
+      owing: () => owing(0, ...listed)(),
+      routes: {
+        'POST /api/sale-payments/p9/reverse': () => {
+          listed = []
+          return { body: { payments: [] } }
+        },
+      },
+    })
+    expect(find('[data-test="lost-p9"]')!.textContent).toContain('A payment of ₹500 has lost its harvest')
+    const asked = finance.to('GET', '/api/sales/to-do').length
+
+    await click('[data-test="lost-p9"]')
+    expect(finance.to('GET', '/api/sales/to-do').length).toBe(asked + 1)
+    await typeInto('Reason', 'Harvest deleted')
+    await click('[data-test="save"]')
+
+    expect(finance.to('POST', '/api/sale-payments/p9/reverse')).toHaveLength(1)
+    expect(find('[data-test="lost-p9"]')).toBeNull()
+    expect(document.body.textContent).toContain('Nothing is waiting')
+  })
+
+  it('offers no reversal for a payment that is no longer listed, and says so', async () => {
+    let listed = [LOST]
+    await open(nothing, undefined, { owing: () => owing(0, ...listed)() })
+    listed = []
+
+    await click('[data-test="lost-p9"]')
+
+    expect(find('.v-dialog')).toBeNull()
+    expect(find('[data-test="lost-p9"]')).toBeNull()
+    expect(useNotifyStore().message).toBe('This payment is no longer waiting')
+  })
+
+  it('shows that the row works while it looks again, and takes no second click', async () => {
+    let answer: () => void = () => {}
+    let held = false
+    await open(nothing, undefined, {
+      owing: async () => {
+        if (held) {
+          await new Promise<void>((resolve) => { answer = resolve })
+        }
+        return owing(0, LOST)()
+      },
+    })
+    held = true
+    const row = () => find('[data-test="lost-p9"]')!
+    expect(row().querySelector('.v-progress-circular')).toBeNull()
+    const asked = finance.to('GET', '/api/sales/to-do').length
+
+    await click('[data-test="lost-p9"]')
+    await click('[data-test="lost-p9"]')
+
+    expect(row().classList).toContain('v-list-item--disabled')
+    expect(row().querySelector('.v-progress-circular')).not.toBeNull()
+    expect(finance.to('GET', '/api/sales/to-do')).toHaveLength(asked + 1)
+
+    answer()
+    await flushPromises()
+    expect(find('.v-dialog')).not.toBeNull()
+    expect(row().classList).not.toContain('v-list-item--disabled')
+    expect(useNotifyStore().message).toBeNull()
+  })
+
+  it.each([
+    ['a payment', LOST, 'A payment of ₹500 has lost its harvest'],
+    ['money given back', salePayment('p9', { harvestId: 'gone', amount: -500 }), '₹500 given back has lost its harvest'],
+  ])('tells %s without its harvest in two lines that wrap', async (_, payment, title) => {
+    await open(nothing, undefined, { owing: owing(0, payment) })
+
+    const [first, second] = ['.v-list-item-title', '.v-list-item-subtitle']
+      .map((line) => find(`[data-test="lost-p9"] ${line}`)!)
+    expect(first!.textContent!.trim()).toBe(title)
+    expect(second!.textContent!.trim()).toBe('14 Dec 2026, Cash')
+    for (const line of [first!, second!]) {
+      expect(line.classList).toContain('text-wrap')
+    }
   })
 })

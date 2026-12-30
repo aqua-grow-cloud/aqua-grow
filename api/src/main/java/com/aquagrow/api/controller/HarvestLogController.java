@@ -1,5 +1,6 @@
 package com.aquagrow.api.controller;
 
+import com.aquagrow.api.finance.HarvestPaymentCheck;
 import com.aquagrow.api.model.HarvestLog;
 import com.aquagrow.api.service.HarvestService;
 import lombok.RequiredArgsConstructor;
@@ -20,6 +21,7 @@ import java.util.List;
 public class HarvestLogController {
 
     private final HarvestService harvestService;
+    private final HarvestPaymentCheck paymentCheck;
 
     @GetMapping
     public List<HarvestLog> getAllHarvestLogs(
@@ -41,6 +43,8 @@ public class HarvestLogController {
 
     @DeleteMapping("/{id}")
     public void deleteHarvestLog(@PathVariable String id) {
+        // Finance first, outside the transaction of the deletion
+        paymentCheck.requireNone(id);
         harvestService.deleteHarvestLog(id);
     }
 

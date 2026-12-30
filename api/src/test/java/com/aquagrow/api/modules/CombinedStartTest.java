@@ -163,7 +163,44 @@ class CombinedStartTest {
                 harvestId, company, TODAY, 1250.5);
         User finance = new User(combined.financePort, company, "aqua-grow-finance", "Manager");
 
-        // The api is ready a moment before it hands its harvests to finance, which answers 503 until then
+        assertThat(salesOf(finance).get("items")).singleElement().satisfies(sale -> {
+            assertThat(sale.get("id").asString()).isEqualTo(harvestId);
+            assertThat(sale.get("amount").asDecimal()).isEqualByComparingTo("1250.50");
+        });
+    }
+
+    @Test
+    void aPaidHarvestIsKept() throws Exception {
+        String company = newCompany();
+        String harvestId = UUID.randomUUID().toString();
+        database().update("insert into harvest_logs (id, tenant_id, date, revenue, pond_id, fish_type_id, count)"
+                + " values (?, ?, ?, ?, ?, ?, ?)", harvestId, company, TODAY, 1250.5, "pond-1", "type-1", 40);
+        User farm = farmOf(combined, company);
+        User finance = new User(combined.financePort, company, "aqua-grow-finance", "Manager");
+        salesOf(finance);
+        String paymentId = finance.send("POST", "/api/sales/" + harvestId + "/payments",
+                Map.of("date", TODAY.toString(), "method", "BANK", "amount", 500))
+                .get("payments").get(0).get("id").asString();
+
+        HttpResponse<String> refused = HTTP.send(farm.request("DELETE", "/api/harvest-logs/" + harvestId, null,
+                "unused"), HttpResponse.BodyHandlers.ofString());
+
+        assertThat(refused.statusCode()).as(refused.body()).isEqualTo(400);
+        assertThat(refused.body()).contains("This harvest has payments in finance. Reverse them there first.");
+        assertThat(database().queryForList("select id from harvest_logs where tenant_id = ?", String.class, company))
+                .containsExactly(harvestId);
+
+        finance.send("POST", "/api/sale-payments/" + paymentId + "/reverse", Map.of("reason", "Entered by mistake"));
+        farm.send("DELETE", "/api/harvest-logs/" + harvestId, null);
+
+        assertThat(database().queryForList("select id from harvest_logs where tenant_id = ?", String.class, company))
+                .isEmpty();
+        assertThat(database().queryForObject("select balance from fish_stock_balances where tenant_id = ?"
+                + " and pond_id = 'pond-1' and fish_type_id = 'type-1'", Integer.class, company)).isEqualTo(40);
+    }
+
+    /** The api is ready a moment before it hands its harvests to finance, which answers 503 until then. */
+    private static JsonNode salesOf(User finance) throws Exception {
         Instant deadline = Instant.now().plus(Duration.ofSeconds(30));
         HttpResponse<String> response;
         do {
@@ -173,10 +210,7 @@ class CombinedStartTest {
         } while (response.statusCode() == 503 && Instant.now().isBefore(deadline));
 
         assertThat(response.statusCode()).as(response.body()).isEqualTo(200);
-        assertThat(JSON.readTree(response.body()).get("items")).singleElement().satisfies(sale -> {
-            assertThat(sale.get("id").asString()).isEqualTo(harvestId);
-            assertThat(sale.get("amount").asDecimal()).isEqualByComparingTo("1250.50");
-        });
+        return JSON.readTree(response.body());
     }
 
     @Test
