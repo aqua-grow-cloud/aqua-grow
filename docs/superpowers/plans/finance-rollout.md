@@ -265,10 +265,9 @@ If the backup is older than step 2, run the user script on the restored copy fir
    | `NO SALARY EXPENSE` | Ask the farm: this pay is in no expense, so its cost is missing from the farm's profit |
 
 3. Try it with a real login, none of which has been tried before:
-   - the farm app at `http://localhost:3000`: Finances and the dashboard show the same totals as the live farm app;
-     entries dated in the future are shown apart, under Upcoming lease. *Since 30 December 2026 income is in finance
-     too: Finances opens finance's Income page, and the charts are on finance's Overview and Reports;*
-   - the finance app at `http://localhost:3002`: record, pay and correct an expense, enter a lease, run a month's pay;
+   - the farm app at `http://localhost:3000`: Finances opens finance's Income page, and the dashboard shows no money;
+   - the finance app at `http://localhost:3002`: record, pay and correct an expense, enter a lease, run a month's pay.
+     Its Overview, Income and Reports show the same totals as the live apps;
    - `mcp` at `http://localhost:8090`, for example with the MCP Inspector and the farm app's token as bearer token:
      `get_farm_pnl` and `get_outstanding_payables` answer, and after stopping finance they fail with "Expenses are
      unavailable";
@@ -327,8 +326,8 @@ changed in the farm app from now on, and are entered in the finance app once you
    - Finances in the farm app opens finance's Income page, whose totals are as before in the farm app;
    - the finance app's Expenses and Employees and pay show the copied records;
    - the AI assistant answers a question about this month's profit;
-   - finance's Overview and Reports show the spending copied. If they show errors, check finance's
-     `CORS_ALLOWED_ORIGINS`.
+   - finance's Overview and Reports show the spending copied. If they show errors, check that
+     `CORS_ALLOWED_ORIGINS` of finance and of `api` name the finance app: it reads batches from `api`.
 
    A farm app page that was open during the switch still shows the old forms, which are refused: reload it.
 7. **Tell the farms** that finance is open. This is the last moment to go back cleanly.

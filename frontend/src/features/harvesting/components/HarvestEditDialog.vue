@@ -30,6 +30,7 @@
               item-title="label"
               item-value="id"
               label="Batch"
+              clearable
               variant="outlined"
               density="compact"
               :disabled="isBatchFixed"
@@ -153,7 +154,8 @@ async function onSave() {
   await updateHarvestLog(props.log.id, {
     pondId: props.log.pondId,
     fishTypeId: props.log.fishTypeId,
-    batchId: batchId.value,
+    // An emptied field gives null
+    batchId: batchId.value ?? undefined,
     count: count.value,
     biomassWeight: biomassWeight.value,
     basicRate: basicRate.value,
