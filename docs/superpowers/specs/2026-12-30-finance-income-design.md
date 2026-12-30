@@ -1,8 +1,8 @@
 # Income and the money dashboard in finance: design
 
-Status: **waiting for approval**. Nothing has been built.
+Status: **approved in chat on 2026-12-30**, after a clickable mockup. Nothing has been built.
 
-Items marked **(proposed)** are the author's calls and were not discussed one by one.
+Items marked **(proposed)** were the author's calls, approved with the design.
 
 ## Intent
 
@@ -113,7 +113,7 @@ Part payments on the rest are entered by hand. No data is changed by script.
 
 - **Contract.** A new library `finance/contract`, like `warehouse/contract`, with two interfaces in plain Java:
   - `HarvestSales`, provided by farm: the harvests of one company, and one harvest by id. Each has id, date, buyer,
-    batch, pond, fish type, weight and value. The company is always a parameter and the query filters by it, because
+    batch, pond, weight and value. The company is always a parameter and the query filters by it, because
     farm's own company filter is not set on finance's threads.
   - `HarvestPayments`, provided by finance: whether a harvest of a company has payments that were not reversed.
 - **Start order.** Modules start before farm. `ModuleLauncher` gives farm `HarvestPayments` as it does `FeedWarehouse`,
@@ -133,9 +133,9 @@ Part payments on the rest are entered by hand. No data is changed by script.
 
 | Release | Contents | Done when |
 |---|---|---|
-| 1. Show | Contract, Income page without payments, charts, balance per batch | Totals per batch and month equal the farm app's, for every company |
+| 1. Show | Contract, Income page without payments, charts, balance per batch, date and batch in the harvest form | Totals per batch and month equal the farm app's, for every company |
 | 2. Pay | Payments, marking many as paid, To do, refusal to delete a paid harvest | A part payment, a reversal and a refused deletion work live; old harvests are marked |
-| 3. Remove | Farm menu and bookmark, dashboard charts, date and batch in the harvest form | The farm app has no money pages and a harvest's date can still be corrected |
+| 3. Remove | Farm menu and bookmark, dashboard charts | The farm app has no money pages |
 
 In release 1 the Income page and the Overview show Sold only, with no received or owed amounts, so nothing looks unpaid
 by mistake.
