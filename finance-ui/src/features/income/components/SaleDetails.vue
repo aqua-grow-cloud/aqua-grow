@@ -100,6 +100,7 @@ const facts = computed(() => [
   ['Pond', ponds.data.value?.find((pond) => pond.id === props.sale.pondId)?.name],
   ['Weight', props.weight],
   ['Paid', detail.value && !error.value ? rupees(detail.value.sale.paid) : null],
-  ['Owed', detail.value && !error.value ? rupees(detail.value.sale.due) : null],
+  [(detail.value?.sale.due ?? 0) < 0 ? 'Overpaid' : 'Owed',
+    detail.value && !error.value ? rupees(Math.abs(detail.value.sale.due)) : null],
 ].filter((fact): fact is [string, string] => Boolean(fact[1])))
 </script>

@@ -60,9 +60,12 @@ function withLogin(instance: AxiosInstance): AxiosInstance {
  * Sends a write that takes an Idempotency-Key. The body is JSON text made once by the caller, so a retry sends the
  * same bytes the service hashed the first time.
  */
-export async function sendKeyed<T>(method: 'post' | 'put', url: string, key: string, body: string | null): Promise<T> {
+export async function sendKeyed<T>(
+  method: 'post' | 'put', url: string, key: string, body: string | null, timeout = TIMEOUT_MS,
+): Promise<T> {
   const { data } = await client.request<T>({
     method,
+    timeout,
     url,
     data: body ?? undefined,
     headers: { 'Idempotency-Key': key, ...(body === null ? {} : { 'Content-Type': 'application/json' }) },
@@ -104,7 +107,8 @@ export function isUnknownOutcome(error: unknown): boolean {
  * Whether a refused retry leaves open, or even confirms, that an earlier try with the same key was carried out.
  * 401, 403, 408, 413 and 429 can come before the service looks at the key. 422 says that the key is already used, so
  * an earlier try was recorded. The other refusals (400, 404, 409) count as proof that none was: past the check of the
- * body's fields, a request only runs when no earlier one with its key was recorded.
+ * body's fields, a request only runs when no earlier one with its key was recorded. For sales a 404 is not that proof:
+ * a payment recorded before its harvest went also answers 404, and To do shows it.
  */
 export function mayFollowRecordedTry(error: unknown): boolean {
   return isAxiosError(error) && [401, 403, 408, 413, 422, 429].includes(error.response?.status ?? 0)

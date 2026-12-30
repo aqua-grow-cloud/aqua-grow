@@ -85,10 +85,10 @@ export const SALE_PAYMENT = 'sales.pay'
 export const PAY_IN_FULL = 'sales.payInFull'
 
 export const paySale = (id: string) => (key: string, body: string) =>
-  sendKeyed<SaleDetail>('post', `${path(id)}/payments`, key, body)
+  sendKeyed<SaleDetail>('post', `${path(id)}/payments`, key, body, TIMEOUT_MS)
 
 export const payInFull = (key: string, body: string) =>
-  sendKeyed<{ paid: number }>('post', `${BASE}/payments`, key, body)
+  sendKeyed<{ paid: number }>('post', `${BASE}/payments`, key, body, TIMEOUT_MS)
 
 export const reverseSalePayment = (id: string) => (key: string, body: string) =>
   sendKeyed<{ payments: SalePayment[] }>('post', `/api/sale-payments/${encodeURIComponent(id)}/reverse`, key, body)

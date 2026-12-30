@@ -447,6 +447,8 @@ export interface PayInFullRequest {
   method: PaymentMethod
   /** Null for each harvest's own date */
   date: string | null
+  /** The sum the person confirmed; another one records nothing */
+  expectedTotal: number
 }
 
 /** The amounts of every sale in the list, all pages. */

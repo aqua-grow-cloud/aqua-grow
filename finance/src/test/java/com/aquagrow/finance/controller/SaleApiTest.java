@@ -232,7 +232,7 @@ class SaleApiTest {
         farm.add("t1", sale("h1", "2026-11-05", "Blue Fish Co", "500.00"),
                 sale("h2", "2026-11-06", "Red Fish Co", "300.00"));
         String key = newKey();
-        String body = "{\"harvestIds\":[\"h2\",\"h1\"],\"method\":\"CASH\",\"date\":null}";
+        String body = inFull("\"h2\",\"h1\"", "800.00");
 
         for (int click = 0; click < 2; click++) {
             mvc.perform(keyed(key, "/api/sales/payments", body).with(manager("t1")))
@@ -242,15 +242,73 @@ class SaleApiTest {
         assertThat(paymentCount()).isEqualTo(2);
         mvc.perform(get("/api/sales/{id}", "h2").with(manager("t1")))
                 .andExpect(jsonPath("$.payments[0].date").value("2026-11-06"));
-        mvc.perform(keyed(newKey(), "/api/sales/payments",
-                "{\"harvestIds\":[\"nowhere\"],\"method\":\"CASH\"}").with(manager("t1")))
+        mvc.perform(keyed(newKey(), "/api/sales/payments", inFull("\"nowhere\"", "1.00")).with(manager("t1")))
                 .andExpect(status().isNotFound());
-        mvc.perform(keyed(newKey(), "/api/sales/payments", "{\"harvestIds\":[],\"method\":\"CASH\"}")
-                .with(manager("t1")))
+        mvc.perform(keyed(newKey(), "/api/sales/payments", inFull("", "1.00")).with(manager("t1")))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.message").value("Choose 1 to 100 harvests"));
         mvc.perform(keyed(newKey(), "/api/sales/payments", "{\"method\":\"CASH\"}").with(manager("t1")))
                 .andExpect(status().isBadRequest());
+    }
+
+    private static String inFull(String ids, String expectedTotal) {
+        return "{\"harvestIds\":[%s],\"method\":\"CASH\",\"date\":null,\"expectedTotal\":%s}"
+                .formatted(ids, expectedTotal);
+    }
+
+    @Test
+    void anotherSumThanTheConfirmedOneIsNotRecorded() throws Exception {
+        farm.add("t1", sale("h1", "2026-11-05", "Blue Fish Co", "500.00"),
+                sale("h2", "2026-11-06", "Red Fish Co", "300.00"));
+        String both = "\"h1\",\"h2\"";
+        pay("t1", "h1", "2026-11-10", "200").andExpect(status().isOk());
+
+        mvc.perform(keyed(newKey(), "/api/sales/payments", inFull(both, "800.00")).with(manager("t1")))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message").value("What is owed has changed. Refresh and try again."));
+        assertThat(paymentCount()).isOne();
+        for (String body : new String[] {"{\"harvestIds\":[\"h1\"],\"method\":\"CASH\"}", inFull(both, "0"),
+                inFull(both, "-1"), inFull(both, "600.005")}) {
+            mvc.perform(keyed(newKey(), "/api/sales/payments", body).with(manager("t1")))
+                    .andExpect(status().isBadRequest());
+        }
+        assertThat(paymentCount()).isOne();
+
+        mvc.perform(keyed(newKey(), "/api/sales/payments", inFull(both, "600")).with(manager("t1")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.paid").value(2));
+    }
+
+    @Test
+    void aRepeatedReversalAnswersTheSameAndAddsNothing() throws Exception {
+        farm.add("t1", sale("h1", "2026-11-05", "Blue Fish Co", "500.00"));
+        String path = "/api/sale-payments/" + firstPaymentId(pay("t1", "h1", "2026-11-10", "200")) + "/reverse";
+        String key = newKey();
+        String body = "{\"reason\":\"Wrong harvest\"}";
+
+        String first = mvc.perform(keyed(key, path, body).with(manager("t1"))).andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        String again = mvc.perform(keyed(key, path, body).with(manager("t1"))).andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+
+        assertThat(again).isEqualTo(first);
+        assertThat(paymentCount()).isEqualTo(2);
+    }
+
+    @Test
+    void paymentsWithoutTheirHarvestsComeInOrderOfPaymentDate() throws Exception {
+        farm.add("t1", sale("h1", "2026-11-05", "Blue Fish Co", "500.00"),
+                sale("h2", "2026-11-06", "Red Fish Co", "300.00"));
+        // Recorded in the other order than they were paid
+        String later = firstPaymentId(pay("t1", "h1", "2026-11-12", "200"));
+        String earlier = firstPaymentId(pay("t1", "h2", "2026-11-10", "100"));
+        farm.remove("t1", "h1");
+        farm.remove("t1", "h2");
+
+        mvc.perform(get("/api/sales/to-do").with(manager("t1")))
+                .andExpect(jsonPath("$.withoutHarvest.length()").value(2))
+                .andExpect(jsonPath("$.withoutHarvest[0].id").value(earlier))
+                .andExpect(jsonPath("$.withoutHarvest[1].id").value(later));
     }
 
     @Test

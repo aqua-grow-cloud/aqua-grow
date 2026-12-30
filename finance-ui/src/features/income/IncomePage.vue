@@ -46,7 +46,7 @@
       Finance did not answer when you marked harvests as paid in full. The payments may have been recorded. Finish it
       here rather than ticking them again.
       <template #append>
-        <v-btn data-test="finish-pay-all" size="small" variant="outlined" @click="dialog = payingAll()">Finish</v-btn>
+        <v-btn data-test="finish-pay-all" size="small" variant="outlined" @click="dialog = { kind: 'payAll' }">Finish</v-btn>
       </template>
     </v-alert>
 
@@ -74,7 +74,7 @@
           :model-value="allTicked"
           :indeterminate="!allTicked && chosen.length > 0"
           label="Tick all that are owed on this page"
-          class="flex-grow-0"
+          class="flex-0-0"
           @update:model-value="tickAll"
         />
         <v-spacer />
@@ -84,7 +84,7 @@
           color="primary"
           variant="flat"
           size="small"
-          @click="dialog = payingAll()"
+          @click="dialog = { kind: 'payAll' }"
         >
           Mark as paid in full ({{ chosen.length }})
         </v-btn>
@@ -106,7 +106,7 @@
                 :model-value="ticked.has(item.id)"
                 :disabled="mayNotTick(item)"
                 :aria-label="tickLabel(item)"
-                class="flex-grow-0"
+                class="flex-0-0"
                 @update:model-value="tick(item)"
               />
               <span class="font-weight-medium flex-grow-1">{{ buyerName(item) }}</span>
@@ -159,7 +159,7 @@
               <td class="text-right text-no-wrap">{{ weight(item) }}</td>
               <td class="text-right text-no-wrap">{{ rupees(item.amount) }}</td>
               <td class="text-right text-no-wrap">{{ rupees(item.paid) }}</td>
-              <td class="text-right text-no-wrap">{{ rupees(item.due) }}</td>
+              <td class="text-right text-no-wrap">{{ rupees(Math.max(item.due, 0)) }}</td>
               <td><SaleStatusChip :sale="item" /></td>
               <td class="text-right">
                 <v-btn :data-test="`details-${item.id}`" size="small" variant="text" @click="openSale(item)">
@@ -198,7 +198,8 @@
     />
     <PayInFullDialog
       v-else-if="dialog?.kind === 'payAll'"
-      :sales="dialog.sales"
+      :sales="chosen"
+      @refused="refresh()"
       @close="finish()"
       @saved="paidAll()"
     />
@@ -303,6 +304,13 @@ watch([from, to, batchId, soughtBuyer, state, page], () => ticked.value.clear())
 
 const owing = computed(() => (shown.value?.items ?? []).filter((item) => item.due > 0))
 const chosen = computed(() => owing.value.filter((item) => ticked.value.has(item.id)))
+// A harvest no longer owed leaves the ticks, or a reversal would bring it back ticked. An unread list says nothing.
+watch(shown, (listed) => {
+  if (listed) {
+    const owed = new Set(owing.value.map((item) => item.id))
+    ticked.value.forEach((id) => owed.has(id) || ticked.value.delete(id))
+  }
+})
 const allTicked = computed(() => chosen.value.length > 0
   && chosen.value.length === Math.min(owing.value.length, MAX_AT_ONCE))
 
@@ -332,14 +340,13 @@ const cards = computed(() => (shown.value ? [
 type Dialog =
   | { kind: 'details' | 'pay'; sale: Sale }
   | { kind: 'reverse'; sale: Sale; payment: SalePayment }
-  | { kind: 'payAll'; sales: Sale[] }
+  | { kind: 'payAll' }
 
 const dialog = ref<Dialog | null>(null)
 /** The sale whose dialog is open */
 const openedSale = computed(() => (dialog.value && dialog.value.kind !== 'payAll' ? dialog.value.sale : null))
 
 const openSale = (sale: Sale) => { dialog.value = { kind: 'details', sale } }
-const payingAll = (): Dialog => ({ kind: 'payAll', sales: chosen.value })
 
 const groupUnanswered = () => unansweredWrites(PAY_IN_FULL).length > 0
 const unansweredGroup = ref(groupUnanswered())

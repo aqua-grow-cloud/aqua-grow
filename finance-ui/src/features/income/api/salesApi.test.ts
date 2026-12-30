@@ -4,7 +4,9 @@ import { type Component, defineComponent, h, ref } from 'vue'
 
 import { fakeFinance, refusal } from '@/test/fakeFinance'
 import { mountPage, newQueryClient } from '@/test/mountPage'
-import { useSale, useSaleEntries, useSales, useSaleSummary, useSaleTodo } from './salesApi'
+import {
+  payInFull, paySale, reverseSalePayment, useSale, useSaleEntries, useSales, useSaleSummary, useSaleTodo,
+} from './salesApi'
 
 let finance: ReturnType<typeof fakeFinance>
 
@@ -20,6 +22,22 @@ afterEach(() => {
 const asking = (use: () => void): Component => defineComponent(() => {
   use()
   return () => h('div')
+})
+
+describe('the sales writes', () => {
+  it('wait as long as the reads where the farm is asked', async () => {
+    finance = fakeFinance({
+      'POST /api/sales/h1/payments': () => ({ body: {} }),
+      'POST /api/sales/payments': () => ({ body: {} }),
+      'POST /api/sale-payments/p1/reverse': () => ({ body: {} }),
+    })
+
+    await paySale('h1')('k1', '{}')
+    await payInFull('k2', '{}')
+    await reverseSalePayment('p1')('k3', '{}')
+
+    expect(finance.sent.map(({ timeout }) => timeout)).toEqual([45_000, 45_000, 30_000])
+  })
 })
 
 describe('the sales queries', () => {

@@ -83,6 +83,22 @@ describe('the list', () => {
     expect(text()).toContain('No sales match')
   })
 
+  it.each([[1024, ['[data-test="tick-all"]']], [375, ['[data-test="tick-all"]', '[data-test="row-h1"] .v-checkbox-btn']]])(
+    'gives the tick boxes the room their words need, at %s px', async (narrow, boxes) => {
+      const width = window.innerWidth
+      window.innerWidth = narrow
+      try {
+        await open()
+
+        // Vuetify's own basis is zero, which leaves a box that may not grow one letter wide
+        for (const selector of boxes) {
+          expect(find(selector)!.classList).toContain('flex-0-0')
+        }
+      } finally {
+        window.innerWidth = width
+      }
+    })
+
   it('asks with the filters, from the first page', async () => {
     await open([], { 'GET /api/sales': () => ({ body: salesPage([NAMED], 900000, 120) }) })
     expect(asked()).toEqual({ page: 0, size: 50 })
@@ -189,6 +205,17 @@ describe('what buyers paid', () => {
     expect(row('h4')).toContain('Overpaid')
   })
 
+  it('shows nothing as owed for an overpaid sale, and by how much it is overpaid in its details', async () => {
+    await open([OVER], { 'GET /api/sales/h4': () => ({ body: saleDetail(OVER) }) })
+
+    const owed = find('[data-test="row-h4"]')!.querySelectorAll('td')[7]!.textContent!.trim()
+    expect(owed).toBe('₹0')
+
+    await click('[data-test="details-h4"]')
+    expect(dialog()).toContain('Overpaid: ₹500')
+    expect(dialog()).not.toContain('Owed:')
+  })
+
   it('starts with what is not fully paid, of every date, when linked to', async () => {
     await open([PART], {}, '/income?open=true')
 
@@ -286,6 +313,10 @@ describe('recording a payment', () => {
     expect(dialog()).toContain('Record payment')
     await click('[data-test="record-payment"]')
     expect(dialogInput('Amount').value).toBe('1,00,000')
+    // What was sent, not measured against what is owed by now
+    expect(dialog()).not.toContain('₹0')
+    expect(dialog()).not.toContain('is owed')
+    expect(save().textContent).toContain('Retry')
     await click('[data-test="save"]')
 
     const sent = posts('/api/sales/h1/payments')
@@ -381,7 +412,7 @@ describe('marking as paid in full', () => {
     await click('[data-test="save"]')
 
     expect(JSON.parse(posts('/api/sales/payments')[0]!.body!))
-      .toEqual({ harvestIds: ['h1', 'h2'], method: 'UPI', date: null })
+      .toEqual({ harvestIds: ['h1', 'h2'], method: 'UPI', date: null, expectedTotal: 101000 })
     expect(find('.v-dialog')).toBeNull()
     expect(box('h1')!.checked).toBe(false)
     expect(payAll()).toBeNull()
@@ -410,6 +441,77 @@ describe('marking as paid in full', () => {
     expect(useNotifyStore().message).toBe(words)
     await click('[data-test="dismiss"]')
     expect(box('h2')!.checked).toBe(true)
+  })
+
+  it('speaks of the harvests ticked now once a retry of an unanswered group is refused', async () => {
+    const answers: Answer[] = [NO_ANSWER, refusal('One of these harvests was just paid.'), { body: { paid: 2 } }]
+    await openAll({ 'POST /api/sales/payments': () => answers.shift()! })
+    await tick('h1')
+    await click('[data-test="pay-all"]')
+    await choose(wrapper, 'Method', 'CASH')
+    await click('[data-test="save"]')
+    await click('[data-test="dismiss"]')
+    await tick('h2')
+
+    await click('[data-test="finish-pay-all"]')
+    expect(dialog()).toContain('1 harvest, ₹1,00,000 in all')
+    await click('[data-test="save"]')
+
+    expect(dialog()).toContain('2 harvests, ₹1,01,000 in all')
+    await click('[data-test="save"]')
+    expect(JSON.parse(posts('/api/sales/payments')[2]!.body!))
+      .toMatchObject({ harvestIds: ['h1', 'h2'], expectedTotal: 101000 })
+  })
+
+  it('shows the new sum once what is owed has changed, with the ticks as they were', async () => {
+    const words = 'What is owed has changed. Refresh and try again.'
+    let items = [PART, other]
+    await open([], {
+      'GET /api/sales': () => ({ body: salesPage(items, 900000) }),
+      'POST /api/sales/payments': () => {
+        items = [sale('h1', { paid: 250000 }), other]
+        return refusal(words)
+      },
+    })
+    await tick('h1')
+    await tick('h2')
+    await click('[data-test="pay-all"]')
+    await choose(wrapper, 'Method', 'CASH')
+    await click('[data-test="save"]')
+
+    expect(useNotifyStore().message).toBe(words)
+    expect(dialog()).toContain('2 harvests, ₹51,000 in all')
+    await click('[data-test="dismiss"]')
+    expect(box('h1')!.checked).toBe(true)
+    expect(box('h2')!.checked).toBe(true)
+  })
+
+  it('unticks a harvest that is no longer owed, so that it does not come back ticked', async () => {
+    let answer: Answer = { body: salesPage([PART, other], 900000) }
+    await open([], { 'GET /api/sales': () => answer })
+    const change = async (next: Answer) => {
+      answer = next
+      await queryClient.refetchQueries()
+      await flushPromises()
+    }
+    await tick('h1')
+    await tick('h2')
+
+    // A list that could not be read says nothing about what is owed
+    await change(refusal(UNREAD, 503))
+    await change({ body: salesPage([PART, other], 900000) })
+    expect(box('h1')!.checked).toBe(true)
+
+    // Paid in full elsewhere, then that payment reversed
+    await change({ body: salesPage([sale('h1', { paid: 300000 }), other], 900000) })
+    await change({ body: salesPage([PART, other], 900000) })
+    expect(box('h1')!.checked).toBe(false)
+    expect(box('h2')!.checked).toBe(true)
+
+    // The same when the filter no longer lists it at all
+    await change({ body: salesPage([PART], 900000) })
+    await change({ body: salesPage([PART, other], 900000) })
+    expect(box('h2')!.checked).toBe(false)
   })
 
   it('clears the ticks when a filter or the page changes', async () => {

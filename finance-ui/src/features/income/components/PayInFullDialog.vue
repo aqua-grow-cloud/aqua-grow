@@ -5,12 +5,12 @@
     done="Payments recorded"
     :write="write"
     :valid="sales.length > 0 && method !== null && (ownDate || date !== '')"
-    :body="() => ({ harvestIds: sales.map((sale) => sale.id), method, date: ownDate ? null : date })"
-    :request="payInFull"
+    :body="() => ({ ...shown, method, date: ownDate ? null : date })"
+    :request="send"
     @close="$emit('close')"
     @saved="$emit('saved')"
   >
-    <p class="mb-4">{{ chosen }}</p>
+    <p class="mb-4">{{ summary }}</p>
     <v-select v-model="method" :items="METHOD_OPTIONS" label="Method" variant="outlined" density="compact" />
     <v-radio-group v-model="ownDate" aria-label="Date of the payments" density="compact" hide-details class="mb-3">
       <v-radio label="One date for all" :value="false" />
@@ -31,15 +31,17 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 
+import { isUnknownOutcome } from '@/api/client'
 import { rupees, sumRupees, today } from '@/api/format'
 import { PAYMENT_METHODS, type PayInFullRequest, type PaymentMethod, type Sale } from '@/api/types'
 import WriteDialog from '@/components/WriteDialog.vue'
 import { useIdempotentWrite } from '@/composables/useIdempotentWrite'
 import { PAY_IN_FULL, payInFull } from '../api/salesApi'
 
-/** The ticked harvests, all with money owed */
+/** The ticked harvests, all with money owed, as the list has them now */
 const props = defineProps<{ sales: Sale[] }>()
-defineEmits<{ close: []; saved: [] }>()
+/** Refused: what is owed may no longer be what the list says */
+const emit = defineEmits<{ close: []; saved: []; refused: [] }>()
 
 const METHOD_OPTIONS = Object.entries(PAYMENT_METHODS).map(([value, title]) => ({ value, title }))
 
@@ -50,11 +52,31 @@ const method = ref<PaymentMethod | null>(unanswered?.method ?? null)
 const ownDate = ref(unanswered !== null && unanswered.date === null)
 const date = ref(unanswered?.date ?? today())
 
-/** How many harvests, and their sum where it is known: an unanswered group may not be the one ticked now. */
-const chosen = computed(() => {
-  const ids = unanswered?.harvestIds ?? props.sales.map((sale) => sale.id)
-  const known = props.sales.length === ids.length && props.sales.every((sale) => ids.includes(sale.id))
-  const count = `${ids.length} ${ids.length === 1 ? 'harvest' : 'harvests'}`
-  return known ? `${count}, ${rupees(sumRupees(...props.sales.map((sale) => sale.due)))} in all` : count
+/** What the dialog speaks of: an unanswered group, which may not be the one ticked now, else the ticked harvests. */
+const shown = computed(() => {
+  if (write.frozen.value) {
+    const { harvestIds, expectedTotal } = write.frozenRequest() as PayInFullRequest
+    return { harvestIds, expectedTotal }
+  }
+  return {
+    harvestIds: props.sales.map((sale) => sale.id),
+    expectedTotal: sumRupees(...props.sales.map((sale) => sale.due)),
+  }
 })
+
+const summary = computed(() => {
+  const { harvestIds: { length }, expectedTotal } = shown.value
+  return `${length} ${length === 1 ? 'harvest' : 'harvests'}, ${rupees(expectedTotal)} in all`
+})
+
+async function send(key: string, body: string) {
+  try {
+    return await payInFull(key, body)
+  } catch (error) {
+    if (!isUnknownOutcome(error)) {
+      emit('refused')
+    }
+    throw error
+  }
+}
 </script>

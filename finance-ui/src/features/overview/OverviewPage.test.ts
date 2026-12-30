@@ -6,6 +6,7 @@ import { expense, pageOf } from '@/test/expenses'
 import { fakeFinance, type Handler, NO_ANSWER, refusal } from '@/test/fakeFinance'
 import { choose, click, find, last, mountPage, routerAt, shows, typeInto } from '@/test/mountPage'
 import { sale, salePayment } from '@/test/sales'
+import { useNotifyStore } from '@/stores/useNotifyStore'
 import OverviewPage from './OverviewPage.vue'
 
 // The canvas cannot draw here: the test reads what each chart is given
@@ -286,7 +287,7 @@ describe('OverviewPage', () => {
     expect(document.body.textContent).toContain('Nothing is waiting')
   })
 
-  it('offers no reversal for a payment that is no longer listed', async () => {
+  it('offers no reversal for a payment that is no longer listed, and says so', async () => {
     let listed = [LOST]
     await open(nothing, undefined, { owing: () => owing(0, ...listed)() })
     listed = []
@@ -295,5 +296,51 @@ describe('OverviewPage', () => {
 
     expect(find('.v-dialog')).toBeNull()
     expect(find('[data-test="lost-p9"]')).toBeNull()
+    expect(useNotifyStore().message).toBe('This payment is no longer waiting')
+  })
+
+  it('shows that the row works while it looks again, and takes no second click', async () => {
+    let answer: () => void = () => {}
+    let held = false
+    await open(nothing, undefined, {
+      owing: async () => {
+        if (held) {
+          await new Promise<void>((resolve) => { answer = resolve })
+        }
+        return owing(0, LOST)()
+      },
+    })
+    held = true
+    const row = () => find('[data-test="lost-p9"]')!
+    expect(row().querySelector('.v-progress-circular')).toBeNull()
+    const asked = finance.to('GET', '/api/sales/to-do').length
+
+    await click('[data-test="lost-p9"]')
+    await click('[data-test="lost-p9"]')
+
+    expect(row().classList).toContain('v-list-item--disabled')
+    expect(row().querySelector('.v-progress-circular')).not.toBeNull()
+    expect(finance.to('GET', '/api/sales/to-do')).toHaveLength(asked + 1)
+
+    answer()
+    await flushPromises()
+    expect(find('.v-dialog')).not.toBeNull()
+    expect(row().classList).not.toContain('v-list-item--disabled')
+    expect(useNotifyStore().message).toBeNull()
+  })
+
+  it.each([
+    ['a payment', LOST, 'A payment of ₹500 has lost its harvest'],
+    ['money given back', salePayment('p9', { harvestId: 'gone', amount: -500 }), '₹500 given back has lost its harvest'],
+  ])('tells %s without its harvest in two lines that wrap', async (_, payment, title) => {
+    await open(nothing, undefined, { owing: owing(0, payment) })
+
+    const [first, second] = ['.v-list-item-title', '.v-list-item-subtitle']
+      .map((line) => find(`[data-test="lost-p9"] ${line}`)!)
+    expect(first!.textContent!.trim()).toBe(title)
+    expect(second!.textContent!.trim()).toBe('14 Dec 2026, Cash')
+    for (const line of [first!, second!]) {
+      expect(line.classList).toContain('text-wrap')
+    }
   })
 })

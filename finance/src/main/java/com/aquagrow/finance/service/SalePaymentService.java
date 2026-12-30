@@ -19,6 +19,7 @@ import java.time.Clock;
 import java.time.LocalDate;
 import java.util.Comparator;
 import java.util.List;
+import java.util.stream.IntStream;
 
 /**
  * What buyers paid for harvests. Writes for one harvest happen one at a time, so what is owed cannot be paid twice.
@@ -61,10 +62,12 @@ public class SalePaymentService {
     /**
      * Records for each harvest one payment of all that is owed for it: all of them, or none.
      *
-     * @param date of every payment, or null for each harvest's own
+     * @param date          of every payment, or null for each harvest's own
+     * @param expectedTotal what the caller saw as owed; another sum records nothing
      * @return the payments in the order of the harvests' ids, not as given
      */
-    public List<SalePayment> payInFull(List<HarvestSale> sales, PaymentMethod method, LocalDate date) {
+    public List<SalePayment> payInFull(List<HarvestSale> sales, PaymentMethod method, LocalDate date,
+                                       BigDecimal expectedTotal) {
         if (sales.isEmpty() || sales.size() > MAX_AT_ONCE) {
             throw new BusinessException("Choose 1 to " + MAX_AT_ONCE + " harvests");
         }
@@ -80,15 +83,20 @@ public class SalePaymentService {
             }
             expenses.requirePayable(date == null ? sale.date() : date, method);
         }
+        BigDecimal expected = Money.positive(expectedTotal);
         // Always in the same order, so that two groups with harvests in common cannot wait for each other
         List<HarvestSale> ordered = sales.stream().sorted(Comparator.comparing(HarvestSale::id)).toList();
         ordered.forEach(sale -> hold(sale.id()));
-        return ordered.stream().map(sale -> {
-            BigDecimal owed = owed(sale);
-            if (owed.signum() <= 0) {
-                throw new BusinessException("One of these harvests was just paid. Refresh and try again.");
-            }
-            return save(sale.id(), date == null ? sale.date() : date, method, owed);
+        List<BigDecimal> owed = ordered.stream().map(this::owed).toList();
+        if (owed.stream().anyMatch(amount -> amount.signum() <= 0)) {
+            throw new BusinessException("One of these harvests was just paid. Refresh and try again.");
+        }
+        if (owed.stream().reduce(Money.ZERO, BigDecimal::add).compareTo(expected) != 0) {
+            throw new BusinessException("What is owed has changed. Refresh and try again.");
+        }
+        return IntStream.range(0, ordered.size()).mapToObj(i -> {
+            HarvestSale sale = ordered.get(i);
+            return save(sale.id(), date == null ? sale.date() : date, method, owed.get(i));
         }).toList();
     }
 

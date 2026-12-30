@@ -53,10 +53,17 @@ const givingBack = (unanswered?.amount ?? props.sale.due) < 0
 const facts = computed(() => {
   const { date: sold, due } = props.sale
   const who = sold ? `${props.buyer}, ${formatDay(sold)}` : props.buyer
+  // An unanswered write shows what was sent: what is owed by now says nothing about it
+  if (write.frozen.value) {
+    return who
+  }
   return `${who}: ${due < 0 ? `${rupees(-due)} overpaid` : `${rupees(due)} owed`}`
 })
 
 const error = computed(() => {
+  if (write.frozen.value) {
+    return null
+  }
   const { due } = props.sale
   const wrong = amountError(amount.value, givingBack)
   const typed = parseRupees(amount.value)

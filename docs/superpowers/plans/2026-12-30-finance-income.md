@@ -206,7 +206,8 @@ export function moneyByBatch(sales: Sale[], expenses: Expense[], batches: Batch[
 ```java
 // SalePaymentService, @Transactional. Callers read the harvests from FarmSales before calling it.
 SalePayment pay(HarvestSale sale, NewPayment payment)          // ExpenseService.NewPayment
-List<SalePayment> payInFull(List<HarvestSale> sales, PaymentMethod method, LocalDate date) // null: each harvest's own
+List<SalePayment> payInFull(List<HarvestSale> sales, PaymentMethod method, LocalDate date, // null: each harvest's own
+                            BigDecimal expectedTotal)                          // the sum confirmed
 SalePayment reverse(String paymentId, String reason)
 
 // SalePaymentRepository
@@ -252,7 +253,7 @@ String holdHarvest(String name)                                // as ExpenseRepo
 - `SaleSummary(BigDecimal sold, BigDecimal received, BigDecimal owed)`: sold by harvest date and received by payment date within the period, owed for every date.
 - `SaleTodo(int open, BigDecimal owed, List<SalePaymentResponse> withoutHarvest)`
 - `SalePaymentResponse`: the fields of `PaymentResponse` and `harvestId`. `SaleDetail(SaleResponse sale, List<SalePaymentResponse> payments)`
-- `PayInFullRequest(List<String> harvestIds, PaymentMethod method, LocalDate date)`, date null for each harvest's own.
+- `PayInFullRequest(List<String> harvestIds, PaymentMethod method, LocalDate date, BigDecimal expectedTotal)`, date null for each harvest's own. `expectedTotal` is required, above zero, at most two decimals; when what is owed now adds up to something else: 400 "What is owed has changed. Refresh and try again.", nothing saved.
 
 | Endpoint | Answers |
 |---|---|

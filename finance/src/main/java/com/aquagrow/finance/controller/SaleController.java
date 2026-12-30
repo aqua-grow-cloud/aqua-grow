@@ -93,6 +93,8 @@ public class SaleController {
                                 @Valid @RequestBody PayInFullRequest request) {
         List<HarvestSale> sales = farmSales.require(request.harvestIds());
         return idempotency.execute(idempotencyKey, IdempotentRequest.of("sales.payInFull", request), PaidInFull.class,
-                () -> new PaidInFull(paymentService.payInFull(sales, request.method(), request.date()).size()));
+                () -> new PaidInFull(paymentService
+                        .payInFull(sales, request.method(), request.date(), request.expectedTotal())
+                        .size()));
     }
 }

@@ -80,8 +80,15 @@ class SalePaymentServiceTest {
                 .isInstanceOf(BusinessException.class).hasMessage(message);
     }
 
+    /** With a confirmed sum of all the harvests' values, which is what they are owed when none is paid. */
+    private List<SalePayment> inFull(List<HarvestSale> sales, PaymentMethod method, LocalDate date) {
+        return service.payInFull(sales, method, date,
+                sales.stream().map(HarvestSale::amount).reduce(BigDecimal.ONE, BigDecimal::add)
+                        .subtract(BigDecimal.ONE));
+    }
+
     private void refusedInFull(List<HarvestSale> sales, LocalDate date, String message) {
-        assertThatThrownBy(() -> service.payInFull(sales, PaymentMethod.CASH, date))
+        assertThatThrownBy(() -> inFull(sales, PaymentMethod.CASH, date))
                 .isInstanceOf(BusinessException.class).hasMessage(message);
     }
 
@@ -180,7 +187,7 @@ class SalePaymentServiceTest {
         service.pay(harvest("h1", "100.00"), bank("40"));
 
         List<SalePayment> paid = service.payInFull(List.of(harvest("h2", "200.00"), harvest("h1", "100.00")),
-                PaymentMethod.UPI, DEC_2);
+                PaymentMethod.UPI, DEC_2, new BigDecimal("260"));
 
         assertThat(paid).extracting(SalePayment::getHarvestId, SalePayment::getAmount, SalePayment::getDate,
                         SalePayment::getMethod)
@@ -190,8 +197,32 @@ class SalePaymentServiceTest {
     }
 
     @Test
+    void payInFullRecordsOnlyTheSumThatWasConfirmed() {
+        List<HarvestSale> sales = List.of(harvest("h1", "300.00"), harvest("h2", "200.00"));
+        String changed = "What is owed has changed. Refresh and try again.";
+        BigDecimal confirmed = new BigDecimal("500.00");
+
+        // A value corrected upwards in between
+        assertThatThrownBy(() -> service.payInFull(List.of(sales.getFirst(), harvest("h2", "250.00")),
+                PaymentMethod.CASH, TODAY, confirmed))
+                .isInstanceOf(BusinessException.class).hasMessage(changed);
+        assertThat(payments.findAll()).isEmpty();
+        // A part paid in between
+        service.pay(sales.getFirst(), bank("100"));
+        assertThatThrownBy(() -> service.payInFull(sales, PaymentMethod.CASH, TODAY, confirmed))
+                .isInstanceOf(BusinessException.class).hasMessage(changed);
+        assertThat(payments.findAll()).hasSize(1);
+        // Nothing left of one harvest is said first
+        assertThatThrownBy(() -> service.payInFull(List.of(harvest("h1", "100.00"), sales.getLast()),
+                PaymentMethod.CASH, TODAY, confirmed)).hasMessage(JUST_PAID);
+
+        // Compared by value: 400 is 400.00
+        assertThat(service.payInFull(sales, PaymentMethod.CASH, TODAY, new BigDecimal("400"))).hasSize(2);
+    }
+
+    @Test
     void payInFullUsesEachHarvestsOwnDate() {
-        List<SalePayment> paid = service.payInFull(List.of(sale("h1", "2026-12-01", "Buyer A", "100.00"),
+        List<SalePayment> paid = inFull(List.of(sale("h1", "2026-12-01", "Buyer A", "100.00"),
                 sale("h2", "2026-12-02", "Buyer B", "200.00")), PaymentMethod.CASH, null);
 
         assertThat(paid).extracting(SalePayment::getHarvestId, SalePayment::getDate)
@@ -201,7 +232,7 @@ class SalePaymentServiceTest {
                 "A harvest has no date. Choose one date for all.");
         refusedInFull(List.of(sale("h5", "2026-12-28", null, "1.00")), null, "The date cannot be after today");
         refusedInFull(List.of(harvest("h6", "1.00")), TODAY.plusDays(1), "The date cannot be after today");
-        assertThatThrownBy(() -> service.payInFull(List.of(harvest("h6", "1.00")), null, TODAY))
+        assertThatThrownBy(() -> inFull(List.of(harvest("h6", "1.00")), null, TODAY))
                 .hasMessage("A payment method is needed");
         assertThat(payments.findAll()).hasSize(2);
     }
@@ -214,7 +245,7 @@ class SalePaymentServiceTest {
         refusedInFull(List.of(), TODAY, "Choose 1 to 100 harvests");
         refusedInFull(List.of(harvest("h1", "1.00"), harvest("h1", "1.00")), TODAY, "A harvest is chosen twice");
         assertThat(payments.findAll()).isEmpty();
-        assertThat(service.payInFull(many.subList(0, 100), PaymentMethod.CASH, TODAY)).hasSize(100);
+        assertThat(inFull(many.subList(0, 100), PaymentMethod.CASH, TODAY)).hasSize(100);
     }
 
     @RepeatedTest(5)
@@ -222,8 +253,8 @@ class SalePaymentServiceTest {
         HarvestSale a = harvest("a", "100.00");
         HarvestSale b = harvest("b", "200.00");
 
-        var results = race(() -> service.payInFull(List.of(a, b), PaymentMethod.CASH, TODAY),
-                () -> service.payInFull(List.of(b, a), PaymentMethod.BANK, TODAY));
+        var results = race(() -> inFull(List.of(a, b), PaymentMethod.CASH, TODAY),
+                () -> inFull(List.of(b, a), PaymentMethod.BANK, TODAY));
 
         oneSucceeds(results, JUST_PAID);
         assertThat(payments.findAll()).hasSize(2);

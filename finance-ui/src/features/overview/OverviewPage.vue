@@ -34,10 +34,18 @@
           v-for="payment in lost"
           :key="payment.id"
           :data-test="`lost-${payment.id}`"
-          :title="`A payment of ${rupees(payment.amount)} has lost its harvest`"
-          append-icon="mdi-chevron-right"
+          :disabled="checking === payment.id"
           @click="offerReversal(payment.id)"
-        />
+        >
+          <v-list-item-title class="text-wrap">{{ lostTitle(payment) }}</v-list-item-title>
+          <v-list-item-subtitle class="text-wrap">
+            {{ formatDay(payment.date) }}, {{ PAYMENT_METHODS[payment.method] }}
+          </v-list-item-subtitle>
+          <template #append>
+            <v-progress-circular v-if="checking === payment.id" indeterminate size="20" width="2" />
+            <v-icon v-else icon="mdi-chevron-right" />
+          </template>
+        </v-list-item>
       </v-list>
       <v-card-text v-else-if="!isLoading && !loadError && !owing.error.value" class="text-grey-darken-1">
         Nothing is waiting
@@ -62,8 +70,9 @@ import { computed, defineAsyncComponent, ref } from 'vue'
 
 import { errorMessage } from '@/api/client'
 import { formatDay, formatMonth, lastDayOf, rupees, today } from '@/api/format'
-import type { SalePayment, Todo } from '@/api/types'
+import { PAYMENT_METHODS, type SalePayment, type Todo } from '@/api/types'
 import PageHeader from '@/components/PageHeader.vue'
+import { useNotifyStore } from '@/stores/useNotifyStore'
 import { billForm } from '../companies/billForm'
 import { type ExpenseQuery, useExpenses, useSummary } from '../expenses/api/expensesApi'
 import SummaryCards from '../expenses/components/SummaryCards.vue'
@@ -141,10 +150,30 @@ const lost = computed(() => (owing.error.value ? [] : owing.data.value?.withoutH
 const reversing = ref<SalePayment | null>(null)
 const refreshSales = useRefreshSales()
 
+const notifyStore = useNotifyStore()
+/** The payment being looked up again */
+const checking = ref<string | null>(null)
+
+/** Money given back is a negative payment. */
+const lostTitle = ({ amount }: SalePayment) => (amount < 0
+  ? `${rupees(-amount)} given back has lost its harvest`
+  : `A payment of ${rupees(amount)} has lost its harvest`)
+
 /** The list can be a moment old, so it is asked again before a reversal is offered. */
 async function offerReversal(id: string) {
+  if (checking.value !== null) {
+    return
+  }
+  checking.value = id
   const fresh = await owing.refetch()
-  reversing.value = fresh.isError ? null : fresh.data?.withoutHarvest.find((payment) => payment.id === id) ?? null
+  checking.value = null
+  if (fresh.isError) {
+    return
+  }
+  reversing.value = fresh.data?.withoutHarvest.find((payment) => payment.id === id) ?? null
+  if (reversing.value === null) {
+    notifyStore.notify('This payment is no longer waiting')
+  }
 }
 
 async function reversed() {
