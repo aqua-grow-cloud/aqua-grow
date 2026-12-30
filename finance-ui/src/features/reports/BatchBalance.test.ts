@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 
 import { expense } from '@/test/expenses'
 import { fakeFinance, type Handler, NO_ANSWER, refusal } from '@/test/fakeFinance'
-import { click, find, mountPage } from '@/test/mountPage'
+import { click, find, mountPage, shows } from '@/test/mountPage'
 import { sale } from '@/test/sales'
 import BatchBalance from './components/BatchBalance.vue'
 
@@ -52,8 +52,8 @@ describe('BatchBalance', () => {
     ['batches', SALES, EXPENSES, () => NO_ANSWER, 'Batches could not be loaded'],
   ])('shows an error instead of the table when %s cannot be read', async (_, sales, expenses, batches, message) => {
     await open(sales, expenses, batches)
+    await shows(message)
 
-    expect(document.body.textContent).toContain(message)
     expect(document.body.querySelector('table')).toBeNull()
     expect(document.body.textContent).not.toContain('₹')
   })
@@ -61,6 +61,7 @@ describe('BatchBalance', () => {
   it('tries again', async () => {
     let down = true
     await open(() => (down ? NO_ANSWER : SALES({} as never)))
+    await shows('Try again')
 
     down = false
     await click('[data-test="retry-money"]')

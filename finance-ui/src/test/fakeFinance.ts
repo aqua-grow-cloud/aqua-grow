@@ -11,6 +11,8 @@ export interface SentRequest {
   body: string | undefined
   /** The file of a form upload. */
   file: File | undefined
+  /** How long the browser waits for the answer, in milliseconds */
+  timeout: number | undefined
 }
 
 /** What a route answers: a body, a refusal with the service's error shape, or no answer at all. */
@@ -35,6 +37,7 @@ export function fakeFinance(routes: Record<string, Handler>) {
       headers: { ...config.headers.toJSON() },
       body: typeof config.data === 'string' ? config.data : undefined,
       file: file instanceof File ? file : undefined,
+      timeout: config.timeout,
     }
     sent.push(request)
     const handler = routes[`${request.method} ${request.url}`]

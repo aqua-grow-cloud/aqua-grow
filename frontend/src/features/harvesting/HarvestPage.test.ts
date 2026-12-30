@@ -1,12 +1,13 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { nextTick } from 'vue';
+import { nextTick, shallowRef } from 'vue';
 import { shallowMount } from '@vue/test-utils';
 import { createPinia, setActivePinia } from 'pinia';
 import HarvestPage from './HarvestPage.vue';
 import HarvestEditDialog from './components/HarvestEditDialog.vue';
 import { useAquaStore } from '../../stores/useAquaStore';
 
-const mockLogs: { value: Record<string, unknown>[] } = { value: [] };
+// A ref, as the real one: empty-handed until the harvests arrive
+const mockLogs = shallowRef<Record<string, unknown>[] | undefined>([]);
 
 const address = vi.hoisted(() => ({ query: {} as Record<string, string> }));
 const replace = vi.hoisted(() => vi.fn());
@@ -66,12 +67,14 @@ describe('HarvestPage history', () => {
     });
 });
 
-function mountPage(query: Record<string, string> = {}) {
+const HARVESTS = [
+    { id: 'harvest-1', date: '2026-01-01', count: 100, buyer: 'First' },
+    { id: 'harvest-2', date: '2026-01-02', count: 100, buyer: 'Second' },
+];
+
+function mountPage(query: Record<string, string> = {}, { arrived = true } = {}) {
     address.query = query;
-    mockLogs.value = [
-        { id: 'harvest-1', date: '2026-01-01', count: 100, buyer: 'First' },
-        { id: 'harvest-2', date: '2026-01-02', count: 100, buyer: 'Second' },
-    ];
+    mockLogs.value = arrived ? HARVESTS : undefined;
     setActivePinia(createPinia());
     useAquaStore().setUserRole('Manager');
     return shallowMount(HarvestPage, {
@@ -95,6 +98,18 @@ describe('HarvestPage edit address', () => {
     it('opens the form of the harvest in the address', () => {
         const dialog = mountPage({ edit: 'harvest-2' }).findComponent(HarvestEditDialog);
 
+        expect(dialog.props('open')).toBe(true);
+        expect(dialog.props('log')).toMatchObject({ id: 'harvest-2' });
+    });
+
+    it('opens the form once the harvests arrive after the page', async () => {
+        const wrapper = mountPage({ edit: 'harvest-2' }, { arrived: false });
+        expect(wrapper.findComponent(HarvestEditDialog).exists()).toBe(false);
+
+        mockLogs.value = HARVESTS;
+        await nextTick();
+
+        const dialog = wrapper.findComponent(HarvestEditDialog);
         expect(dialog.props('open')).toBe(true);
         expect(dialog.props('log')).toMatchObject({ id: 'harvest-2' });
     });

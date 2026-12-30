@@ -63,6 +63,12 @@ const props = defineProps<{ sales: Sale[]; expenses: Expense[]; batches: Batch[]
 const tooltip: TooltipComponentOption = { trigger: 'axis', valueFormatter: (value) => rupees(Number(value)) }
 const rounded: [number, number, number, number] = [3, 3, 0, 0]
 
+/** An amount on an axis, short: '₹400', '-₹200k' */
+function axisRupees(value: number): string {
+  const size = Math.abs(value)
+  return `${value < 0 ? '-' : ''}₹${size >= 1000 ? `${Number((size / 1000).toFixed(2))}k` : size}`
+}
+
 // --- By month ---
 
 const count = ref(12)
@@ -89,10 +95,7 @@ const monthlyOption = computed<Option>(() => ({
   legend: { top: 0 },
   grid: { left: 60, right: 20, top: 36, bottom: 40 },
   xAxis: { type: 'category', data: rows.value.map((row) => monthLabel(row.month)), axisLabel: { fontSize: 11 } },
-  yAxis: {
-    type: 'value',
-    axisLabel: { formatter: (value: number) => '₹' + (value >= 1000 ? (value / 1000).toFixed(0) + 'k' : value) },
-  },
+  yAxis: { type: 'value', axisLabel: { formatter: axisRupees } },
   series: [
     {
       name: 'Sold',
@@ -137,7 +140,7 @@ const batchOption = computed<Option>(() => ({
     data: finished.value.map((row) => row.name),
     axisLabel: { rotate: 20, fontSize: 11 },
   },
-  yAxis: { type: 'value', axisLabel: { formatter: (value: number) => '₹' + (value / 1000).toFixed(0) + 'k' } },
+  yAxis: { type: 'value', axisLabel: { formatter: axisRupees } },
   series: [
     { name: 'Sold', type: 'bar', data: finished.value.map((row) => row.sold), itemStyle: { color: '#22c55e' } },
     { name: 'Spent', type: 'bar', data: finished.value.map((row) => row.spent), itemStyle: { color: '#ef4444' } },

@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import type { Sale } from '@/api/types'
 import { type Answer, fakeFinance, type Handler, refusal } from '@/test/fakeFinance'
-import { choose, click, find, last, mountPage, newQueryClient, routerAt, typeIn } from '@/test/mountPage'
+import { choose, click, find, last, mountPage, newQueryClient, routerAt, typeIn, shows } from '@/test/mountPage'
 import { sale, salesPage } from '@/test/sales'
 import IncomePage from './IncomePage.vue'
 
@@ -118,8 +118,8 @@ describe('when the farm cannot be read', () => {
   it("shows the service's words and no total, and tries again when asked", async () => {
     let answer: Answer = refusal(UNREAD, 503)
     await open([], { 'GET /api/sales': () => answer })
+    await shows(UNREAD)
 
-    expect(text()).toContain(UNREAD)
     expect(text()).not.toContain('₹0')
     expect(text()).not.toContain('No sales match')
     expect(find('[data-test="sold"]')).toBeNull()

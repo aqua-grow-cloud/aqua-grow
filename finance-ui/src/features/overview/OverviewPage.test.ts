@@ -4,12 +4,17 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { expense, pageOf } from '@/test/expenses'
 import { fakeFinance, type Handler, NO_ANSWER, refusal } from '@/test/fakeFinance'
-import { choose, click, find, last, mountPage, routerAt } from '@/test/mountPage'
+import { choose, click, find, last, mountPage, routerAt, shows } from '@/test/mountPage'
 import { sale } from '@/test/sales'
 import OverviewPage from './OverviewPage.vue'
 
 // The canvas cannot draw here: the test reads what each chart is given
 vi.mock('vue-echarts', () => ({ default: { name: 'VChart', props: ['option'], template: '<div />' } }))
+// Nor is the library loaded: it takes seconds on a busy machine
+vi.mock('echarts/core', () => ({ use: () => {} }))
+vi.mock('echarts/charts', () => ({ BarChart: {}, LineChart: {} }))
+vi.mock('echarts/components', () => ({ GridComponent: {}, LegendComponent: {}, TooltipComponent: {} }))
+vi.mock('echarts/renderers', () => ({ CanvasRenderer: {} }))
 
 let wrapper: VueWrapper
 let finance: ReturnType<typeof fakeFinance>
@@ -36,7 +41,11 @@ async function chartsLoaded() {
 }
 
 interface Series { name: string; data: number[] }
-interface Option { xAxis: { data: string[] }; series: Series[] }
+interface Option {
+  xAxis: { data: string[] }
+  yAxis: { axisLabel: { formatter: (value: number) => string } }
+  series: Series[]
+}
 
 /** What the monthly chart and the batch chart were given. */
 const charts = () => wrapper.findAllComponents({ name: 'VChart' }).map((chart) => chart.props('option') as Option)
@@ -151,6 +160,15 @@ describe('OverviewPage', () => {
     expect(find('[role="img"][aria-label="Sold, spent and profit of each finished batch"]')).not.toBeNull()
   })
 
+  it('labels both amount axes alike, in thousands from a thousand up, on either side of zero', async () => {
+    await open(nothing, undefined, MONEY)
+
+    const [monthly, batch] = charts().map((chart) => chart.yAxis.axisLabel.formatter)
+    expect([-200000, 200000, 0, 400, -400, 1500].map(monthly!))
+      .toEqual(['-₹200k', '₹200k', '₹0', '₹400', '-₹400', '₹1.5k'])
+    expect(batch).toBe(monthly)
+  })
+
   it('says so when no finished batch has money yet', async () => {
     await open(nothing)
 
@@ -165,7 +183,7 @@ describe('OverviewPage', () => {
       sales: (request) => (down ? refusal('The farm did not answer. Try again.', 503) : MONEY.sales!(request)),
     })
 
-    expect(document.body.textContent).toContain('The farm did not answer. Try again.')
+    await shows('The farm did not answer. Try again.')
     expect(soldCard()).toContain('-')
     expect(soldCard()).not.toContain('₹')
     expect(charts()).toHaveLength(0)
