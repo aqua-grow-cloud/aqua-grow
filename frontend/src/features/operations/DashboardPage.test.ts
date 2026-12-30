@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { answers, entry, mountMoney, signInAs, summary, switchFinanceOn } from '@/test/financeOn'
+import { answers, mountMoney, signInAs, switchFinanceOn } from '@/test/financeOn'
 import DashboardPage from './DashboardPage.vue'
 
 const http = vi.hoisted(() => vi.fn())
@@ -30,39 +30,18 @@ describe('Dashboard money widgets', () => {
     expect(text).toContain('+₹3,00,000')
   })
 
-  it('read finance\'s expenses once it is on', async () => {
+  it.each(['Manager', 'Operator'])('are gone once finance is on, and a %s\'s dashboard asks for no expenses', async (role) => {
     switchFinanceOn()
-    http.mockImplementation(answers({ ...farm, '/entries': [entry({ date: `${month}-01`, amount: 100000 })], '/summary': summary }))
-    const text = (await open()).text()
-    expect(text).toContain('Net: +₹4,00,000')
-    expect(text).toContain('300.0%'.replace('300', '400'))
-  })
-
-  it('show no number when finance fails', async () => {
-    switchFinanceOn()
-    http.mockImplementation(answers({ ...farm, '/entries': new Error('down'), '/summary': new Error('down') }))
-    const text = (await open()).text()
-    expect(text).toContain(MONTHLY)
-    expect(text).toContain(PROFIT)
-    expect(text.match(/Expenses are unavailable\.\s*Try again\./g)).toHaveLength(2)
-    expect(text).not.toContain('₹')
-  })
-
-  it('show no number while finance has not answered yet', async () => {
-    switchFinanceOn()
-    const rest = answers(farm)
-    http.mockImplementation((request) => request.url.includes('/api/expenses') ? new Promise(() => {}) : rest(request))
-    expect((await open()).text()).not.toContain('₹')
-  })
-
-  it('are hidden from someone who is not a manager, and finance is not asked', async () => {
-    switchFinanceOn()
-    signInAs('Operator')
+    signInAs(role)
     http.mockImplementation(answers(farm))
-    const text = (await open()).text()
-    expect(text).toContain('Active Ponds')
-    expect(text).not.toContain(MONTHLY)
-    expect(text).not.toContain(PROFIT)
+    const page = await open()
+    for (const title of [MONTHLY, PROFIT, '₹']) expect(page.text()).not.toContain(title)
     expect(http.mock.calls.filter(([request]) => /expens|expenditures/.test(request.url))).toEqual([])
+    for (const kept of ['Active Ponds', 'Biomass Est.', 'Feed Today', 'Avg FCR (Active)', 'Avg FCR (Harvested)', 'Batches Timeline', 'Batch one']) {
+      expect(page.text()).toContain(kept)
+    }
+    for (const widget of Object.keys(others)) {
+      expect(page.html()).toContain(`<${widget.replace(/\B(?=[A-Z])/g, '-').toLowerCase()}-stub`)
+    }
   })
 })

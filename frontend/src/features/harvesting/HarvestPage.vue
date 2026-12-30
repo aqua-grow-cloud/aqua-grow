@@ -309,6 +309,7 @@ import HarvestEditDialog from './components/HarvestEditDialog.vue';
 import {useBatches} from '../batches/composables/useBatches';
 import {useHarvestLogs} from './composables/useHarvestLogs';
 import {usePonds} from '../ponds/composables/usePonds';
+import {isFinanceOn} from '../finance/api/financeClient';
 import {fishTypeService} from '../settings/api/fishTypeService';
 import type {Batch, HarvestLog} from '@/api/generated/model';
 
@@ -581,7 +582,13 @@ async function save() {
       await recordHarvest(payload);
       if (isFinal.value) {
           alert('Final Harvest recorded and batch closed.');
-          router.push('/finance');
+          if (isFinanceOn()) {
+              // The money page is in another app now: stay with the harvests
+              form.value = { ...defaultForm };
+              isFinal.value = false;
+          } else {
+              router.push('/finance');
+          }
       } else {
           alert('Daily harvest record added.');
           form.value = { ...defaultForm, batchId: form.value.batchId, date: form.value.date, basicRate: form.value.basicRate };

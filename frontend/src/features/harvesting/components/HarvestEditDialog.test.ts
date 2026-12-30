@@ -47,8 +47,9 @@ const stubs = {
         template:
             '<select :data-testid="$attrs[\'data-testid\']" :value="modelValue" :disabled="disabled" ' +
             '@change="$emit(\'update:modelValue\', $event.target.value)">' +
-            '<option v-for="it in items" :key="it.id" :value="it.id">{{ it.label }}</option></select>',
-        props: ['modelValue', 'items', 'label', 'disabled'],
+            '<option v-for="it in items" :key="it.id" :value="it.id">{{ it.label }}</option></select>' +
+            '<button v-if="clearable !== undefined" data-testid="clear" @click="$emit(\'update:modelValue\', null)"></button>',
+        props: ['modelValue', 'items', 'label', 'disabled', 'clearable'],
         inheritAttrs: false,
     },
     VDialog: { template: '<div v-if="modelValue"><slot /></div>', props: ['modelValue'] },
@@ -180,6 +181,15 @@ describe('HarvestEditDialog', () => {
 
         expect(mockUpdate).toHaveBeenCalledWith('harvest-1',
             expect.objectContaining({ date: '2025-12-30', batchId: 'batch-2' }));
+    });
+
+    it('takes a harvest off its batch', async () => {
+        const wrapper = mountDialog(baseLog);
+
+        await wrapper.find('[data-testid="clear"]').trigger('click');
+        await wrapper.find('[data-testid="save-harvest-edit"]').trigger('click');
+
+        expect(mockUpdate.mock.calls[0]![1].batchId).toBeUndefined();
     });
 
     it('does not save without a date', async () => {

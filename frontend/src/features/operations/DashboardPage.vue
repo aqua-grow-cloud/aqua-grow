@@ -78,27 +78,8 @@
       </v-col>
     </v-row>
 
-    <!-- Row 4: Monthly Finance + Batch Profitability -->
-    <v-row v-if="maySeeMoney" class="mt-4">
-      <v-col cols="12" md="7">
-        <MonthlyFinanceWidget
-          :expenditures="expenditures"
-          :harvest-logs="harvestLogs || []"
-          :is-loading="financeOn && expendituresLoading"
-          :unavailable="unavailable"
-          @retry="retry"
-        />
-      </v-col>
-      <v-col cols="12" md="5">
-        <BatchProfitabilityWidget
-          :expenditures="expenditures"
-          :harvest-logs="harvestLogs || []"
-          :is-loading="expendituresLoading"
-          :unavailable="unavailable"
-          @retry="retry"
-        />
-      </v-col>
-    </v-row>
+    <!-- Row 4: Monthly Finance + Batch Profitability, in the finance app once that is on -->
+    <MoneyWidgets v-if="!financeOn" :harvest-logs="harvestLogs || []" />
 
     <!-- Running Batches Section -->
     <v-row class="mt-6">
@@ -216,15 +197,13 @@
 <script setup lang="ts">
 import {computed, ref} from 'vue';
 import {useQueries} from '@tanstack/vue-query';
-import {useAquaStore} from '@/stores/useAquaStore.ts';
 import PageHeader from '../../components/PageHeader.vue';
 import {usePonds} from '../ponds/composables/usePonds';
 import {useBatches} from '../batches/composables/useBatches';
 import {feedLogService} from './api/feedLogService';
 import {harvestLogService} from '../harvesting/api/harvestLogService';
 import {fishTypeService} from '../settings/api/fishTypeService';
-import {isFinanceOn, mayUseFinance} from '../finance/api/financeClient';
-import {useFarmExpenses} from '../finance/composables/useFarmExpenses';
+import {isFinanceOn} from '../finance/api/financeClient';
 import {getGetSampleLogsByBatchQueryOptions} from '@/api/generated/sample-log-controller/sample-log-controller.ts';
 import FishStockingPivot from './components/FishStockingPivot.vue';
 import SampleLogPivot from './components/SampleLogPivot.vue';
@@ -234,12 +213,9 @@ import FeedStockAlertsWidget from './components/FeedStockAlertsWidget.vue';
 import WarehouseEnrolmentCard from './components/WarehouseEnrolmentCard.vue';
 import SurvivalRateWidget from './components/SurvivalRateWidget.vue';
 import ABWGrowthWidget from './components/ABWGrowthWidget.vue';
-import BatchProfitabilityWidget from './components/BatchProfitabilityWidget.vue';
-import MonthlyFinanceWidget from './components/MonthlyFinanceWidget.vue';
+import MoneyWidgets from './components/MoneyWidgets.vue';
 import PondUtilisationWidget from './components/PondUtilisationWidget.vue';
 import type {Batch, FeedLog, Pond, SampleLog} from '@/api/generated/model';
-
-const store = useAquaStore();
 
 // Use composables
 const { ponds } = usePonds();
@@ -248,10 +224,7 @@ const { data: feedLogs } = feedLogService.useGetAll();
 const { data: harvestLogs } = harvestLogService.useGetAll();
 const { data: fishTypes } = fishTypeService.useGetAll();
 
-// Expenditures (all) for financial widgets
 const financeOn = isFinanceOn();
-const maySeeMoney = computed(() => !financeOn || (store.isManager && mayUseFinance()));
-const { expenses: expenditures, isLoading: expendituresLoading, unavailable, retry } = useFarmExpenses();
 
 const referenceDate = ref(new Date().toISOString().substr(0, 10));
 

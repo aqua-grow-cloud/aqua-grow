@@ -37,14 +37,20 @@ describe('App navigation', () => {
   })
 
   afterEach(() => vi.unstubAllEnvs())
-  const payroll = async () => (await mountApp()).findAll('a').find((item) => item.text() === 'Payroll')!.attributes('href')
+  const item = async (title: string) => (await mountApp()).findAll('a').find((link) => link.text() === title)
 
-  it('opens its own payroll while finance is off', async () => {
-    expect(await payroll()).toBe('/payroll')
+  it('has its own payroll and finances while finance is off', async () => {
+    expect((await item('Payroll'))!.attributes('href')).toBe('/payroll')
+    const finances = (await item('Finances'))!
+    expect(finances.attributes('href')).toBe('/finance')
+    expect(finances.attributes('target')).toBeUndefined()
   })
 
-  it('opens pay in the finance app once it is on', async () => {
+  it('has one link for money once finance is on, to its income in a new tab', async () => {
     switchFinanceOn()
-    expect(await payroll()).toBe(`${FINANCE_APP}/pay`)
+    expect(await item('Payroll')).toBeUndefined()
+    const finances = (await item('Finances'))!
+    expect(finances.attributes('href')).toBe(`${FINANCE_APP}/income`)
+    expect(finances.attributes('target')).toBe('_blank')
   })
 })
