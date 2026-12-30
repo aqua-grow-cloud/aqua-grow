@@ -74,6 +74,7 @@ Sold 9,00,000        Paid 6,00,000        Owed 3,00,000
 ### Finance: Reports
 
 - **Balance per batch** comes over: spent, sold and net for each batch, with one row for what has no batch.
+  A finished batch also shows its return (ROI): net as a share of what was spent, as in the farm dashboard.
 - The farm app's expenditure pivot has its replacement here already.
 
 ### Farm app

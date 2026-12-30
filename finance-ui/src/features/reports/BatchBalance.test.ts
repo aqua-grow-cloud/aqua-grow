@@ -32,11 +32,32 @@ describe('BatchBalance', () => {
   it('shows what each batch cost and sold for, with totals', async () => {
     await open()
 
-    expect(cells('[data-test="balance-b1"]')).toEqual(['818a', '₹59,500', '₹3,00,000', '₹2,40,500'])
-    expect(cells('[data-test="balance-none"]')).toEqual(['No batch', '₹0', '₹0.50', '₹0.50'])
-    expect(cells('[data-test="balance-total"]')).toEqual(['Total', '₹59,500', '₹3,00,000.50', '₹2,40,500.50'])
+    expect(cells('[data-test="balance-b1"]')).toEqual(['818a', '₹59,500', '₹3,00,000', '₹2,40,500', '-'])
+    expect(cells('[data-test="balance-none"]')).toEqual(['No batch', '₹0', '₹0.50', '₹0.50', '-'])
+    expect(cells('[data-test="balance-total"]')).toEqual(['Total', '₹59,500', '₹3,00,000.50', '₹2,40,500.50', ''])
     expect(finance.to('GET', '/api/sales/entries')[0]!.params).toEqual({ from: undefined, to: undefined })
     expect(finance.to('GET', '/api/expenses/entries')[0]!.params).toEqual({})
+  })
+
+  it('shows the return of finished batches on what they cost', async () => {
+    await open(
+      () => ({ body: [sale('s1', { batchId: 'b1', amount: 150000 }), sale('s2', { batchId: 'b2', amount: 87500 }),
+        sale('s3', { batchId: 'b3', amount: 5000 }), sale('s4', { batchId: 'b5', amount: 99999.99 })] }),
+      () => ({ body: [expense('e1', { batchId: 'b1', amount: 100000 }), expense('e2', { batchId: 'b2', amount: 100000 }),
+        expense('e4', { batchId: 'b4', amount: 100000 }), expense('e5', { batchId: 'b5', amount: 100000 })] }),
+      () => ({ body: [
+        { id: 'b1', name: '818a', status: 'Completed' }, { id: 'b2', name: '819a', status: 'Completed' },
+        { id: 'b3', name: '820a', status: 'Completed' }, { id: 'b4', name: '821a', status: 'Active' },
+        { id: 'b5', name: '822a', status: 'Completed' },
+      ] }),
+    )
+
+    const roi = (batch: string) => cells(`[data-test="balance-${batch}"]`)[4]
+    expect(roi('b1')).toBe('+50.0%')
+    expect(roi('b2')).toBe('-12.5%')
+    expect(roi('b3')).toBe('-') // nothing spent, so there is nothing to compare with
+    expect(roi('b4')).toBe('-') // still running
+    expect(roi('b5')).toBe('0.0%')
   })
 
   it('says so when there is no money yet', async () => {
