@@ -188,7 +188,7 @@ export function moneyByBatch(sales: Sale[], expenses: Expense[], batches: Batch[
 
 - [ ] **Step 1:** `./gradlew build`, and `npm test -- --run && npm run build` in `finance-ui` and `frontend`. Expected: all pass.
 - [ ] **Step 2:** Run the combined `api` and both web apps against a local database with invented harvests. Look at Income, Overview and Reports on a wide and a narrow screen, and correct a harvest through the link.
-- [ ] **Step 3:** Open a draft pull request. After its release, compare with the farm app, for each company: income total, sold and spent per month for 12 months, and each batch's balance. Every figure is equal, or release 2 waits. Keep the figures out of the repository.
+- [ ] **Step 3:** Open a draft pull request. After its release, compare with the farm app, for each company: income total, sold and spent per month for 12 months, and each batch's balance. Every figure is equal to the sum of the harvests' `revenue`, each rounded to paise, or release 2 waits. The farm app adds before it rounds, and its monthly chart rounds each month to whole rupees, so it may differ by less than a rupee per month and by a few paise elsewhere. Keep the figures out of the repository.
 
 ---
 
