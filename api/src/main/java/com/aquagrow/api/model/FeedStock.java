@@ -1,5 +1,6 @@
 package com.aquagrow.api.model;
 
+import com.fasterxml.jackson.annotation.JsonCreator;
 import jakarta.persistence.*;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
@@ -47,6 +48,8 @@ public class FeedStock implements com.aquagrow.api.security.TenantOwned {
     @Column(name = "tenant_id", nullable = false)
     private String tenantId;
 
+    // Without @JsonCreator, Jackson builds a request body through the all-args constructor, which skips these defaults
+    @JsonCreator
     public FeedStock() {
         this.id = java.util.UUID.randomUUID().toString();
         this.lastUpdated = LocalDateTime.now();
