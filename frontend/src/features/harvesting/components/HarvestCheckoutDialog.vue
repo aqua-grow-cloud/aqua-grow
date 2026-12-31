@@ -44,6 +44,28 @@
             </template>
           </v-select>
 
+          <v-select
+            v-if="fishTypeId && candidateBatches.length > 1"
+            v-model="chosenBatchId"
+            :items="candidateBatches"
+            item-title="label"
+            item-value="id"
+            label="From which batch?"
+            hint="The available count covers all batches in this pond"
+            persistent-hint
+            variant="outlined"
+            density="compact"
+            class="mb-3"
+            data-testid="batch"
+          >
+            <template #item="{ item, props: itemProps }">
+              <v-list-item v-bind="itemProps" :subtitle="`Stocked ${item.raw.stockingDate}`" />
+            </template>
+          </v-select>
+          <v-alert v-if="batchesError" type="error" variant="tonal" density="compact" class="mb-3">
+            The batches could not be loaded. Reload the page and try again.
+          </v-alert>
+
           <v-row dense v-if="fishTypeId">
             <v-col cols="6">
               <v-text-field v-model.number="count" type="number" label="Count" variant="outlined" density="compact" />
@@ -74,6 +96,7 @@
         <div v-else-if="step === 3">
           <p class="text-subtitle-2 mb-2">Review before submitting</p>
           <div class="bg-grey-lighten-4 pa-4 rounded-lg mb-4" data-testid="harvest-preview">
+            <div v-if="batchLabel" class="d-flex justify-space-between"><span>Batch</span><strong>{{ batchLabel }}</strong></div>
             <div class="d-flex justify-space-between"><span>Average weight</span><strong>{{ preview.avgWeightGrams.toFixed(1) }}g</strong></div>
             <div class="d-flex justify-space-between"><span>Rate applied</span><strong>₹{{ preview.finalRate.toFixed(2) }}/kg</strong></div>
             <template v-if="!isShrimp">
@@ -121,6 +144,7 @@
 
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
+import { useBatches } from '../../batches/composables/useBatches';
 import { usePonds } from '../../ponds/composables/usePonds';
 import { useHarvestCheckout, calculateHarvestPreview } from '../composables/useHarvestCheckout';
 import { fishTypeService } from '../../settings/api/fishTypeService';
@@ -148,6 +172,38 @@ watch(pondId, () => {
   fishTypeId.value = undefined;
 });
 
+// A pond can hold several active batches: the harvest belongs to the one its fish came from,
+// which is not always the pond's current (newest) batch.
+const { batches, error: batchesError } = useBatches();
+const chosenBatchId = ref<string | undefined>(undefined);
+
+const candidateBatches = computed(() => {
+  const inPond = (batches.value ?? [])
+    .filter((b) => b.status === 'Active')
+    .map((b) => ({
+      id: b.id,
+      label: b.name || b.stockingDate,
+      stockingDate: b.stockingDate,
+      activeTypes: (b.fishSeeds ?? [])
+        .filter((s) => s.pondId === pondId.value && s.status === 'Active')
+        .map((s) => s.fishTypeId),
+    }))
+    .filter((b) => b.activeTypes.length > 0);
+  const withFish = inPond.filter((b) => b.activeTypes.some((type) => type === fishTypeId.value));
+  return withFish.length ? withFish : inPond;
+});
+
+const batchId = computed(() => {
+  if (candidateBatches.value.length > 1) return chosenBatchId.value;
+  return candidateBatches.value[0]?.id ?? pondItems.value.find((p) => p.id === pondId.value)?.currentBatchId;
+});
+const batchLabel = computed(() => candidateBatches.value.find((b) => b.id === batchId.value)?.label);
+const isBatchSettled = computed(() => !!batches.value && (candidateBatches.value.length <= 1 || !!chosenBatchId.value));
+
+watch([pondId, fishTypeId], () => {
+  chosenBatchId.value = undefined;
+});
+
 // Most harvests take everything left, so start from the available count
 watch(fishTypeId, (id) => {
   count.value = availableCountFor(id);
@@ -162,7 +218,8 @@ const isShrimp = computed(() => cultivationType.value === 'SHRIMP');
 const overStock = computed(() => !!fishTypeId.value && count.value > availableCountFor(fishTypeId.value));
 
 const canProceedToPreview = computed(() =>
-  !!selectedType.value && count.value > 0 && biomassWeight.value > 0 && basicRate.value > 0 && !overStock.value
+  !!selectedType.value && count.value > 0 && biomassWeight.value > 0 && basicRate.value > 0 && !overStock.value &&
+  isBatchSettled.value
 );
 
 const preview = computed(() =>
@@ -191,10 +248,9 @@ function close() {
 }
 
 async function onSubmit() {
-  const pond = pondItems.value.find((p) => p.id === pondId.value);
   await submit({
     pondId: pondId.value,
-    batchId: pond?.currentBatchId,
+    batchId: batchId.value,
     fishTypeId: fishTypeId.value,
     count: count.value,
     biomassWeight: biomassWeight.value,

@@ -6,6 +6,11 @@ import HarvestCheckoutDialog from './HarvestCheckoutDialog.vue';
 const fishTypes = vi.hoisted(() => ({
     value: undefined as { id: string; name: string; cultivationType: string }[] | undefined,
 }));
+type TestBatch = {
+    id: string; name?: string; stockingDate: string; status: string;
+    fishSeeds: { pondId: string; fishTypeId: string; status: string }[];
+};
+const batches = vi.hoisted(() => ({ value: undefined as TestBatch[] | undefined }));
 const mutateAsync = vi.hoisted(() => vi.fn().mockResolvedValue({ id: 'harvest-1' }));
 
 vi.mock('@tanstack/vue-query', () => ({
@@ -17,6 +22,10 @@ vi.mock('../../ponds/composables/usePonds', () => ({
     usePonds: () => ({
         ponds: { value: [{ id: 'pond-1', name: 'Pond 1', currentBatchId: 'batch-1' }] },
     }),
+}));
+
+vi.mock('../../batches/composables/useBatches', () => ({
+    useBatches: () => ({ batches }),
 }));
 
 vi.mock('../../settings/api/fishTypeService', () => ({
@@ -100,9 +109,19 @@ async function mountOpenAtFishTypeStep() {
     return wrapper;
 }
 
+/** An active batch with active fish of the given types in pond-1. */
+function batch(id: string, name: string | undefined, ...fishTypeIds: string[]): TestBatch {
+    return {
+        id, name, stockingDate: '2026-07-07', status: 'Active',
+        fishSeeds: fishTypeIds.map((fishTypeId) => ({ pondId: 'pond-1', fishTypeId, status: 'Active' })),
+    };
+}
+
 describe('HarvestCheckoutDialog', () => {
     beforeEach(() => {
         setActivePinia(createPinia());
+        mutateAsync.mockClear();
+        batches.value = [batch('batch-1', 'Newest', 'type-1', 'type-2')];
         fishTypes.value = [
             { id: 'type-1', name: 'Rohu', cultivationType: 'FISH' },
             { id: 'type-2', name: 'Vannamei', cultivationType: 'SHRIMP' },
@@ -214,5 +233,97 @@ describe('HarvestCheckoutDialog', () => {
 
         await wrapper.findAll('button').find((b) => b.text() === 'Submit Harvest')!.trigger('click');
         expect(mutateAsync).toHaveBeenCalledWith({ data: expect.objectContaining({ commissionRate: 0 }) });
+    });
+
+    describe('the batch', () => {
+        const batchSelect = (wrapper: Awaited<ReturnType<typeof mountOpenAtFishTypeStep>>) =>
+            wrapper.find('[data-testid="batch"]');
+        const next = (wrapper: Awaited<ReturnType<typeof mountOpenAtFishTypeStep>>) =>
+            wrapper.findAll('button').find((b) => b.text() === 'Next')!;
+
+        async function submit(wrapper: Awaited<ReturnType<typeof mountOpenAtFishTypeStep>>) {
+            await wrapper.findAll('button').find((b) => b.text() === 'Submit Harvest')!.trigger('click');
+        }
+
+        it('is the one that holds the fish, not the newest of the pond', async () => {
+            batches.value = [batch('batch-old', 'July', 'type-1'), batch('batch-1', 'Newest', 'type-2')];
+            const wrapper = await mountOpenAtFishTypeStep();
+            await pickFishType(wrapper, 'type-1');
+
+            expect(batchSelect(wrapper).exists()).toBe(false);
+            expect(await review(wrapper)).toContain('BatchJuly');
+            await submit(wrapper);
+
+            expect(mutateAsync).toHaveBeenCalledWith({ data: expect.objectContaining({ batchId: 'batch-old' }) });
+        });
+
+        it('has to be chosen when two active batches hold the fish', async () => {
+            batches.value = [batch('batch-old', 'July', 'type-1'), batch('batch-1', 'Newest', 'type-1')];
+            const wrapper = await mountOpenAtFishTypeStep();
+            await pickFishType(wrapper, 'type-1');
+            await review(wrapper).catch(() => undefined); // fills the fields; there is no review yet
+
+            expect(wrapper.find('[data-testid="harvest-preview"]').exists()).toBe(false);
+            expect(next(wrapper).attributes('disabled')).toBeDefined();
+
+            await batchSelect(wrapper).setValue('batch-old');
+            await next(wrapper).trigger('click');
+            await submit(wrapper);
+
+            expect(mutateAsync).toHaveBeenCalledWith({ data: expect.objectContaining({ batchId: 'batch-old' }) });
+        });
+
+        it('is asked again for another fish type', async () => {
+            batches.value = [
+                batch('batch-old', 'July', 'type-1', 'type-2'), batch('batch-1', 'Newest', 'type-1', 'type-2')];
+            const wrapper = await mountOpenAtFishTypeStep();
+            await wrapper.findAll('select')[0]!.setValue('type-1');
+            await batchSelect(wrapper).setValue('batch-old');
+            await wrapper.findAll('select')[0]!.setValue('type-2');
+            await review(wrapper).catch(() => undefined);
+
+            expect(next(wrapper).attributes('disabled')).toBeDefined();
+        });
+
+        it('leaves out finished batches, other ponds and harvested fish', async () => {
+            const finished = { ...batch('finished', 'Finished', 'type-1'), status: 'Completed' };
+            const elsewhere = batch('elsewhere', 'Elsewhere', 'type-1');
+            elsewhere.fishSeeds[0]!.pondId = 'pond-2';
+            const harvested = batch('harvested', 'Harvested', 'type-1', 'type-2');
+            harvested.fishSeeds[0]!.status = 'Harvested';
+            batches.value = [finished, elsewhere, harvested, batch('batch-old', undefined, 'type-1')];
+            const wrapper = await mountOpenAtFishTypeStep();
+            await pickFishType(wrapper, 'type-1');
+
+            expect(batchSelect(wrapper).exists()).toBe(false);
+            expect(await review(wrapper)).toContain('Batch2026-07-07');
+        });
+
+        it('is chosen from all batches of the pond when none holds the fish any more', async () => {
+            batches.value = [batch('batch-old', 'July', 'type-2'), batch('batch-1', 'Newest', 'type-2')];
+            const wrapper = await mountOpenAtFishTypeStep();
+            await wrapper.findAll('select')[0]!.setValue('type-1');
+
+            expect(batchSelect(wrapper).findAll('option').map((o) => o.text())).toEqual(['July', 'Newest']);
+        });
+
+        it('stays the one of the pond when no batch is active there', async () => {
+            batches.value = [];
+            const wrapper = await mountOpenAtFishTypeStep();
+            await pickFishType(wrapper, 'type-1');
+            await review(wrapper);
+            await submit(wrapper);
+
+            expect(mutateAsync).toHaveBeenCalledWith({ data: expect.objectContaining({ batchId: 'batch-1' }) });
+        });
+
+        it('blocks the review until the batches have loaded', async () => {
+            batches.value = undefined;
+            const wrapper = await mountOpenAtFishTypeStep();
+            await pickFishType(wrapper, 'type-1');
+            await review(wrapper).catch(() => undefined);
+
+            expect(next(wrapper).attributes('disabled')).toBeDefined();
+        });
     });
 });
