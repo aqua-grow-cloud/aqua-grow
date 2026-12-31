@@ -1,5 +1,6 @@
 package com.aquagrow.api.model;
 
+import com.fasterxml.jackson.annotation.JsonCreator;
 import jakarta.persistence.*;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
@@ -13,7 +14,8 @@ import java.util.List;
 @EntityListeners(com.aquagrow.api.security.TenantGuardListener.class)
 @Table(name = "batches")
 @Data
-@NoArgsConstructor
+// Without @JsonCreator, Jackson builds a request body through the all-args constructor, which skips the defaults below
+@NoArgsConstructor(onConstructor_ = @JsonCreator)
 @AllArgsConstructor
 @Builder
 @org.hibernate.annotations.Filter(name = "tenantFilter", condition = "tenant_id = :tenantId")
