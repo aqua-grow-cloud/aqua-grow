@@ -37,7 +37,7 @@ public class ExpenditureService {
         }
         expenditure.setTenantId(tenantId);
         if (expenditure.getDate() == null) {
-            expenditure.setDate(LocalDate.now());
+            expenditure.setDate(FarmDay.today());
         }
         return expenditureRepository.save(expenditure);
     }
@@ -82,7 +82,7 @@ public class ExpenditureService {
 
         Expenditure expenditure = Expenditure.builder()
                 .batchId(batchId)
-                .date(LocalDate.now())
+                .date(FarmDay.today())
                 .category(category)
                 .macroInvestment(macroInvestment)
                 .amount(amount)
@@ -146,7 +146,7 @@ public class ExpenditureService {
 
         Expenditure expenditure = Expenditure.builder()
                 .batchId(batchId)
-                .date(date != null ? date : LocalDate.now())
+                .date(date != null ? date : FarmDay.today())
                 .category(category)
                 .macroInvestment(macro)
                 .subType(subType)

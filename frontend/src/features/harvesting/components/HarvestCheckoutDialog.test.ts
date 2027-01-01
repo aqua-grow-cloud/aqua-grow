@@ -235,6 +235,20 @@ describe('HarvestCheckoutDialog', () => {
         expect(mutateAsync).toHaveBeenCalledWith({ data: expect.objectContaining({ commissionRate: 0 }) });
     });
 
+    it('records an early-morning harvest under the day it is in India', async () => {
+        vi.useFakeTimers({ now: new Date('2026-12-31T20:25:00Z'), toFake: ['Date'] });
+        try {
+            const wrapper = await mountOpenAtFishTypeStep();
+            await pickFishType(wrapper, 'type-1');
+            await review(wrapper);
+            await wrapper.findAll('button').find((b) => b.text() === 'Submit Harvest')!.trigger('click');
+        } finally {
+            vi.useRealTimers();
+        }
+
+        expect(mutateAsync).toHaveBeenCalledWith({ data: expect.objectContaining({ date: '2027-01-01' }) });
+    });
+
     describe('the batch', () => {
         const batchSelect = (wrapper: Awaited<ReturnType<typeof mountOpenAtFishTypeStep>>) =>
             wrapper.find('[data-testid="batch"]');

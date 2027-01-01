@@ -148,6 +148,7 @@ import { useBatches } from '../../batches/composables/useBatches';
 import { usePonds } from '../../ponds/composables/usePonds';
 import { useHarvestCheckout, calculateHarvestPreview } from '../composables/useHarvestCheckout';
 import { fishTypeService } from '../../settings/api/fishTypeService';
+import { farmToday } from '@/farmDay';
 
 const open = defineModel<boolean>('open', { default: false });
 
@@ -257,7 +258,7 @@ async function onSubmit() {
     basicRate: basicRate.value,
     commissionRate: isShrimp.value ? 0 : commissionRate.value,
     buyer: buyer.value,
-    date: new Date().toISOString().substring(0, 10),
+    date: farmToday(),
     isFinal: markFinal.value,
   });
   close();

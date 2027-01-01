@@ -312,6 +312,7 @@ import {usePonds} from '../ponds/composables/usePonds';
 import {isFinanceOn} from '../finance/api/financeClient';
 import {fishTypeService} from '../settings/api/fishTypeService';
 import type {Batch, HarvestLog} from '@/api/generated/model';
+import { farmToday } from '@/farmDay';
 
 const store = useAquaStore();
 const router = useRouter();
@@ -380,7 +381,7 @@ const activeBatches = computed(() => {
 const defaultForm = {
   batchId: '',
   fishTypeId: '',
-  date: new Date().toISOString().substr(0, 10),
+  date: farmToday(),
   biomassWeight: 0,
   count: 0,
   basicRate: 108,

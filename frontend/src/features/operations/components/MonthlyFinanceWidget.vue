@@ -53,6 +53,7 @@ import {GridComponent, LegendComponent, TooltipComponent} from 'echarts/componen
 import VChart from 'vue-echarts';
 import type {Expenditure, HarvestLog} from '@/api/generated/model';
 import ExpensesUnavailable from '../../finance/components/ExpensesUnavailable.vue';
+import { farmMonth } from '@/farmDay';
 
 use([CanvasRenderer, BarChart, LineChart, GridComponent, TooltipComponent, LegendComponent]);
 
@@ -79,10 +80,10 @@ function formatMonthLabel(key: string): string {
 
 const chartData = computed(() => {
   // Build rolling window of N months
-  const now = new Date();
+  const [year, month] = farmMonth().split('-').map(Number) as [number, number];
   const keys: string[] = [];
   for (let i = months.value - 1; i >= 0; i--) {
-    const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
+    const d = new Date(year, month - 1 - i, 1);
     keys.push(`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`);
   }
 

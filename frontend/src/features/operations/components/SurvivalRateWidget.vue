@@ -57,6 +57,7 @@
 import {computed} from 'vue';
 import {useBatches} from '../../batches/composables/useBatches';
 import type {SampleLog} from '@/api/generated/model';
+import { daysUntil } from '../../batches/feedDates';
 
 const props = defineProps<{
   sampleLogs: SampleLog[];
@@ -76,7 +77,7 @@ const batchSurvivalList = computed(() =>
 
     const latest = batchSamples[0] ?? null;
     const doc = batch.stockingDate
-      ? Math.floor((Date.now() - new Date(batch.stockingDate).getTime()) / 86_400_000)
+      ? -daysUntil(batch.stockingDate)
       : 0;
 
     return {

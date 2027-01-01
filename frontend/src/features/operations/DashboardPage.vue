@@ -216,6 +216,7 @@ import ABWGrowthWidget from './components/ABWGrowthWidget.vue';
 import MoneyWidgets from './components/MoneyWidgets.vue';
 import PondUtilisationWidget from './components/PondUtilisationWidget.vue';
 import type {Batch, FeedLog, Pond, SampleLog} from '@/api/generated/model';
+import { farmToday } from '@/farmDay';
 
 // Use composables
 const { ponds } = usePonds();
@@ -226,7 +227,7 @@ const { data: fishTypes } = fishTypeService.useGetAll();
 
 const financeOn = isFinanceOn();
 
-const referenceDate = ref(new Date().toISOString().substr(0, 10));
+const referenceDate = ref(farmToday());
 
 const activePondsCount = computed(() => {
   return ponds.value?.filter((p: Pond) => p.status === 'Active').length || 0;
@@ -275,7 +276,7 @@ const activeBatches = computed(() => {
 });
 
 const feedToday = computed(() => {
-  const today = new Date().toISOString().substr(0, 10);
+  const today = farmToday();
   return feedLogs.value
     ?.filter((l: FeedLog) => l.date === today && dashboardBatches.value.some(b => b.id === l.batchId && b.status === 'Active'))
     .reduce((sum: number, l: FeedLog) => sum + (l.amount || 0), 0) || 0;

@@ -110,6 +110,7 @@ import {computed, onMounted, ref, watch} from 'vue';
 import {useBatches} from '../../batches/composables/useBatches';
 import {expenditureService} from '../api/expenditureService';
 import type {Batch, Expenditure} from '@/api/generated/model';
+import { farmToday } from '@/farmDay';
 
 const props = defineProps<{
   modelValue: boolean;
@@ -159,7 +160,7 @@ const latestActiveBatchId = computed(() => {
 });
 
 const defaultForm = {
-  date: new Date().toISOString().substr(0, 10),
+  date: farmToday(),
   batchId: '',
   macroInvestment: 'INVESTMENT',
   category: 'Other',

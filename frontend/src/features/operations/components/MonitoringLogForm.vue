@@ -136,6 +136,7 @@ import { monitoringLogService } from '../api/monitoringLogService';
 import { fishTypeService } from '../../settings/api/fishTypeService';
 import type { Batch, MonitoringLog } from '../../../api/manual/types';
 import { useApiAction } from '../../../composables/useApiAction';
+import { farmToday } from '@/farmDay';
 
 const queryClient = useQueryClient();
 const { batches, getBatchById } = useBatches();
@@ -168,7 +169,7 @@ function getFishTypeName(id?: string) {
 
 const defaultForm = {
   batchId: '',
-  date: new Date().toISOString().substr(0, 10),
+  date: farmToday(),
   doLevel: 0,
   ph: 7.5,
   temperature: 28,

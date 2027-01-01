@@ -271,6 +271,7 @@ import {useFarmExpenses} from '../composables/useFarmExpenses';
 import {useBatches} from '../../batches/composables/useBatches';
 import type {Expenditure} from '@/api/generated/model';
 import ExpensesUnavailable from './ExpensesUnavailable.vue';
+import { farmToday } from '@/farmDay';
 
 const financeOn = isFinanceOn();
 const { expenses: expenditures, unavailable, isLoading, retry } = useFarmExpenses();
@@ -550,7 +551,7 @@ function exportPivotCsv() {
   const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
   const link = document.createElement('a');
   link.setAttribute('href', URL.createObjectURL(blob));
-  link.setAttribute('download', `expenditure-pivot-${groupByLevels.value.join('-')}-${new Date().toISOString().split('T')[0]}.csv`);
+  link.setAttribute('download', `expenditure-pivot-${groupByLevels.value.join('-')}-${farmToday()}.csv`);
   link.style.visibility = 'hidden';
   document.body.appendChild(link);
   link.click();

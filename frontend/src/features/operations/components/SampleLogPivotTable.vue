@@ -135,6 +135,7 @@ import {type DateSpeciesPivotRow, sampleLogService} from '../api/sampleLogServic
 import {fishTypeService} from '../../settings/api/fishTypeService';
 import {useBatches} from '../../batches/composables/useBatches';
 import {fishTypeOptionsForBatch} from './growthComparison';
+import { farmToday } from '@/farmDay';
 
 // Filters: empty means all. With a batch chosen only that batch's samples feed the table,
 // so samples of other (e.g. closed) batches never affect its figures.
@@ -261,7 +262,7 @@ function exportCsv() {
   const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
   const link = document.createElement('a');
   link.setAttribute('href', URL.createObjectURL(blob));
-  link.setAttribute('download', `growth-analysis-${new Date().toISOString().split('T')[0]}.csv`);
+  link.setAttribute('download', `growth-analysis-${farmToday()}.csv`);
   link.style.visibility = 'hidden';
   document.body.appendChild(link);
   link.click();

@@ -693,7 +693,7 @@ public class SampleService {
 
     private LocalDate parseDate(String dateStr) {
         if (dateStr == null || dateStr.isEmpty()) {
-            return LocalDate.now();
+            return FarmDay.today();
         }
 
         String[] formats = {
@@ -706,6 +706,6 @@ public class SampleService {
             } catch (Exception ignored) {
             }
         }
-        return LocalDate.now();
+        return FarmDay.today();
     }
 }

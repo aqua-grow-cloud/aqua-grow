@@ -3,6 +3,7 @@ import { useQueryClient } from '@tanstack/vue-query';
 import { employeeService } from '../api/employeeService'; // Assuming I'll create this or use generated
 import { expenditureService } from '../../finance/api/expenditureService';
 import type { Employee, SalaryPayment } from '../../../types';
+import { farmToday } from '@/farmDay';
 
 /**
  * Payroll Composable
@@ -42,7 +43,7 @@ export function usePayroll() {
         // For now, we'll log it as a 'Advance' expenditure
         await createExpMutation.mutateAsync({
             data: {
-                date: new Date().toISOString().split('T')[0],
+                date: farmToday(),
                 category: 'Advance',
                 macroInvestment: 'ADVANCE',
                 subType: 'Employee_Advance',
