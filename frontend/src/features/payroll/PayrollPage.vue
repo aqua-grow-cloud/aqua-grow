@@ -150,6 +150,7 @@ import PageHeader from '../../components/PageHeader.vue';
 import EmployeeFormDialog from './components/EmployeeFormDialog.vue';
 import SalaryDialog from './components/SalaryDialog.vue';
 import ExpenditureDialog from '../finance/components/ExpenditureDialog.vue';
+import { farmToday } from '@/farmDay';
 
 const store = useAquaStore();
 const { employees, addEmployee, updateEmployee, addAdvance, processSalary } = usePayroll();
@@ -192,7 +193,7 @@ async function saveEmployee(empData: any) {
         await addEmployee({
             ...empData,
             advanceTaken: 0,
-            joinedDate: new Date().toISOString().split('T')[0]
+            joinedDate: farmToday()
         });
     }
     empDialog.value = false;

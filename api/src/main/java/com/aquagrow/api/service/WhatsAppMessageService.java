@@ -33,7 +33,7 @@ public class WhatsAppMessageService {
                 .replace("{{phone}}",
                         (supplier.getWhatsappNumber() != null ? supplier.getWhatsappNumber()
                                 : (supplier.getPhone() != null ? supplier.getPhone() : "")))
-                .replace("{{date}}", LocalDate.now().format(DateTimeFormatter.ISO_LOCAL_DATE));
+                .replace("{{date}}", FarmDay.today().format(DateTimeFormatter.ISO_LOCAL_DATE));
     }
 
     public String getWhatsAppWebLink(String phoneNumber, String message) {

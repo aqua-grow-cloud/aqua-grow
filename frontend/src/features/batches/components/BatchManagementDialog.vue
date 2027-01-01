@@ -69,6 +69,7 @@
 <script setup lang="ts">
 import { ref, computed, watch } from 'vue';
 import type { Batch } from '../../../api/generated/model';
+import { farmToday } from '@/farmDay';
 
 const props = defineProps<{
   modelValue: boolean;
@@ -84,7 +85,7 @@ const statusOptions = ['Active', 'Completed'];
 
 const defaultForm = {
   name: '',
-  stockingDate: new Date().toISOString().substr(0, 10),
+  stockingDate: farmToday(),
   estimatedHarvestDate: '',
   status: 'Active'
 };

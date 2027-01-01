@@ -7,6 +7,7 @@ import com.aquagrow.api.support.PostgresTest;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.MockedStatic;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -19,6 +20,7 @@ import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.tuple;
+import static org.mockito.Mockito.mockStatic;
 
 /** Batch changes as committed to the database: what the caller is told was saved must be there. */
 @PostgresTest
@@ -103,6 +105,20 @@ class BatchPersistenceTest {
                 .contains(tuple(FishStockEventType.TRANSFER_OUT, -10), tuple(FishStockEventType.TRANSFER_IN, 10));
         assertThat(balance(pondId, rohuId)).isEqualTo(90);
         assertThat(balance(otherPondId, rohuId)).isEqualTo(10);
+    }
+
+    @Test
+    void moveFishSeed_datesBothEventsOnTheFarmsDay() {
+        String batchId = createBatch().getId();
+        LocalDate farmsDay = LocalDate.of(2020, 2, 29);
+
+        try (MockedStatic<FarmDay> day = mockStatic(FarmDay.class)) {
+            day.when(FarmDay::today).thenReturn(farmsDay);
+            batchService.moveFishSeed(batchId, seedOf(batchId, rohuId).getId(), otherPondId, 10);
+        }
+
+        assertThat(events()).extracting(FishStockEvent::getType, FishStockEvent::getDate)
+                .contains(tuple(FishStockEventType.TRANSFER_OUT, farmsDay), tuple(FishStockEventType.TRANSFER_IN, farmsDay));
     }
 
     private Batch createBatch() {

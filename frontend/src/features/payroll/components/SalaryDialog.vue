@@ -88,6 +88,7 @@
 import {computed, ref, watch} from 'vue';
 import type {Employee} from '@/api/generated/model';
 import {useSalaryPayments} from '../composables/useSalaryPayments';
+import { farmMonth, farmToday } from '@/farmDay';
 
 const props = defineProps<{
   modelValue: boolean;
@@ -101,7 +102,7 @@ const emit = defineEmits<{
 
 const { createPayment, calculateNetAmount, isProcessing } = useSalaryPayments();
 
-const month = ref(new Date().toISOString().substr(0, 7));
+const month = ref(farmMonth());
 const deduction = ref(0);
 const bonus = ref(0);
 
@@ -119,14 +120,14 @@ watch(() => props.modelValue, (val) => {
         // Default deduction is the full advance or 0
         deduction.value = Math.min(props.employee.advanceTaken || 0, props.employee.salary || 0);
         bonus.value = 0;
-        month.value = new Date().toISOString().substr(0, 7);
+        month.value = farmMonth();
     }
 });
 
 async function confirmPay() {
     if (!props.employee?.id) return;
 
-    const paymentDate = new Date().toISOString().split('T')[0];
+    const paymentDate = farmToday();
 
     // Create payment data object with explicit types
     const paymentData = {

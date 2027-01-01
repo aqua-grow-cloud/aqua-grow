@@ -1,12 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { answers, mountMoney, signInAs, switchFinanceOn } from '@/test/financeOn'
 import DashboardPage from './DashboardPage.vue'
+import { farmMonth } from '@/farmDay'
 
 const http = vi.hoisted(() => vi.fn())
 vi.mock('@/api/axios-instance', () => ({ customInstance: http, default: http, AXIOS_INSTANCE: { get: async (url: string) => ({ data: await http({ url }) }) } }))
 vi.mock('vue-echarts', () => ({ default: { template: '<div />' } }))
 
-const month = new Date().toISOString().slice(0, 7)
+const month = farmMonth()
 const farm = {
   '/api/harvest-logs': [{ id: 'h1', date: `${month}-01`, batchId: 'b1', revenue: 500000 }],
   '/api/batches': [{ id: 'b1', name: 'Batch one', status: 'Completed' }],

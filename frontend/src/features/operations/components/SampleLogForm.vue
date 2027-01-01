@@ -136,6 +136,7 @@ import {sampleLogService} from '../api/sampleLogService';
 import {fishTypeService} from '../../settings/api/fishTypeService';
 import type {Batch, SampleLog} from '@/api/manual/types.ts';
 import { useApiAction } from '@/composables/useApiAction.ts';
+import { farmToday } from '@/farmDay';
 
 const store = useAquaStore();
 const queryClient = useQueryClient();
@@ -165,7 +166,7 @@ const activeBatches = computed(() => {
 
 const defaultForm = {
   batchId: '',
-  date: new Date().toISOString().substr(0, 10),
+  date: farmToday(),
   fishTypeId: '',
   sampleCount: 0,
   totalSampleWeight: 0,

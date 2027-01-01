@@ -224,6 +224,7 @@ import type {Batch, FeedLog} from '@/api/generated/model';
 import {useApiAction} from '@/composables/useApiAction.ts';
 import {useActionKey} from '@/composables/useActionKey';
 import {useFeedAccess} from '../../batches/api/feedAccess';
+import { farmToday } from '@/farmDay';
 
 // Use composables
 const { batches, getBatchById } = useBatches();
@@ -272,7 +273,7 @@ function getFishTypeName(id?: string) {
 
 const defaultForm = {
   batchId: '',
-  date: new Date().toISOString().substr(0, 10),
+  date: farmToday(),
   time: '09:00',
   feedType: '',
   amount: 0

@@ -134,6 +134,7 @@
 import { ref, computed } from 'vue';
 import type { Batch, Pond, FishSeed } from '../../../api/generated/model';
 import { fishTypeService } from '../../settings/api/fishTypeService';
+import { farmToday } from '@/farmDay';
 
 const props = defineProps<{
   modelValue: boolean;
@@ -151,7 +152,7 @@ const emit = defineEmits<{
 const defaultForm = {
   batchId: '',
   pondId: '',
-  date: new Date().toISOString().substr(0, 10),
+  date: farmToday(),
   fishTypeId: '',
   quantity: 0,
   sizeInches: undefined as number | undefined,

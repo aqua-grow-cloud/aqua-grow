@@ -159,6 +159,7 @@
 import {computed, ref, watch} from 'vue';
 import type {Batch, FishSeed, Pond} from '@/api/generated/model';
 import {fishTypeService} from '../../settings/api/fishTypeService';
+import { farmToday } from '@/farmDay';
 
 interface Props {
   modelValue: boolean;
@@ -190,7 +191,7 @@ const defaultForm = {
   name: '',
   pondId: '',
   fishTypeId: '',
-  stockingDate: new Date().toISOString().substr(0, 10),
+  stockingDate: farmToday(),
   estimatedHarvestDate: '',
   quantity: 0,
   sizeInches: null as number | null,

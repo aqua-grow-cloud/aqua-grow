@@ -74,6 +74,7 @@
 import {computed, ref, watch} from 'vue';
 import type {FishSeed} from '@/api/generated/model';
 import type {FishType} from '@/api/manual/hooks';
+import { farmToday } from '@/farmDay';
 
 const props = defineProps<{
   modelValue: boolean;
@@ -96,18 +97,17 @@ const formRef = ref();
 const isFormValid = ref(false);
 const saving = ref(false);
 
-const today = new Date().toISOString().slice(0, 10);
 
 const form = ref({
   quantity: 1,
-  date: today,
+  date: farmToday(),
   note: '',
 });
 
 // Reset form when dialog opens with a new seed
 watch(() => props.modelValue, (open) => {
   if (open) {
-    form.value = { quantity: 1, date: today, note: '' };
+    form.value = { quantity: 1, date: farmToday(), note: '' };
   }
 });
 

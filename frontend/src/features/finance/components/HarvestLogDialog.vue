@@ -211,6 +211,7 @@ import {computed, ref, watch} from 'vue';
 import {useBatches} from '../../batches/composables/useBatches';
 import {fishTypeService} from '../../settings/api/fishTypeService';
 import type {HarvestLog} from '@/api/generated/model';
+import { farmToday } from '@/farmDay';
 
 const props = defineProps<{
   modelValue: boolean;
@@ -243,7 +244,7 @@ const fishTypeItems = computed(() =>
 );
 
 const defaultForm = () => ({
-  date: new Date().toISOString().slice(0, 10),
+  date: farmToday(),
   buyer: '',
   batchId: '',
   fishTypeId: '',
@@ -263,7 +264,7 @@ watch(
   (open) => {
     if (open && props.log) {
       form.value = {
-        date: (props.log.date as string) || new Date().toISOString().slice(0, 10),
+        date: (props.log.date as string) || farmToday(),
         buyer: props.log.buyer || '',
         batchId: props.log.batchId || '',
         fishTypeId: props.log.fishTypeId || '',

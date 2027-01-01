@@ -237,7 +237,7 @@ public class BatchService {
                     }
 
                     String tenantId = TenantContext.getTenantId();
-                    LocalDate eventDate = (date != null) ? date : LocalDate.now();
+                    LocalDate eventDate = (date != null) ? date : FarmDay.today();
 
                     FishStockEvent event = FishStockEvent.builder()
                             .pondId(seed.getPondId())
@@ -428,7 +428,7 @@ public class BatchService {
         fishStockEventRepository.save(FishStockEvent.builder()
                 .pondId(sourcePondId)
                 .batchId(batchId)
-                .date(LocalDate.now())
+                .date(FarmDay.today())
                 .type(FishStockEventType.TRANSFER_OUT)
                 .fishTypeId(seed.getFishTypeId())
                 .quantityDelta(-quantity)
@@ -442,7 +442,7 @@ public class BatchService {
         fishStockEventRepository.save(FishStockEvent.builder()
                 .pondId(targetPondId)
                 .batchId(batchId)
-                .date(LocalDate.now())
+                .date(FarmDay.today())
                 .type(FishStockEventType.TRANSFER_IN)
                 .fishTypeId(seed.getFishTypeId())
                 .quantityDelta(quantity)
@@ -500,7 +500,7 @@ public class BatchService {
 
     private LocalDate parseDate(String dateStr) {
         if (dateStr == null || dateStr.isEmpty()) {
-            return LocalDate.now();
+            return FarmDay.today();
         }
 
         String[] formats = {
@@ -516,6 +516,6 @@ public class BatchService {
         }
 
         log.warn("Could not parse date: {}, using current date", dateStr);
-        return LocalDate.now();
+        return FarmDay.today();
     }
 }

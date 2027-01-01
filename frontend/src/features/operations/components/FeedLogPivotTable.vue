@@ -114,6 +114,7 @@ import {feedLogService} from '../api/feedLogService';
 import {useBatches} from '../../batches/composables/useBatches';
 import {usePonds} from '../../ponds/composables/usePonds';
 import type {FeedLog} from '@/api/generated/model';
+import { farmToday } from '@/farmDay';
 
 const { data: feedLogs } = feedLogService.useGetAll();
 const { getBatchById } = useBatches();
@@ -336,7 +337,7 @@ function exportPivotCsv() {
   const url = URL.createObjectURL(blob);
 
   link.setAttribute('href', url);
-  link.setAttribute('download', `feed-log-pivot-${groupBy.value}-${new Date().toISOString().split('T')[0]}.csv`);
+  link.setAttribute('download', `feed-log-pivot-${groupBy.value}-${farmToday()}.csv`);
   link.style.visibility = 'hidden';
   document.body.appendChild(link);
   link.click();
